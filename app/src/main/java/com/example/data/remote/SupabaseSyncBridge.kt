@@ -30,19 +30,16 @@ data class SyncBridgeResult(
  */
 object SupabaseSyncBridge {
 
-    suspend fun syncAllTables(
+    suspend fun syncUsersOnly(
         dao: KasirDao,
         sessionPrefs: SessionPreferences,
         url: String,
         anonKey: String
-    ): SyncBridgeResult {
+    ): Int {
         var syncedChanges = 0
-        val syncStartedAtMs = System.currentTimeMillis()
-        val missingOptionalTables = linkedSetOf<String>()
         val session = sessionPrefs.sessionFlow.first()
         val fallbackEmail = session.connectionLabel.ifBlank { "supabase@kasirku.app" }
 
-        // 1. Users
         val deletedUsers = sessionPrefs.getPendingDeletedUsers()
         val localUsers = dao.getUsersOnce()
         val pendingUsers = localUsers.filter { it.pendingSync }
@@ -76,6 +73,21 @@ object SupabaseSyncBridge {
         dao.getUsersOnce().filter { it.pendingSync && it.id !in pushedUserIds && it.id !in midSyncDeletedUsers }
             .forEach { mergedUsersMap[it.id] = it }
         dao.replaceAllUsers(mergedUsersMap.values.toList())
+        return syncedChanges
+    }
+
+    suspend fun syncAllTables(
+        dao: KasirDao,
+        sessionPrefs: SessionPreferences,
+        url: String,
+        anonKey: String
+    ): SyncBridgeResult {
+        var syncedChanges = 0
+        val syncStartedAtMs = System.currentTimeMillis()
+        val missingOptionalTables = linkedSetOf<String>()
+
+        // 1. Users
+        syncedChanges += syncUsersOnly(dao, sessionPrefs, url, anonKey)
 
         // 2. Customers
         val deletedCustomers = sessionPrefs.getPendingDeletedCustomers()

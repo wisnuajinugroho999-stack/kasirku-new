@@ -77,8 +77,8 @@ import com.example.util.Formatters
 import com.example.util.PdfExporter
 
 enum class BarcodePaperFormat(val label: String, val helper: String) {
-    THERMAL_STICKER("Sticker Label Thermal", "Tombol Print aktif untuk mencetak ke printer thermal label."),
-    HVS_MATTE_A4("HVS / Matte A4", "Gunakan Export PDF atau Excel untuk cetak kertas lembar HVS / Matte A4.")
+    THERMAL_STICKER("Sticker Label Thermal", "Tombol Print mencetak langsung ke printer thermal label."),
+    HVS_MATTE_A4("HVS / Matte A4", "Tombol Print mencetak lembar HVS / Matte A4 (Isi 10) ke printer atau PDF.")
 }
 
 @Composable
@@ -401,7 +401,7 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
                     }
                 }
 
-                // Centered Bottom Print Button (Active ONLY for Sticker Label Thermal)
+                // Centered Bottom Print Button (Active for both Sticker Label Thermal & HVS / Matte A4)
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
@@ -410,7 +410,7 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
                         onClick = {
                             if (exportList.isEmpty()) {
                                 viewModel.emitMessage("Pilih minimal 1 produk untuk dicetak.")
-                            } else {
+                            } else if (isThermalStickerSelected) {
                                 val perms = EscPosPrinterManager.requiredBluetoothPermissions()
                                 if (storeSettings.printerTipe.equals("Bluetooth", ignoreCase = true) &&
                                     perms.isNotEmpty() &&
@@ -420,9 +420,14 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
                                 } else {
                                     viewModel.printBarcodeLabels(exportList, isQrCode)
                                 }
+                            } else {
+                                PdfExporter.printBarcodeLabelsA4(context, exportList, isQrCode)
+                                    .onFailure { err ->
+                                        viewModel.emitMessage("Gagal membuka dialog cetak A4: ${err.message}")
+                                    }
                             }
                         },
-                        enabled = isThermalStickerSelected && exportList.isNotEmpty(),
+                        enabled = exportList.isNotEmpty(),
                         modifier = Modifier
                             .fillMaxWidth(0.7f)
                             .height(48.dp)
@@ -430,10 +435,14 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
                     ) {
-                        Icon(Icons.Default.Print, contentDescription = "Print Label Thermal", modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Default.Print,
+                            contentDescription = if (isThermalStickerSelected) "Print Label Thermal" else "Print HVS / Matte A4",
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (isThermalStickerSelected) "Print Sticker Thermal" else "Print (Pilih Sticker Thermal)",
+                            text = if (isThermalStickerSelected) "Print Sticker Thermal" else "Print HVS / Matte A4",
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )

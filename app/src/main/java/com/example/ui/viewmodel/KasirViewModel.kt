@@ -45,6 +45,7 @@ import com.example.util.Formatters
 import com.example.util.NetworkConnectivityMonitor
 import com.example.util.WhatsAppManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class AiProductDraftItemUi(
     val id: String,
@@ -798,23 +801,37 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun login(username: String, password: String, onSuccess: (UserAccount) -> Unit) {
         viewModelScope.launch {
-            if (username.isBlank() || password.isBlank()) {
+            val cleanUser = username.trim()
+            if (cleanUser.isBlank() || password.isBlank()) {
                 emitMessage("Username dan kata sandi wajib diisi.")
                 return@launch
             }
-            _isBusy.value = true
-            _busyMessage.value = "Memverifikasi akun..."
-            // Try syncing latest Users from Supabase first (skip in Demo mode; fallback to Room if offline)
-            if (!sessionState.value.isDemoMode) {
-                runCatching { repository.syncAll() }
+
+            // 1. Instant local verification against cached/Room users (<10ms)
+            val localUsers = users.value.ifEmpty {
+                withContext(Dispatchers.IO) {
+                    db.kasirDao().getUsersOnce().map { it.toDomain() }
+                }
             }
-            val currentUsers = users.value.ifEmpty {
-                db.kasirDao().getUsersOnce().map { it.toDomain() }
+            var matched = localUsers.firstOrNull {
+                it.username.equals(cleanUser, ignoreCase = false) && it.password == password
             }
-            val matched = currentUsers.firstOrNull {
-                it.username.equals(username.trim(), ignoreCase = false) && it.password == password
+
+            // 2. Only hit network (single lightweight 'users' table, max 4s) if no local match found
+            if (matched == null && !sessionState.value.isDemoMode && networkMonitor.isCurrentlyOnline()) {
+                _isBusy.value = true
+                _busyMessage.value = "Memverifikasi akun..."
+                withTimeoutOrNull(4_000L) {
+                    runCatching { repository.syncUsersOnly() }
+                }
+                val refreshedUsers = withContext(Dispatchers.IO) {
+                    db.kasirDao().getUsersOnce().map { it.toDomain() }
+                }
+                matched = refreshedUsers.firstOrNull {
+                    it.username.equals(cleanUser, ignoreCase = false) && it.password == password
+                }
+                _isBusy.value = false
             }
-            _isBusy.value = false
 
             if (matched != null) {
                 sessionPrefs.setLoggedInUserId(matched.id, matched.role)
@@ -824,6 +841,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     description = "${matched.nama} (${matched.role}) login ke kasir",
                     actor = matched
                 )
+                if (!sessionState.value.isDemoMode) {
+                    SyncCoordinator.triggerBackgroundSync(getApplication())
+                }
                 emitMessage("Selamat datang, ${matched.nama} (${matched.role})")
                 onSuccess(matched)
             } else {

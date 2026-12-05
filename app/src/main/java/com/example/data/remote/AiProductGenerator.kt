@@ -215,6 +215,9 @@ class AiProductGenerator(private val context: Context) {
             modelName = "gemini-nano-banana-2.1",
             generationConfig = generationConfig {
                 responseModalities = listOf(ResponseModality.IMAGE)
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             }
         )
     }
@@ -228,11 +231,28 @@ class AiProductGenerator(private val context: Context) {
         )
     }
 
+    private val tertiaryImageModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3-pro-image",
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+            }
+        )
+    }
+
+    private fun fullErrorChainMessage(err: Throwable): String {
+        return generateSequence(err) { it.cause }
+            .take(6)
+            .mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
+            .distinct()
+            .joinToString(" | ")
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
-        val message = e.message.orEmpty().lowercase()
+        val message = fullErrorChainMessage(e).lowercase()
         if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
             return false
         }
@@ -249,28 +269,42 @@ class AiProductGenerator(private val context: Context) {
         fallback: GenerativeModel,
         primaryTimeoutMs: Long,
         fallbackTimeoutMs: Long,
+        tertiary: GenerativeModel? = null,
         block: suspend (GenerativeModel) -> T
     ): T {
-        try {
-            return withTimeout(primaryTimeoutMs) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; failing over", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                Log.e(TAG, "Primary model hit non-transient failure", e)
+        val candidates = listOfNotNull(
+            primary to primaryTimeoutMs,
+            fallback to fallbackTimeoutMs,
+            tertiary?.let { it to fallbackTimeoutMs }
+        )
+        var lastErr: Exception? = null
+        for ((index, pair) in candidates.withIndex()) {
+            val (model, timeoutMs) = pair
+            val hasNext = index < candidates.lastIndex
+            try {
+                return withTimeout(timeoutMs) { block(model) }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastErr = e
+                if (!hasNext) throw e
+                Log.w(TAG, "AI model #${index + 1} timed out after ${timeoutMs}ms; failing over", e)
+            } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                lastErr = e
+                if (!hasNext || !isTransientAiFailure(e)) {
+                    Log.e(TAG, "AI model #${index + 1} failed (hasNext=$hasNext)", e)
+                    throw e
+                }
+                Log.w(TAG, "AI model #${index + 1} hit transient error; failing over", e)
             }
-            Log.w(TAG, "Primary model hit transient error; failing over", e)
         }
-        return withTimeout(fallbackTimeoutMs) { block(fallback) }
+        throw lastErr ?: IllegalStateException("Gagal menghubungi model AI.")
     }
 
     fun formatAiError(err: Throwable, isImageStep: Boolean = false): String {
         Log.e(TAG, "AI product error (isImageStep=$isImageStep)", err)
-        val raw = err.message.orEmpty()
+        val raw = fullErrorChainMessage(err)
         val lower = raw.lowercase()
         return when {
             err is TimeoutCancellationException || err is RequestTimeoutException || "timeout" in lower || "deadline exceeded" in lower -> {
@@ -281,11 +315,11 @@ class AiProductGenerator(private val context: Context) {
                 }
             }
             "app check" in lower || "403" in lower || "attestation" in lower || "forbidden" in lower -> {
-                "Verifikasi Firebase App Check / izin Firebase AI Logic ditolak (403). Pastikan layanan Firebase AI Logic aktif & perangkat terhubung."
+                "Verifikasi Firebase App Check / izin Firebase AI Logic ditolak (403). Fitur AI memakai Firebase AI Logic & App Check (tanpa kunci API terpisah); pastikan Firebase AI Logic aktif dan perangkat terhubung."
             }
             err is QuotaExceededException || "quota" in lower || "billing" in lower || "blaze" in lower || "resource_exhausted" in lower || "429" in lower -> {
                 if (isImageStep) {
-                    "Kuota / akses model foto AI sedang terbatas (memerlukan paket Firebase Blaze atau kuota harian habis)."
+                    "Kuota / akses model foto AI sedang terbatas (pembuatan gambar memerlukan paket Firebase Blaze atau kuota harian habis)."
                 } else {
                     "Kuota AI sementara penuh (429/Quota). Coba beberapa saat lagi."
                 }
@@ -414,7 +448,8 @@ class AiProductGenerator(private val context: Context) {
             primary = primaryImageModel,
             fallback = fallbackImageModel,
             primaryTimeoutMs = PRIMARY_IMAGE_TIMEOUT_MS,
-            fallbackTimeoutMs = FALLBACK_IMAGE_TIMEOUT_MS
+            fallbackTimeoutMs = FALLBACK_IMAGE_TIMEOUT_MS,
+            tertiary = tertiaryImageModel
         ) { model ->
             val response = if (refBitmap != null) {
                 model.generateContent(
@@ -426,11 +461,16 @@ class AiProductGenerator(private val context: Context) {
             } else {
                 model.generateContent(promptToUse)
             }
-            val candidate = response.candidates.firstOrNull()
-            val generated = candidate?.content?.parts?.filterIsInstance<ImagePart>()?.firstOrNull()?.image
+            val generated = response.candidates
+                .asSequence()
+                .flatMap { it.content.parts.asSequence() }
+                .filterIsInstance<ImagePart>()
+                .firstOrNull()
+                ?.image
             if (generated != null) {
                 generated
             } else {
+                val candidate = response.candidates.firstOrNull()
                 val extraText = candidate?.content?.parts?.filterIsInstance<TextPart>()
                     ?.joinToString(" ") { it.text }
                     ?.take(140)

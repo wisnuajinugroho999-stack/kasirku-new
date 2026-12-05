@@ -315,6 +315,34 @@ class KasirRepository(
         syncBidirectional().map { Unit }
     }
 
+    suspend fun syncUsersOnly(): Result<Unit> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            runCatching {
+                val session = sessionPrefs.sessionFlow.first()
+                if (session.isDemoMode || session.databaseId == DEMO_DB_ID) {
+                    return@runCatching
+                }
+                if (!session.isDatabaseConnected || session.databaseId.isBlank()) {
+                    throw IllegalStateException("Database Supabase belum terhubung.")
+                }
+                if (!networkMonitor.isCurrentlyOnline()) {
+                    throw IOException("Tidak ada koneksi internet.")
+                }
+                val url = sessionPrefs.getSupabaseUrl()
+                    .ifBlank { session.supabaseUrl }
+                    .ifBlank { session.databaseId.removePrefix("SUPABASE:") }
+                    .ifBlank { SupabaseSyncClient.DEFAULT_SUPABASE_URL }
+                val key = sessionPrefs.getSupabaseAnonKey()
+                    .ifBlank { SupabaseSyncClient.normalizeAnonKey(BuildConfig.SUPABASE_ANON_KEY) }
+                if (key.isBlank()) {
+                    throw IllegalStateException("Supabase Anon Key belum dikonfigurasi.")
+                }
+                SupabaseSyncBridge.syncUsersOnly(dao, sessionPrefs, url, key)
+                Unit
+            }
+        }
+    }
+
     suspend fun syncPendingOfflineData(): Result<Int> = withContext(Dispatchers.IO) {
         syncBidirectional()
     }

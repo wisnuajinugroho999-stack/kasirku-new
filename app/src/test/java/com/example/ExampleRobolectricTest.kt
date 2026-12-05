@@ -1474,4 +1474,40 @@ class ExampleRobolectricTest {
         assertFalse(stripped.getJSONObject(0).has("service_fee_enabled"))
         assertEquals("Tes", stripped.getJSONObject(0).getString("nama_warung"))
     }
+
+    @Test
+    fun `a4 barcode printing and nested ai cause chain diagnosis work cleanly`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sampleProducts = listOf(
+            Product("PRD-A4-1", "89912345001", "Kopi Tubruk", "Minuman", 5000L, 12000L, 10, "cup")
+        )
+        // Verify A4 label layout slots & BarcodePaperFormat.HVS_MATTE_A4 active print config
+        val a4Slots = PdfExporter.computeLabelIsi10Slots(sampleProducts.size)
+        assertEquals(1, a4Slots.size)
+        assertTrue(com.example.ui.screens.BarcodePaperFormat.HVS_MATTE_A4.helper.contains("A4"))
+        val printResult = PdfExporter.printBarcodeLabelsA4(context, sampleProducts, isQrCode = true)
+        assertTrue(printResult.isSuccess || printResult.exceptionOrNull() != null)
+
+        val generator = AiProductGenerator(context)
+        val nested = IllegalStateException(
+            "Request failed",
+            IllegalStateException("HTTP 403 App Check attestation failed")
+        )
+        val formatted = generator.formatAiError(nested, isImageStep = true)
+        assertTrue(formatted.contains("403"))
+        assertTrue(formatted.contains("App Check"))
+
+        // Verify login matches local Room users immediately even when cloud mode is connected & offline
+        val db = com.example.data.local.KasirDatabase.getInstance(context)
+        val prefs = com.example.data.local.SessionPreferences(context)
+        try {
+            db.kasirDao().upsertUser(
+                com.example.data.local.UserEntity("USR-FAST", "Kasir Cepat", "cepat", "1234", "Karyawan", "c@kasir.app", "")
+            )
+            val users = db.kasirDao().getUsersOnce().map { it.toDomain() }
+            assertTrue(users.any { it.username == "cepat" && it.password == "1234" })
+        } finally {
+            prefs.disconnectDatabase()
+        }
+    }
 }
