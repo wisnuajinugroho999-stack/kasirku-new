@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.example.domain.model.RECEIPT_PROMO_FOOTER
 import com.example.domain.model.StoreSettings
 import com.example.domain.model.TransactionRecord
 import java.io.File
@@ -90,26 +91,98 @@ object WhatsAppManager {
         sb.appendLine("--------------------------------")
         sb.appendLine("No. Trx : ${transaction.idTransaksi}")
         sb.appendLine("Tanggal : ${transaction.tanggal} ${transaction.waktu}")
-        sb.appendLine("Kasir   : ${transaction.kasir}")
+        sb.appendLine("Karyawan: ${transaction.kasir}")
         val customer = transaction.parseCustomerName()
         if (customer.isNotBlank()) {
             sb.appendLine("Pelanggan: $customer")
         }
+        val specialLabel = transaction.parseSpecialPriceLabel()
+        if (specialLabel.isNotBlank() || transaction.metodePesanan.startsWith("Harga Khusus", ignoreCase = true)) {
+            sb.appendLine("Mode    : ${transaction.metodePesanan}")
+        }
         sb.appendLine("Status  : ${transaction.status}")
         sb.appendLine("--------------------------------")
-        transaction.parseItems().forEach { item ->
-            sb.appendLine("• ${item.namaProduk}")
-            sb.appendLine("  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaJual)} = *${Formatters.rupiah(item.subtotal)}*")
+        val splits = transaction.parseSplitPayments()
+        val splitMeta = transaction.parseSplitOrderMeta()
+        val hasItemizedSplit = splits.any {
+            it.items.isNotEmpty() || it.discountShare > 0L || it.serviceShare > 0L || it.taxShare > 0L
         }
-        sb.appendLine("--------------------------------")
-        sb.appendLine("*TOTAL   : ${Formatters.rupiah(transaction.totalHarga)}*")
-        sb.appendLine("Bayar (${transaction.metodeBayar}): ${Formatters.rupiah(transaction.bayar)}")
-        sb.appendLine("Kembali : ${Formatters.rupiah(transaction.kembalian)}")
+        val totalDiskon = transaction.parseTotalDiscount()
+
+        if (hasItemizedSplit) {
+            sb.appendLine("*RINCIAN PER PEMESAN (${splits.size} Org):*")
+            splits.forEachIndexed { idx, sp ->
+                val methodSuffix = if (splitMeta.paymentMode == "SINGLE") "" else " [${sp.method}]"
+                sb.appendLine("*${idx + 1}. ${sp.payerName}$methodSuffix*")
+                sp.items.forEach { spItem ->
+                    sb.appendLine("  • ${spItem.displayQtyLabel} ${spItem.namaProduk}: ${Formatters.rupiah(spItem.subtotal)}")
+                }
+                if (sp.discountShare > 0L || sp.serviceShare > 0L || sp.taxShare > 0L) {
+                    sb.appendLine("  Subtotal: ${Formatters.rupiah(sp.subtotalItems)}")
+                    if (sp.discountShare > 0L) sb.appendLine("  Diskon  : -${Formatters.rupiah(sp.discountShare)}")
+                    if (sp.serviceShare > 0L) sb.appendLine("  ${splitMeta.serviceLabel} : +${Formatters.rupiah(sp.serviceShare)}")
+                    if (sp.taxShare > 0L) sb.appendLine("  ${splitMeta.taxLabel}   : +${Formatters.rupiah(sp.taxShare)}")
+                }
+                sb.appendLine("  *Total ${sp.payerName}: ${Formatters.rupiah(sp.amount)}*")
+            }
+            sb.appendLine("--------------------------------")
+            val itemsSubTotal = splits.sumOf { it.subtotalItems }
+            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+                sb.appendLine("Subtotal Item : ${Formatters.rupiah(itemsSubTotal)}")
+                if (totalDiskon > 0L) sb.appendLine("Total Diskon  : -${Formatters.rupiah(totalDiskon)}")
+                if (splitMeta.serviceFee > 0L) sb.appendLine("${splitMeta.serviceLabel} : +${Formatters.rupiah(splitMeta.serviceFee)}")
+                if (splitMeta.taxAmount > 0L) sb.appendLine("${splitMeta.taxLabel} (${splitMeta.taxPercent}%): +${Formatters.rupiah(splitMeta.taxAmount)}")
+            }
+            sb.appendLine("*GRAND TOTAL : ${Formatters.rupiah(transaction.totalHarga)}*")
+            sb.appendLine("Rincian Pembayaran:")
+            if (splitMeta.paymentMode == "SINGLE") {
+                sb.appendLine("• ${transaction.metodeBayar}: ${Formatters.rupiah(transaction.bayar)}")
+                sb.appendLine("• Kembalian: ${Formatters.rupiah(transaction.kembalian)}")
+            } else {
+                splits.forEach { sp ->
+                    val changeTxt = if (sp.change > 0L) " (Kembali ${Formatters.rupiah(sp.change)})" else ""
+                    sb.appendLine("• ${sp.payerName} [${sp.method}]: ${Formatters.rupiah(sp.paid)}$changeTxt")
+                }
+                sb.appendLine("Total Dibayar : ${Formatters.rupiah(transaction.bayar)}")
+                sb.appendLine("Total Kembali : ${Formatters.rupiah(transaction.kembalian)}")
+            }
+        } else {
+            transaction.parseItems().forEach { item ->
+                sb.appendLine("• ${item.namaProduk}")
+                if (item.diskonPerUnit > 0L && item.hargaAsli > item.hargaJual) {
+                    sb.appendLine("  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaAsli)} = ${Formatters.rupiah(item.hargaAsli * item.qty)}")
+                    sb.appendLine("  Diskon (-${Formatters.rupiah(item.diskonPerUnit)}/ut) = -${Formatters.rupiah(item.diskonSubtotal)}")
+                    sb.appendLine("  Subtotal = *${Formatters.rupiah(item.subtotal)}*")
+                } else {
+                    sb.appendLine("  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaJual)} = *${Formatters.rupiah(item.subtotal)}*")
+                }
+            }
+            sb.appendLine("--------------------------------")
+            val subtotalBeforeAdj = (transaction.totalHarga + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
+            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+                sb.appendLine("Subtotal      : ${Formatters.rupiah(subtotalBeforeAdj)}")
+                if (totalDiskon > 0L) sb.appendLine("Total Diskon  : -${Formatters.rupiah(totalDiskon)}")
+                if (splitMeta.serviceFee > 0L) sb.appendLine("${splitMeta.serviceLabel} : +${Formatters.rupiah(splitMeta.serviceFee)}")
+                if (splitMeta.taxAmount > 0L) sb.appendLine("${splitMeta.taxLabel} (${splitMeta.taxPercent}%): +${Formatters.rupiah(splitMeta.taxAmount)}")
+            }
+            sb.appendLine("*TOTAL   : ${Formatters.rupiah(transaction.totalHarga)}*")
+            sb.appendLine("Bayar (${transaction.metodeBayar}): ${Formatters.rupiah(transaction.bayar)}")
+            sb.appendLine("Kembali : ${Formatters.rupiah(transaction.kembalian)}")
+            if (splits.isNotEmpty()) {
+                sb.appendLine("--------------------------------")
+                sb.appendLine("*Bayar Terpisah (${splits.size} Org):*")
+                splits.forEach { sp ->
+                    val notePart = if (sp.note.isNotBlank()) " (${sp.note})" else ""
+                    sb.appendLine("• ${sp.payerName}$notePart [${sp.method}]: *${Formatters.rupiah(sp.amount)}*")
+                    sb.appendLine("  Bayar ${Formatters.rupiah(sp.paid)} • Kembali ${Formatters.rupiah(sp.change)}")
+                }
+            }
+        }
         sb.appendLine("--------------------------------")
         if (settings.catatanStruk.isNotBlank()) {
             sb.appendLine("_${settings.catatanStruk}_")
         }
-        sb.append("Struk digital oleh Kasir KU")
+        sb.append(RECEIPT_PROMO_FOOTER)
         return sb.toString()
     }
 
@@ -212,7 +285,21 @@ object WhatsAppManager {
     ): File {
         val width = 540
         val items = transaction.parseItems()
-        val estHeight = 460 + items.size * 60
+        val splits = transaction.parseSplitPayments()
+        val splitMeta = transaction.parseSplitOrderMeta()
+        val hasItemizedSplit = splits.any {
+            it.items.isNotEmpty() || it.discountShare > 0L || it.serviceShare > 0L || it.taxShare > 0L
+        }
+        val totalDiskon = transaction.parseTotalDiscount()
+        val specialLabel = transaction.parseSpecialPriceLabel()
+        val splitItemsTotal = splits.sumOf { it.items.size }
+        val estHeight = 600 +
+            (if (hasItemizedSplit) 0 else items.size * 76) +
+            (if (totalDiskon > 0L) 56 else 0) +
+            (if (splitMeta.serviceFee > 0L) 30 else 0) +
+            (if (splitMeta.taxAmount > 0L) 30 else 0) +
+            (if (specialLabel.isNotBlank()) 32 else 0) +
+            (if (splits.isNotEmpty()) 96 + splits.size * 150 + splitItemsTotal * 28 else 0)
         val bitmap = Bitmap.createBitmap(width, estHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap).apply { drawColor(Color.WHITE) }
 
@@ -270,7 +357,7 @@ object WhatsAppManager {
         canvas.drawText("No: ${transaction.idTransaksi.takeLast(14)}", pad, y, leftPaint)
         canvas.drawText("${transaction.tanggal} ${transaction.waktu}", width - pad, y, rightPaint)
         y += 24f
-        canvas.drawText("Kasir: ${transaction.kasir}", pad, y, leftPaint)
+        canvas.drawText("Karyawan: ${transaction.kasir}", pad, y, leftPaint)
         canvas.drawText(transaction.status, width - pad, y, rightPaint)
         y += 24f
         val customer = transaction.parseCustomerName()
@@ -278,36 +365,179 @@ object WhatsAppManager {
             canvas.drawText("Pelanggan: $customer", pad, y, leftPaint)
             y += 24f
         }
+        if (specialLabel.isNotBlank() || transaction.metodePesanan.startsWith("Harga Khusus", ignoreCase = true)) {
+            canvas.drawText("Mode: ${transaction.metodePesanan}", pad, y, boldLeft)
+            y += 24f
+        }
         canvas.drawLine(pad, y, width - pad, y, dividerPaint)
         y += 28f
 
-        items.forEach { item ->
-            canvas.drawText(item.namaProduk.take(36), pad, y, boldLeft)
-            y += 24f
-            canvas.drawText("  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaJual)}", pad, y, leftPaint)
-            canvas.drawText(Formatters.rupiah(item.subtotal), width - pad, y, rightPaint)
+        if (hasItemizedSplit) {
+            canvas.drawText("RINCIAN PER PEMESAN (${splits.size} Org)", pad, y, boldLeft)
+            y += 26f
+            splits.forEachIndexed { idx, sp ->
+                val title = if (splitMeta.paymentMode == "SINGLE") {
+                    "${idx + 1}. ${sp.payerName}"
+                } else {
+                    "${idx + 1}. ${sp.payerName} [${sp.method}]"
+                }
+                canvas.drawText(title.take(36), pad, y, boldLeft)
+                y += 22f
+                sp.items.forEach { spItem ->
+                    canvas.drawText("  ${spItem.displayQtyLabel} ${spItem.namaProduk}".take(28), pad, y, leftPaint)
+                    canvas.drawText(Formatters.rupiah(spItem.subtotal), width - pad, y, rightPaint)
+                    y += 22f
+                }
+                if (sp.discountShare > 0L || sp.serviceShare > 0L || sp.taxShare > 0L) {
+                    canvas.drawText("  Subtotal", pad, y, leftPaint)
+                    canvas.drawText(Formatters.rupiah(sp.subtotalItems), width - pad, y, rightPaint)
+                    y += 20f
+                    if (sp.discountShare > 0L) {
+                        canvas.drawText("  Diskon", pad, y, leftPaint)
+                        canvas.drawText("-${Formatters.rupiah(sp.discountShare)}", width - pad, y, rightPaint)
+                        y += 20f
+                    }
+                    if (sp.serviceShare > 0L) {
+                        canvas.drawText("  ${splitMeta.serviceLabel}", pad, y, leftPaint)
+                        canvas.drawText("+${Formatters.rupiah(sp.serviceShare)}", width - pad, y, rightPaint)
+                        y += 20f
+                    }
+                    if (sp.taxShare > 0L) {
+                        canvas.drawText("  ${splitMeta.taxLabel}", pad, y, leftPaint)
+                        canvas.drawText("+${Formatters.rupiah(sp.taxShare)}", width - pad, y, rightPaint)
+                        y += 20f
+                    }
+                }
+                canvas.drawText("  Total ${sp.payerName}".take(26), pad, y, boldLeft)
+                canvas.drawText(Formatters.rupiah(sp.amount), width - pad, y, boldRight)
+                y += 28f
+            }
+            canvas.drawLine(pad, y, width - pad, y, dividerPaint)
             y += 28f
-        }
+            val itemsSubTotal = splits.sumOf { it.subtotalItems }
+            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+                canvas.drawText("Subtotal Item", pad, y, leftPaint)
+                canvas.drawText(Formatters.rupiah(itemsSubTotal), width - pad, y, rightPaint)
+                y += 24f
+                if (totalDiskon > 0L) {
+                    canvas.drawText("Total Diskon", pad, y, leftPaint)
+                    canvas.drawText("-${Formatters.rupiah(totalDiskon)}", width - pad, y, rightPaint)
+                    y += 24f
+                }
+                if (splitMeta.serviceFee > 0L) {
+                    canvas.drawText(splitMeta.serviceLabel.take(26), pad, y, leftPaint)
+                    canvas.drawText("+${Formatters.rupiah(splitMeta.serviceFee)}", width - pad, y, rightPaint)
+                    y += 24f
+                }
+                if (splitMeta.taxAmount > 0L) {
+                    canvas.drawText("${splitMeta.taxLabel} (${splitMeta.taxPercent}%)".take(26), pad, y, leftPaint)
+                    canvas.drawText("+${Formatters.rupiah(splitMeta.taxAmount)}", width - pad, y, rightPaint)
+                    y += 24f
+                }
+            }
+            canvas.drawText("GRAND TOTAL", pad, y, boldLeft)
+            canvas.drawText(Formatters.rupiah(transaction.totalHarga), width - pad, y, boldRight)
+            y += 26f
+            canvas.drawText("Rincian Pembayaran:", pad, y, boldLeft)
+            y += 24f
+            if (splitMeta.paymentMode == "SINGLE") {
+                canvas.drawText("  ${transaction.metodeBayar}", pad, y, leftPaint)
+                canvas.drawText(Formatters.rupiah(transaction.bayar), width - pad, y, rightPaint)
+                y += 22f
+                canvas.drawText("  Kembalian", pad, y, leftPaint)
+                canvas.drawText(Formatters.rupiah(transaction.kembalian), width - pad, y, rightPaint)
+                y += 24f
+            } else {
+                splits.forEach { sp ->
+                    canvas.drawText("  ${sp.payerName} [${sp.method}]".take(26), pad, y, leftPaint)
+                    canvas.drawText(Formatters.rupiah(sp.paid), width - pad, y, rightPaint)
+                    y += 22f
+                }
+                canvas.drawText("Total Dibayar", pad, y, boldLeft)
+                canvas.drawText(Formatters.rupiah(transaction.bayar), width - pad, y, rightPaint)
+                y += 22f
+                canvas.drawText("Total Kembali", pad, y, leftPaint)
+                canvas.drawText(Formatters.rupiah(transaction.kembalian), width - pad, y, rightPaint)
+                y += 24f
+            }
+        } else {
+            items.forEach { item ->
+                canvas.drawText(item.namaProduk.take(36), pad, y, boldLeft)
+                y += 24f
+                if (item.diskonPerUnit > 0L && item.hargaAsli > item.hargaJual) {
+                    canvas.drawText("  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaAsli)}", pad, y, leftPaint)
+                    canvas.drawText(Formatters.rupiah(item.hargaAsli * item.qty), width - pad, y, rightPaint)
+                    y += 22f
+                    canvas.drawText("  Diskon (-${Formatters.rupiah(item.diskonPerUnit)}/ut)", pad, y, leftPaint)
+                    canvas.drawText("-${Formatters.rupiah(item.diskonSubtotal)}", width - pad, y, rightPaint)
+                    y += 26f
+                } else {
+                    canvas.drawText("  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaJual)}", pad, y, leftPaint)
+                    canvas.drawText(Formatters.rupiah(item.subtotal), width - pad, y, rightPaint)
+                    y += 28f
+                }
+            }
 
-        canvas.drawLine(pad, y, width - pad, y, dividerPaint)
-        y += 30f
-        canvas.drawText("TOTAL", pad, y, boldLeft)
-        canvas.drawText(Formatters.rupiah(transaction.totalHarga), width - pad, y, boldRight)
-        y += 26f
-        canvas.drawText("Bayar (${transaction.metodeBayar})", pad, y, leftPaint)
-        canvas.drawText(Formatters.rupiah(transaction.bayar), width - pad, y, rightPaint)
-        y += 24f
-        canvas.drawText("Kembalian", pad, y, leftPaint)
-        canvas.drawText(Formatters.rupiah(transaction.kembalian), width - pad, y, rightPaint)
-        y += 24f
+            canvas.drawLine(pad, y, width - pad, y, dividerPaint)
+            y += 30f
+            val subtotalBeforeAdj = (transaction.totalHarga + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
+            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+                canvas.drawText("Subtotal", pad, y, leftPaint)
+                canvas.drawText(Formatters.rupiah(subtotalBeforeAdj), width - pad, y, rightPaint)
+                y += 24f
+                if (totalDiskon > 0L) {
+                    canvas.drawText("Total Diskon", pad, y, leftPaint)
+                    canvas.drawText("-${Formatters.rupiah(totalDiskon)}", width - pad, y, rightPaint)
+                    y += 24f
+                }
+                if (splitMeta.serviceFee > 0L) {
+                    canvas.drawText(splitMeta.serviceLabel.take(26), pad, y, leftPaint)
+                    canvas.drawText("+${Formatters.rupiah(splitMeta.serviceFee)}", width - pad, y, rightPaint)
+                    y += 24f
+                }
+                if (splitMeta.taxAmount > 0L) {
+                    canvas.drawText("${splitMeta.taxLabel} (${splitMeta.taxPercent}%)".take(26), pad, y, leftPaint)
+                    canvas.drawText("+${Formatters.rupiah(splitMeta.taxAmount)}", width - pad, y, rightPaint)
+                    y += 24f
+                }
+            }
+            canvas.drawText("TOTAL", pad, y, boldLeft)
+            canvas.drawText(Formatters.rupiah(transaction.totalHarga), width - pad, y, boldRight)
+            y += 26f
+            canvas.drawText("Bayar (${transaction.metodeBayar})", pad, y, leftPaint)
+            canvas.drawText(Formatters.rupiah(transaction.bayar), width - pad, y, rightPaint)
+            y += 24f
+            canvas.drawText("Kembalian", pad, y, leftPaint)
+            canvas.drawText(Formatters.rupiah(transaction.kembalian), width - pad, y, rightPaint)
+            y += 24f
+            if (splits.isNotEmpty()) {
+                canvas.drawLine(pad, y, width - pad, y, dividerPaint)
+                y += 26f
+                canvas.drawText("Bayar Terpisah (${splits.size} Org)", pad, y, boldLeft)
+                y += 24f
+                splits.forEach { sp ->
+                    val title = if (sp.note.isNotBlank()) "${sp.payerName} (${sp.note})" else sp.payerName
+                    canvas.drawText("${title.take(26)} [${sp.method}]", pad, y, leftPaint)
+                    canvas.drawText(Formatters.rupiah(sp.amount), width - pad, y, rightPaint)
+                    y += 22f
+                    canvas.drawText("  Bayar ${Formatters.rupiah(sp.paid)}", pad, y, centerPaint.apply { textAlign = Paint.Align.LEFT })
+                    canvas.drawText("Kembali ${Formatters.rupiah(sp.change)}", width - pad, y, rightPaint)
+                    y += 24f
+                }
+                centerPaint.textAlign = Paint.Align.CENTER
+            }
+        }
         canvas.drawLine(pad, y, width - pad, y, dividerPaint)
         y += 30f
         if (settings.catatanStruk.isNotBlank()) {
             canvas.drawText(settings.catatanStruk.take(44), cx, y, centerPaint)
             y += 24f
         }
-        canvas.drawText("Struk Digital • Kasir KU", cx, y, centerPaint)
-        y += 28f
+        RECEIPT_PROMO_FOOTER.lines().forEach { footerLine ->
+            canvas.drawText(footerLine, cx, y, centerPaint)
+            y += 22f
+        }
+        y += 10f
 
         val finalBitmap = Bitmap.createBitmap(bitmap, 0, 0, width, y.toInt().coerceAtMost(bitmap.height))
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }

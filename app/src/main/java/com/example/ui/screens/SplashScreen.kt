@@ -47,6 +47,7 @@ fun SplashScreen(
     onResolveDestination: suspend () -> StartupDestination,
     onNavigateToWelcomeRole: () -> Unit,
     onNavigateToSetup: () -> Unit,
+    onNavigateToOwnerKeySetup: () -> Unit,
     onNavigateToKasirSetup: () -> Unit,
     onNavigateToLogin: () -> Unit,
     onNavigateToOwnerMain: () -> Unit,
@@ -63,6 +64,7 @@ fun SplashScreen(
         when (latestResolver()) {
             StartupDestination.WELCOME_ROLE -> onNavigateToWelcomeRole()
             StartupDestination.SETUP -> onNavigateToSetup()
+            StartupDestination.OWNER_KEY_SETUP -> onNavigateToOwnerKeySetup()
             StartupDestination.KASIR_SETUP -> onNavigateToKasirSetup()
             StartupDestination.LOGIN -> onNavigateToLogin()
             StartupDestination.OWNER_MAIN -> onNavigateToOwnerMain()

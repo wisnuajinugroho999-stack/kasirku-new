@@ -10,6 +10,16 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,6 +36,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +91,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -100,6 +112,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.CashFlowRecord
+import com.example.domain.model.RECEIPT_PROMO_FOOTER
 import com.example.domain.model.StoreSettings
 import com.example.domain.model.TransactionRecord
 import com.example.sync.SyncStatus
@@ -107,6 +120,7 @@ import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueContainer
+import com.example.ui.theme.PrimaryBlueDark
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SlateBackground
 import com.example.ui.theme.SlateBorder
@@ -133,19 +147,35 @@ fun BusyOverlayDialog(isBusy: Boolean, message: String) {
     if (!isBusy) return
     Dialog(onDismissRequest = {}) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(20.dp),
             color = PureWhite,
-            tonalElevation = 6.dp
+            tonalElevation = 8.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, SlateBorder.copy(alpha = 0.85f)),
+            modifier = Modifier.widthIn(min = 210.dp, max = 280.dp)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularProgressIndicator(color = PrimaryBlue)
-                Spacer(Modifier.height(16.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = PrimaryBlueContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.size(60.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            color = PrimaryBlue,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
                 Text(
                     text = message.ifBlank { "Memproses..." },
                     style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
                     color = SlateTextPrimary,
                     textAlign = TextAlign.Center
                 )
@@ -199,26 +229,54 @@ fun ProductThumbnail(
     name: String,
     modifier: Modifier = Modifier
 ) {
+    val shape = RoundedCornerShape(12.dp)
     if (fotoUrl.isNotBlank()) {
         AsyncImage(
             model = fotoUrl,
             contentDescription = "Foto produk $name",
-            modifier = modifier.clip(RoundedCornerShape(10.dp)),
+            modifier = modifier
+                .clip(shape)
+                .background(SlateSurfaceVariant)
+                .border(1.dp, SlateBorder.copy(alpha = 0.7f), shape),
             contentScale = ContentScale.Crop
         )
     } else {
+        val initials = name.trim().split(" ")
+            .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+            .take(2)
+            .joinToString("")
+            .ifEmpty { "KU" }
         Box(
             modifier = modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(SlateSurfaceVariant),
+                .clip(shape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            PrimaryBlueContainer.copy(alpha = 0.9f),
+                            PureWhite
+                        )
+                    )
+                )
+                .border(1.dp, SlateBorder.copy(alpha = 0.75f), shape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Default.Store,
-                contentDescription = name,
-                tint = SlateTextMuted,
-                modifier = Modifier.size(28.dp)
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Store,
+                    contentDescription = name,
+                    tint = PrimaryBlueDark.copy(alpha = 0.75f),
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = PrimaryBlue
+                )
+            }
         }
     }
 }
@@ -567,10 +625,14 @@ fun ReceiptPreviewDialog(
 
                         ReceiptLine("No. Trx", transaction.idTransaksi.takeLast(14))
                         ReceiptLine("Tanggal", "${transaction.tanggal} ${transaction.waktu}")
-                        ReceiptLine("Kasir", transaction.kasir)
+                        ReceiptLine("Karyawan", transaction.kasir)
                         val customer = transaction.parseCustomerName()
                         if (customer.isNotBlank()) {
                             ReceiptLine("Pelanggan", customer)
+                        }
+                        val specialLabel = transaction.parseSpecialPriceLabel()
+                        if (specialLabel.isNotBlank() || transaction.metodePesanan.startsWith("Harga Khusus", ignoreCase = true)) {
+                            ReceiptLine("Mode Harga", transaction.metodePesanan)
                         }
                         ReceiptLine("Status", transaction.status)
 
@@ -578,30 +640,179 @@ fun ReceiptPreviewDialog(
                         DashedDivider()
                         Spacer(Modifier.height(8.dp))
 
-                        transaction.parseItems().forEach { item ->
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = item.namaProduk,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = SlateTextPrimary
-                                )
-                                ReceiptLine(
-                                    "  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaJual)}",
-                                    Formatters.rupiah(item.subtotal)
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
+                        val splits = transaction.parseSplitPayments()
+                        val splitMeta = transaction.parseSplitOrderMeta()
+                        val hasItemizedSplit = splits.any {
+                            it.items.isNotEmpty() || it.discountShare > 0L || it.serviceShare > 0L || it.taxShare > 0L
                         }
+                        val totalDiskon = transaction.parseTotalDiscount()
 
-                        Spacer(Modifier.height(4.dp))
-                        DashedDivider()
-                        Spacer(Modifier.height(8.dp))
+                        if (hasItemizedSplit) {
+                            Text(
+                                text = "RINCIAN PER PEMESAN (${splits.size} Orang)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = PrimaryBlue,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(6.dp))
 
-                        ReceiptLine("TOTAL", Formatters.rupiah(transaction.totalHarga), bold = true)
-                        ReceiptLine("Bayar (${transaction.metodeBayar})", Formatters.rupiah(transaction.bayar))
-                        ReceiptLine("Kembalian", Formatters.rupiah(transaction.kembalian))
+                            splits.forEachIndexed { idx, sp ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(SlateBackground.copy(alpha = 0.65f))
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    ReceiptLine(
+                                        left = "${idx + 1}. ${sp.payerName}",
+                                        right = if (splitMeta.paymentMode == "SINGLE") "" else "[${sp.method}]",
+                                        bold = true
+                                    )
+                                    sp.items.forEach { spItem ->
+                                        ReceiptLine(
+                                            left = "  ${spItem.displayQtyLabel} ${spItem.namaProduk}",
+                                            right = Formatters.rupiah(spItem.subtotal)
+                                        )
+                                    }
+                                    if (sp.discountShare > 0L || sp.serviceShare > 0L || sp.taxShare > 0L) {
+                                        ReceiptLine("  Subtotal", Formatters.rupiah(sp.subtotalItems))
+                                        if (sp.discountShare > 0L) {
+                                            ReceiptLine("  Diskon", "-${Formatters.rupiah(sp.discountShare)}")
+                                        }
+                                        if (sp.serviceShare > 0L) {
+                                            ReceiptLine("  ${splitMeta.serviceLabel}", "+${Formatters.rupiah(sp.serviceShare)}")
+                                        }
+                                        if (sp.taxShare > 0L) {
+                                            ReceiptLine("  ${splitMeta.taxLabel}", "+${Formatters.rupiah(sp.taxShare)}")
+                                        }
+                                    }
+                                    ReceiptLine(
+                                        left = "  Total ${sp.payerName}",
+                                        right = Formatters.rupiah(sp.amount),
+                                        bold = true
+                                    )
+                                }
+                                if (idx < splits.lastIndex) Spacer(Modifier.height(6.dp))
+                            }
+
+                            Spacer(Modifier.height(6.dp))
+                            DashedDivider()
+                            Spacer(Modifier.height(8.dp))
+
+                            val itemsSubTotal = splits.sumOf { it.subtotalItems }
+                            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+                                ReceiptLine("Subtotal Item", Formatters.rupiah(itemsSubTotal))
+                                if (totalDiskon > 0L) {
+                                    ReceiptLine("Total Diskon", "-${Formatters.rupiah(totalDiskon)}")
+                                }
+                                if (splitMeta.serviceFee > 0L) {
+                                    ReceiptLine(splitMeta.serviceLabel, "+${Formatters.rupiah(splitMeta.serviceFee)}")
+                                }
+                                if (splitMeta.taxAmount > 0L) {
+                                    ReceiptLine("${splitMeta.taxLabel} (${splitMeta.taxPercent}%)", "+${Formatters.rupiah(splitMeta.taxAmount)}")
+                                }
+                            }
+                            ReceiptLine("GRAND TOTAL", Formatters.rupiah(transaction.totalHarga), bold = true)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "RINCIAN PEMBAYARAN",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = SlateTextSecondary,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (splitMeta.paymentMode == "SINGLE") {
+                                ReceiptLine("Metode (${transaction.metodeBayar})", Formatters.rupiah(transaction.bayar))
+                                ReceiptLine("Kembalian", Formatters.rupiah(transaction.kembalian))
+                            } else {
+                                splits.forEach { sp ->
+                                    val detail = if (sp.change > 0L) {
+                                        "${Formatters.rupiah(sp.paid)} (Kmb ${Formatters.rupiah(sp.change)})"
+                                    } else {
+                                        Formatters.rupiah(sp.paid)
+                                    }
+                                    ReceiptLine("• ${sp.payerName} [${sp.method}]", detail)
+                                }
+                                ReceiptLine("Total Dibayar", Formatters.rupiah(transaction.bayar), bold = true)
+                                ReceiptLine("Total Kembali", Formatters.rupiah(transaction.kembalian))
+                            }
+                        } else {
+                            transaction.parseItems().forEach { item ->
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = item.namaProduk,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = SlateTextPrimary
+                                    )
+                                    if (item.diskonPerUnit > 0L && item.hargaAsli > item.hargaJual) {
+                                        ReceiptLine(
+                                            "  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaAsli)}",
+                                            Formatters.rupiah(item.hargaAsli * item.qty)
+                                        )
+                                        ReceiptLine(
+                                            "  Diskon (-${Formatters.rupiah(item.diskonPerUnit)}/ut)",
+                                            "-${Formatters.rupiah(item.diskonSubtotal)}"
+                                        )
+                                    } else {
+                                        ReceiptLine(
+                                            "  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaJual)}",
+                                            Formatters.rupiah(item.subtotal)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+                            DashedDivider()
+                            Spacer(Modifier.height(8.dp))
+
+                            val subtotalBeforeAdj = (transaction.totalHarga + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
+                            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+                                ReceiptLine("Subtotal", Formatters.rupiah(subtotalBeforeAdj))
+                                if (totalDiskon > 0L) {
+                                    ReceiptLine("Total Diskon", "-${Formatters.rupiah(totalDiskon)}")
+                                }
+                                if (splitMeta.serviceFee > 0L) {
+                                    ReceiptLine(splitMeta.serviceLabel, "+${Formatters.rupiah(splitMeta.serviceFee)}")
+                                }
+                                if (splitMeta.taxAmount > 0L) {
+                                    ReceiptLine("${splitMeta.taxLabel} (${splitMeta.taxPercent}%)", "+${Formatters.rupiah(splitMeta.taxAmount)}")
+                                }
+                            }
+                            ReceiptLine("TOTAL", Formatters.rupiah(transaction.totalHarga), bold = true)
+                            ReceiptLine("Bayar (${transaction.metodeBayar})", Formatters.rupiah(transaction.bayar))
+                            ReceiptLine("Kembalian", Formatters.rupiah(transaction.kembalian))
+
+                            if (splits.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                DashedDivider()
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Bayar Terpisah (${splits.size} Orang)",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = PrimaryBlue,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                splits.forEach { sp ->
+                                    val title = if (sp.note.isNotBlank()) "${sp.payerName} (${sp.note})" else sp.payerName
+                                    ReceiptLine("• $title [${sp.method}]", Formatters.rupiah(sp.amount))
+                                    ReceiptLine(
+                                        "  Bayar: ${Formatters.rupiah(sp.paid)}",
+                                        "Kembali: ${Formatters.rupiah(sp.change)}"
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(Modifier.height(10.dp))
                         DashedDivider()
@@ -617,9 +828,10 @@ fun ReceiptPreviewDialog(
                             Spacer(Modifier.height(4.dp))
                         }
                         Text(
-                            text = "Modul ${settings.printerModul.uppercase()} • ${settings.kertasUkuran}",
-                            fontSize = 10.sp,
-                            color = SlateTextMuted
+                            text = RECEIPT_PROMO_FOOTER,
+                            fontSize = 10.5.sp,
+                            color = SlateTextMuted,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -964,7 +1176,7 @@ fun SyncStatusPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val (bgColor, fgColor, icon, label) = when {
+    val pillState = when {
         syncStatus is SyncStatus.Syncing -> QuadPill(
             PrimaryBlueContainer, PrimaryBlue, Icons.Default.CloudSync, "Sinkron..."
         )
@@ -992,35 +1204,62 @@ fun SyncStatusPill(
         )
     }
 
+    val animatedBg by animateColorAsState(
+        targetValue = pillState.bg,
+        animationSpec = tween(250),
+        label = "sync_pill_bg"
+    )
+    val animatedFg by animateColorAsState(
+        targetValue = pillState.fg,
+        animationSpec = tween(250),
+        label = "sync_pill_fg"
+    )
+    val isSyncingNow = syncStatus is SyncStatus.Syncing
+
     Surface(
         onClick = onClick,
-        color = bgColor,
+        color = animatedBg,
+        border = BorderStroke(1.dp, animatedFg.copy(alpha = 0.22f)),
         shape = RoundedCornerShape(20.dp),
         modifier = modifier
             .padding(end = 6.dp)
+            .animateContentSize(animationSpec = tween(220))
             .testTag("sync_status_pill")
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (syncStatus is SyncStatus.Syncing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(13.dp),
-                    strokeWidth = 2.dp,
-                    color = fgColor
+        AnimatedContent(
+            targetState = isSyncingNow to pillState.label,
+            transitionSpec = {
+                fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+            },
+            label = "sync_pill_label_transition"
+        ) { (syncing, label) ->
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (syncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 2.dp,
+                        color = animatedFg
+                    )
+                } else {
+                    Icon(
+                        pillState.icon,
+                        contentDescription = "Status Sinkronisasi",
+                        tint = animatedFg,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = animatedFg,
+                    maxLines = 1
                 )
-            } else {
-                Icon(icon, contentDescription = "Status Sinkronisasi", tint = fgColor, modifier = Modifier.size(15.dp))
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = fgColor,
-                maxLines = 1
-            )
         }
     }
 }
@@ -1143,7 +1382,21 @@ fun EditTransactionDialog(
             Button(
                 onClick = {
                     val items = transaction.parseItems()
-                    val updatedJson = TransactionRecord.encodeDetailJson(items, customerName, customerPhone)
+                    val splits = transaction.parseSplitPayments()
+                    val splitMeta = transaction.parseSplitOrderMeta()
+                    val updatedJson = TransactionRecord.encodeDetailJson(
+                        items = items,
+                        customerName = customerName,
+                        customerPhone = customerPhone,
+                        splitPayments = splits,
+                        specialPriceLabel = transaction.parseSpecialPriceLabel(),
+                        totalDiscountOverride = transaction.parseTotalDiscount().takeIf { it > 0L },
+                        splitPaymentMode = if (splits.isNotEmpty()) splitMeta.paymentMode else "",
+                        splitOrderDiscount = splitMeta.orderDiscount,
+                        splitServiceFee = splitMeta.serviceFee,
+                        splitTaxAmount = splitMeta.taxAmount,
+                        splitTaxPercent = splitMeta.taxPercent
+                    )
                     onSave(
                         transaction.copy(
                             metodeBayar = paymentMethod,
@@ -1330,4 +1583,53 @@ fun EditCashFlowDialog(
         }
     )
 }
+
+@Composable
+fun OfflineModeBanner(
+    isOnline: Boolean,
+    pendingCount: Int,
+    isDemoMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = !isOnline && !isDemoMode,
+        enter = expandVertically(tween(240)) + fadeIn(tween(220)),
+        exit = shrinkVertically(tween(200)) + fadeOut(tween(180)),
+        modifier = modifier
+    ) {
+        Surface(
+            color = WarningAmberContainer,
+            border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("auto_offline_banner")
+        ) {
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .animateContentSize(tween(200)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CloudOff,
+                    contentDescription = "Mode Offline Otomatis",
+                    tint = WarningAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (pendingCount > 0) {
+                        "Mode Offline Otomatis • Data aman tersimpan di HP ($pendingCount antrean akan sinkron saat online)"
+                    } else {
+                        "Mode Offline Otomatis • Data tetap tersimpan di HP & otomatis sinkron saat internet kembali"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateTextPrimary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
 

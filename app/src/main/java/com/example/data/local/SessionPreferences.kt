@@ -6,13 +6,18 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.DashboardQuickMenu
+import com.example.domain.model.DevCodeConfig
 import com.example.domain.model.SessionState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlin.random.Random
 
 private val Context.kasirDataStore: DataStore<Preferences> by preferencesDataStore(name = "kasir_ku_prefs")
 
@@ -39,11 +44,24 @@ class SessionPreferences(private val context: Context) {
         val PENDING_DELETED_CASH_FLOWS = stringSetPreferencesKey("pending_deleted_cash_flows")
         val PENDING_RESET_SALDO = booleanPreferencesKey("pending_reset_saldo")
         val CONSECUTIVE_SYNC_FAILURES = intPreferencesKey("consecutive_sync_failures")
+        val LAST_SYNC_WARNING_NOTIFIED_MS = longPreferencesKey("last_sync_warning_notified_ms")
         val SUPABASE_URL = stringPreferencesKey("supabase_url")
         val SUPABASE_ANON_KEY = stringPreferencesKey("supabase_anon_key")
         val PENDING_DELETED_SUPPLIERS = stringSetPreferencesKey("pending_deleted_suppliers")
         val HAS_COMPLETED_ROLE_ONBOARDING = booleanPreferencesKey("has_completed_role_onboarding")
         val ONBOARDED_DEVICE_ROLE = stringPreferencesKey("onboarded_device_role")
+        val DEV_SETUP_CODE = stringPreferencesKey("dev_setup_code")
+        val DEV_SETUP_CODE_GENERATED_MS = longPreferencesKey("dev_setup_code_generated_ms")
+        val DEV_SETUP_CODE_INTERVAL_MINUTES = longPreferencesKey("dev_setup_code_interval_minutes")
+        val SETUP_GUIDE_YOUTUBE_URL = stringPreferencesKey("setup_guide_youtube_url")
+        val WEB_APP_URL = stringPreferencesKey("web_app_url")
+        val PENDING_DELETED_DISCOUNTS = stringSetPreferencesKey("pending_deleted_discounts")
+        val QUICK_ACCESS_MENU_IDS = stringPreferencesKey("quick_access_menu_ids")
+    }
+
+    companion object {
+        const val DEFAULT_DEV_CODE_INTERVAL_MINUTES = 60L
+        const val DEFAULT_WEB_APP_URL = "https://ais-pre-6cq4lv4lfaeyrjoabj3oke-94195315362.asia-northeast1.run.app"
     }
 
     val sessionFlow: Flow<SessionState> = context.kasirDataStore.data.map { prefs ->
@@ -60,7 +78,7 @@ class SessionPreferences(private val context: Context) {
             loggedInUserRole = if (validDb) (prefs[Keys.LOGGED_IN_USER_ROLE] ?: "") else "",
             isDemoMode = isDemo
         )
-    }
+    }.distinctUntilChanged()
 
     val printerConfigFlow: Flow<Triple<String, String, Boolean>> = context.kasirDataStore.data.map { prefs ->
         Triple(
@@ -68,26 +86,58 @@ class SessionPreferences(private val context: Context) {
             prefs[Keys.PRINTER_NAME] ?: "",
             prefs[Keys.TAMPIL_LOGO] ?: true
         )
-    }
+    }.distinctUntilChanged()
 
     val waConfigFlow: Flow<Pair<String, Boolean>> = context.kasirDataStore.data.map { prefs ->
         Pair(
             prefs[Keys.WA_STORE_NUMBER] ?: "",
             prefs[Keys.WA_PREFER_BUSINESS] ?: false
         )
-    }
+    }.distinctUntilChanged()
 
     val supabaseUrlFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
         prefs[Keys.SUPABASE_URL] ?: ""
-    }
+    }.distinctUntilChanged()
 
     val supabaseAnonKeyFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
         prefs[Keys.SUPABASE_ANON_KEY] ?: ""
-    }
+    }.distinctUntilChanged()
 
     val consecutiveSyncFailuresFlow: Flow<Int> = context.kasirDataStore.data.map { prefs ->
         prefs[Keys.CONSECUTIVE_SYNC_FAILURES] ?: 0
-    }
+    }.distinctUntilChanged()
+
+    val setupGuideYoutubeUrlFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
+        prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
+    }.distinctUntilChanged()
+
+    val webAppUrlFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
+        (prefs[Keys.WEB_APP_URL] ?: "").ifBlank { DEFAULT_WEB_APP_URL }
+    }.distinctUntilChanged()
+
+    val quickAccessMenusFlow: Flow<List<String>> = context.kasirDataStore.data.map { prefs ->
+        val raw = prefs[Keys.QUICK_ACCESS_MENU_IDS].orEmpty()
+        if (raw.isBlank()) {
+            DashboardQuickMenu.DEFAULT_IDS
+        } else {
+            DashboardQuickMenu.normalizeIds(raw.split(","))
+        }
+    }.distinctUntilChanged()
+
+    val devCodeConfigFlow: Flow<DevCodeConfig> = context.kasirDataStore.data.map { prefs ->
+        val intervalMinutes = (prefs[Keys.DEV_SETUP_CODE_INTERVAL_MINUTES] ?: DEFAULT_DEV_CODE_INTERVAL_MINUTES)
+            .coerceAtLeast(1L)
+        val generatedAt = prefs[Keys.DEV_SETUP_CODE_GENERATED_MS] ?: 0L
+        val code = prefs[Keys.DEV_SETUP_CODE].orEmpty()
+        val expiresAt = if (generatedAt > 0L) generatedAt + intervalMinutes * 60_000L else 0L
+        DevCodeConfig(
+            code = code,
+            intervalMinutes = intervalMinutes,
+            generatedAtMs = generatedAt,
+            expiresAtMs = expiresAt,
+            setupYoutubeUrl = prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
+        )
+    }.distinctUntilChanged()
 
     suspend fun saveDatabaseConnection(
         connectionLabel: String,
@@ -136,8 +186,10 @@ class SessionPreferences(private val context: Context) {
             prefs.remove(Keys.PENDING_DELETED_CUSTOMERS)
             prefs.remove(Keys.PENDING_DELETED_CASH_FLOWS)
             prefs.remove(Keys.PENDING_DELETED_SUPPLIERS)
+            prefs.remove(Keys.PENDING_DELETED_DISCOUNTS)
             prefs.remove(Keys.PENDING_RESET_SALDO)
             prefs.remove(Keys.CONSECUTIVE_SYNC_FAILURES)
+            prefs.remove(Keys.LAST_SYNC_WARNING_NOTIFIED_MS)
         }
     }
 
@@ -185,6 +237,15 @@ class SessionPreferences(private val context: Context) {
         context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_PRODUCTS) }
     }
 
+    suspend fun removePendingDeletedProducts(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_PRODUCTS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_PRODUCTS)
+            else prefs[Keys.PENDING_DELETED_PRODUCTS] = remaining
+        }
+    }
+
     suspend fun addPendingDeletedUser(userId: String) {
         context.kasirDataStore.edit { prefs ->
             val current = prefs[Keys.PENDING_DELETED_USERS].orEmpty().toMutableSet()
@@ -198,6 +259,15 @@ class SessionPreferences(private val context: Context) {
 
     suspend fun clearPendingDeletedUsers() {
         context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_USERS) }
+    }
+
+    suspend fun removePendingDeletedUsers(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_USERS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_USERS)
+            else prefs[Keys.PENDING_DELETED_USERS] = remaining
+        }
     }
 
     suspend fun setPendingResetSaldo(pending: Boolean) {
@@ -233,6 +303,15 @@ class SessionPreferences(private val context: Context) {
         context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_TRANSACTIONS) }
     }
 
+    suspend fun removePendingDeletedTransactions(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_TRANSACTIONS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_TRANSACTIONS)
+            else prefs[Keys.PENDING_DELETED_TRANSACTIONS] = remaining
+        }
+    }
+
     suspend fun addPendingDeletedCustomer(customerId: String) {
         context.kasirDataStore.edit { prefs ->
             val current = prefs[Keys.PENDING_DELETED_CUSTOMERS].orEmpty().toMutableSet()
@@ -255,6 +334,15 @@ class SessionPreferences(private val context: Context) {
 
     suspend fun clearPendingDeletedCustomers() {
         context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_CUSTOMERS) }
+    }
+
+    suspend fun removePendingDeletedCustomers(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_CUSTOMERS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_CUSTOMERS)
+            else prefs[Keys.PENDING_DELETED_CUSTOMERS] = remaining
+        }
     }
 
     suspend fun addPendingDeletedCashFlow(cashFlowId: String) {
@@ -281,6 +369,15 @@ class SessionPreferences(private val context: Context) {
         context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_CASH_FLOWS) }
     }
 
+    suspend fun removePendingDeletedCashFlows(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_CASH_FLOWS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_CASH_FLOWS)
+            else prefs[Keys.PENDING_DELETED_CASH_FLOWS] = remaining
+        }
+    }
+
 
     suspend fun getConsecutiveSyncFailures(): Int =
         context.kasirDataStore.data.first()[Keys.CONSECUTIVE_SYNC_FAILURES] ?: 0
@@ -297,6 +394,16 @@ class SessionPreferences(private val context: Context) {
     suspend fun resetConsecutiveSyncFailures() {
         context.kasirDataStore.edit { prefs ->
             prefs[Keys.CONSECUTIVE_SYNC_FAILURES] = 0
+            prefs[Keys.LAST_SYNC_WARNING_NOTIFIED_MS] = 0L
+        }
+    }
+
+    suspend fun getLastSyncWarningNotifiedMs(): Long =
+        context.kasirDataStore.data.first()[Keys.LAST_SYNC_WARNING_NOTIFIED_MS] ?: 0L
+
+    suspend fun setLastSyncWarningNotifiedMs(timestampMs: Long) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.LAST_SYNC_WARNING_NOTIFIED_MS] = timestampMs
         }
     }
 
@@ -328,6 +435,15 @@ class SessionPreferences(private val context: Context) {
         context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_SUPPLIERS) }
     }
 
+    suspend fun removePendingDeletedSuppliers(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_SUPPLIERS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_SUPPLIERS)
+            else prefs[Keys.PENDING_DELETED_SUPPLIERS] = remaining
+        }
+    }
+
     suspend fun isRoleOnboardingCompleted(): Boolean =
         context.kasirDataStore.data.first()[Keys.HAS_COMPLETED_ROLE_ONBOARDING] ?: false
 
@@ -347,5 +463,131 @@ class SessionPreferences(private val context: Context) {
             prefs.remove(Keys.HAS_COMPLETED_ROLE_ONBOARDING)
             prefs.remove(Keys.ONBOARDED_DEVICE_ROLE)
         }
+    }
+
+    suspend fun getOrRotateSetupActivationCode(nowMs: Long = System.currentTimeMillis()): DevCodeConfig {
+        var result = DevCodeConfig()
+        context.kasirDataStore.edit { prefs ->
+            val intervalMinutes = (prefs[Keys.DEV_SETUP_CODE_INTERVAL_MINUTES] ?: DEFAULT_DEV_CODE_INTERVAL_MINUTES)
+                .coerceAtLeast(1L)
+            val intervalMs = intervalMinutes * 60_000L
+            val currentCode = prefs[Keys.DEV_SETUP_CODE].orEmpty()
+            val generatedAt = prefs[Keys.DEV_SETUP_CODE_GENERATED_MS] ?: 0L
+            val isExpired = currentCode.length != 6 ||
+                generatedAt <= 0L ||
+                (nowMs - generatedAt) >= intervalMs
+
+            val activeCode: String
+            val activeGeneratedAt: Long
+            if (isExpired) {
+                activeCode = Random.nextInt(100_000, 1_000_000).toString()
+                activeGeneratedAt = nowMs
+                prefs[Keys.DEV_SETUP_CODE] = activeCode
+                prefs[Keys.DEV_SETUP_CODE_GENERATED_MS] = activeGeneratedAt
+            } else {
+                activeCode = currentCode
+                activeGeneratedAt = generatedAt
+            }
+            result = DevCodeConfig(
+                code = activeCode,
+                intervalMinutes = intervalMinutes,
+                generatedAtMs = activeGeneratedAt,
+                expiresAtMs = activeGeneratedAt + intervalMs,
+                setupYoutubeUrl = prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
+            )
+        }
+        return result
+    }
+
+    suspend fun regenerateSetupActivationCode(nowMs: Long = System.currentTimeMillis()): DevCodeConfig {
+        var result = DevCodeConfig()
+        context.kasirDataStore.edit { prefs ->
+            val intervalMinutes = (prefs[Keys.DEV_SETUP_CODE_INTERVAL_MINUTES] ?: DEFAULT_DEV_CODE_INTERVAL_MINUTES)
+                .coerceAtLeast(1L)
+            val intervalMs = intervalMinutes * 60_000L
+            val newCode = Random.nextInt(100_000, 1_000_000).toString()
+            prefs[Keys.DEV_SETUP_CODE] = newCode
+            prefs[Keys.DEV_SETUP_CODE_GENERATED_MS] = nowMs
+            result = DevCodeConfig(
+                code = newCode,
+                intervalMinutes = intervalMinutes,
+                generatedAtMs = nowMs,
+                expiresAtMs = nowMs + intervalMs,
+                setupYoutubeUrl = prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
+            )
+        }
+        return result
+    }
+
+    suspend fun setDevCodeIntervalMinutes(
+        minutes: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): DevCodeConfig {
+        val safeMinutes = minutes.coerceAtLeast(1L)
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.DEV_SETUP_CODE_INTERVAL_MINUTES] = safeMinutes
+        }
+        return getOrRotateSetupActivationCode(nowMs)
+    }
+
+    suspend fun saveSetupGuideYoutubeUrl(url: String) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] = url.trim()
+        }
+    }
+
+    suspend fun getSetupGuideYoutubeUrl(): String =
+        context.kasirDataStore.data.first()[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
+
+    suspend fun saveWebAppUrl(url: String) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.WEB_APP_URL] = url.trim().ifBlank { DEFAULT_WEB_APP_URL }
+        }
+    }
+
+    suspend fun getWebAppUrl(): String =
+        (context.kasirDataStore.data.first()[Keys.WEB_APP_URL] ?: "").ifBlank { DEFAULT_WEB_APP_URL }
+
+    suspend fun addPendingDeletedDiscount(productId: String) {
+        context.kasirDataStore.edit { prefs ->
+            val current = prefs[Keys.PENDING_DELETED_DISCOUNTS].orEmpty().toMutableSet()
+            current.add(productId)
+            prefs[Keys.PENDING_DELETED_DISCOUNTS] = current
+        }
+    }
+
+    suspend fun getPendingDeletedDiscounts(): Set<String> =
+        context.kasirDataStore.data.first()[Keys.PENDING_DELETED_DISCOUNTS].orEmpty()
+
+    suspend fun clearPendingDeletedDiscounts() {
+        context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_DISCOUNTS) }
+    }
+
+    suspend fun removePendingDeletedDiscounts(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_DISCOUNTS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_DISCOUNTS)
+            else prefs[Keys.PENDING_DELETED_DISCOUNTS] = remaining
+        }
+    }
+
+    suspend fun saveQuickAccessMenus(menuIds: List<String>) {
+        val normalized = DashboardQuickMenu.normalizeIds(menuIds)
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.QUICK_ACCESS_MENU_IDS] = normalized.joinToString(",")
+        }
+    }
+
+    suspend fun getTotalPendingDeletesCount(): Int {
+        val prefs = context.kasirDataStore.data.first()
+        return prefs[Keys.PENDING_DELETED_PRODUCTS].orEmpty().size +
+            prefs[Keys.PENDING_DELETED_USERS].orEmpty().size +
+            prefs[Keys.PENDING_DELETED_TRANSACTIONS].orEmpty().size +
+            prefs[Keys.PENDING_DELETED_CUSTOMERS].orEmpty().size +
+            prefs[Keys.PENDING_DELETED_CASH_FLOWS].orEmpty().size +
+            prefs[Keys.PENDING_DELETED_SUPPLIERS].orEmpty().size +
+            prefs[Keys.PENDING_DELETED_DISCOUNTS].orEmpty().size +
+            (if (prefs[Keys.PENDING_RESET_SALDO] == true) 1 else 0)
     }
 }

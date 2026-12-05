@@ -6,10 +6,12 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import com.example.domain.model.ActivityLog
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.Customer
 import com.example.domain.model.Product
+import com.example.domain.model.ProductDiscount
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StockOpnameRecord
 import com.example.domain.model.StoreSettings
@@ -287,6 +289,13 @@ data class StoreSettingsEntity(
     val kertasUkuran: String,
     val tampilAlamat: Boolean,
     val tampilTelp: Boolean,
+    val serviceFeeEnabled: Boolean = false,
+    val serviceFeeName: String = "Biaya Layanan",
+    val serviceFeeType: String = "NOMINAL",
+    val serviceFeeValue: Long = 0L,
+    val taxEnabled: Boolean = false,
+    val taxName: String = "Pajak",
+    val taxPercent: Double = 0.0,
     val pendingSync: Boolean = false
 ) {
     fun toDomain(tampilLogo: Boolean, printerAddress: String, printerName: String) = StoreSettings(
@@ -302,7 +311,14 @@ data class StoreSettingsEntity(
         tampilTelp = tampilTelp,
         tampilLogo = tampilLogo,
         printerAddress = printerAddress,
-        printerName = printerName
+        printerName = printerName,
+        serviceFeeEnabled = serviceFeeEnabled,
+        serviceFeeName = serviceFeeName,
+        serviceFeeType = serviceFeeType,
+        serviceFeeValue = serviceFeeValue,
+        taxEnabled = taxEnabled,
+        taxName = taxName,
+        taxPercent = taxPercent
     )
 
     companion object {
@@ -318,6 +334,13 @@ data class StoreSettingsEntity(
             kertasUkuran = s.kertasUkuran,
             tampilAlamat = s.tampilAlamat,
             tampilTelp = s.tampilTelp,
+            serviceFeeEnabled = s.serviceFeeEnabled,
+            serviceFeeName = s.serviceFeeName,
+            serviceFeeType = s.serviceFeeType,
+            serviceFeeValue = s.serviceFeeValue,
+            taxEnabled = s.taxEnabled,
+            taxName = s.taxName,
+            taxPercent = s.taxPercent,
             pendingSync = pendingSync
         )
     }
@@ -485,4 +508,88 @@ data class StockOpnameEntity(
         )
     }
 }
+
+@Entity(tableName = "product_discounts")
+data class ProductDiscountEntity(
+    @PrimaryKey val productId: String,
+    val productName: String,
+    val discountType: String = ProductDiscount.TYPE_PERCENT,
+    val discountValue: Long = 0L,
+    val active: Boolean = true,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val pendingSync: Boolean = false
+) {
+    fun toDomain() = ProductDiscount(
+        productId = productId,
+        productName = productName,
+        discountType = discountType,
+        discountValue = discountValue,
+        active = active,
+        updatedAtMs = updatedAtMs
+    )
+
+    companion object {
+        fun fromDomain(d: ProductDiscount, pendingSync: Boolean = false) = ProductDiscountEntity(
+            productId = d.productId,
+            productName = d.productName,
+            discountType = d.discountType,
+            discountValue = d.discountValue,
+            active = d.active,
+            updatedAtMs = d.updatedAtMs,
+            pendingSync = pendingSync
+        )
+    }
+}
+
+@Entity(
+    tableName = "activity_logs",
+    indices = [
+        Index(value = ["tanggal"]),
+        Index(value = ["userRole"]),
+        Index(value = ["category"])
+    ]
+)
+data class ActivityLogEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val userName: String,
+    val userRole: String,
+    val category: String,
+    val actionTitle: String,
+    val description: String,
+    val tanggal: String,
+    val waktu: String,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val pendingSync: Boolean = false
+) {
+    fun toDomain() = ActivityLog(
+        id = id,
+        userId = userId,
+        userName = userName,
+        userRole = userRole,
+        category = category,
+        actionTitle = actionTitle,
+        description = description,
+        tanggal = tanggal,
+        waktu = waktu,
+        createdAtMs = createdAtMs
+    )
+
+    companion object {
+        fun fromDomain(a: ActivityLog, pendingSync: Boolean = false) = ActivityLogEntity(
+            id = a.id,
+            userId = a.userId,
+            userName = a.userName,
+            userRole = a.userRole,
+            category = a.category,
+            actionTitle = a.actionTitle,
+            description = a.description,
+            tanggal = a.tanggal,
+            waktu = a.waktu,
+            createdAtMs = a.createdAtMs,
+            pendingSync = pendingSync
+        )
+    }
+}
+
 

@@ -522,8 +522,9 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val splits = trx.parseSplitPayments()
                                         Text(
-                                            text = "${trx.tanggal} ${trx.waktu} • Kasir: ${trx.kasir}",
+                                            text = "${trx.tanggal} ${trx.waktu} • Karyawan: ${trx.kasir}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SlateTextSecondary
                                         )
@@ -532,6 +533,17 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SlateTextMuted
                                         )
+                                        if (splits.isNotEmpty()) {
+                                            Text(
+                                                text = "Bayar terpisah: " + splits.joinToString(", ") {
+                                                    "${it.payerName} (${it.method} ${Formatters.rupiah(it.amount)})"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = PrimaryBlue,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
 
                                     Column(horizontalAlignment = Alignment.End) {
@@ -771,7 +783,7 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
         AlertDialog(
             onDismissRequest = { showBulkDeleteConfirm = false },
             title = { Text("Hapus ${visibleSelected.size} Riwayat?") },
-            text = { Text("${visibleSelected.size} item riwayat (transaksi/arus kas) yang dipilih akan dihapus permanen secara lokal dan otomatis disinkronkan ke Google Sheets.") },
+            text = { Text("${visibleSelected.size} item riwayat (transaksi/arus kas) yang dipilih akan dihapus permanen secara lokal dan otomatis disinkronkan ke Supabase.") },
             confirmButton = {
                 Button(
                     onClick = {

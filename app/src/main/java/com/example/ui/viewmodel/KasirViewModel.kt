@@ -15,13 +15,21 @@ import com.example.data.remote.KasirRepository
 import com.example.data.remote.OpnameDraftEntry
 import com.example.data.remote.StartupDestination
 import com.example.data.remote.SupabaseSyncClient
+import com.example.domain.model.ActivityLog
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.Customer
+import com.example.domain.model.DashboardQuickMenu
+import com.example.domain.model.DevCodeConfig
 import com.example.domain.model.FinancialSummary
 import com.example.domain.model.PaymentOrderMode
 import com.example.domain.model.Product
+import com.example.domain.model.ProductDiscount
 import com.example.domain.model.SessionState
+import com.example.domain.model.SplitBillCalculationInput
+import com.example.domain.model.SplitBillCalculator
+import com.example.domain.model.SplitPaymentMode
+import com.example.domain.model.SplitPaymentPart
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StockOpnameRecord
 import com.example.domain.model.StoreSettings
@@ -46,22 +54,50 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class AiProductDraftItemUi(
+    val id: String,
+    val draft: AiGeneratedProductDraft,
+    val bitmap: Bitmap? = null,
+    val localImageUri: String = "",
+    val isGeneratingImage: Boolean = false,
+    val imageError: String? = null,
+    val isSelected: Boolean = true
+)
+
 sealed interface AiProductUiState {
     data object Idle : AiProductUiState
-    data object GeneratingMetadata : AiProductUiState
-    data class GeneratingImage(val draft: AiGeneratedProductDraft) : AiProductUiState
-    data class Ready(
-        val draft: AiGeneratedProductDraft,
-        val bitmap: Bitmap?,
-        val localImageUri: String,
-        val imageError: String? = null
+    data class GeneratingMetadata(val desiredCount: Int = 0) : AiProductUiState
+    data class GeneratingImages(
+        val items: List<AiProductDraftItemUi>,
+        val currentIndex: Int
     ) : AiProductUiState
+    data class Ready(val items: List<AiProductDraftItemUi>) : AiProductUiState
     data class Error(val message: String) : AiProductUiState
+}
+
+sealed interface ManualAiPhotoState {
+    data object Idle : ManualAiPhotoState
+    data object Loading : ManualAiPhotoState
+    data class Success(val url: String) : ManualAiPhotoState
+    data class Error(val message: String) : ManualAiPhotoState
+}
+
+sealed interface SupabaseConnectionStatus {
+    data object NotConfigured : SupabaseConnectionStatus
+    data object DemoMode : SupabaseConnectionStatus
+    data class Checking(val url: String) : SupabaseConnectionStatus
+    data class ValidConnected(val url: String, val checkedAt: String) : SupabaseConnectionStatus
+    data class Disconnected(
+        val url: String,
+        val reason: String,
+        val hasSavedCredentials: Boolean
+    ) : SupabaseConnectionStatus
 }
 
 class KasirViewModel(application: Application) : AndroidViewModel(application) {
@@ -107,6 +143,24 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     val stockOpnames: StateFlow<List<StockOpnameRecord>> = repository.stockOpnamesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val productDiscounts: StateFlow<List<ProductDiscount>> = repository.productDiscountsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val activityLogs: StateFlow<List<ActivityLog>> = repository.activityLogsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val devCodeConfig: StateFlow<DevCodeConfig> = sessionPrefs.devCodeConfigFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DevCodeConfig())
+
+    val quickAccessMenuIds: StateFlow<List<String>> = sessionPrefs.quickAccessMenusFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DashboardQuickMenu.DEFAULT_IDS)
+
+    val setupGuideYoutubeUrl: StateFlow<String> = sessionPrefs.setupGuideYoutubeUrlFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    val webAppUrl: StateFlow<String> = sessionPrefs.webAppUrlFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SessionPreferences.DEFAULT_WEB_APP_URL)
+
     val warehouseSummary: StateFlow<WarehouseSummary> = products
         .map { KasirRepository.computeWarehouseSummary(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, WarehouseSummary())
@@ -127,8 +181,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             SupabaseSyncClient.normalizeAnonKey(BuildConfig.SUPABASE_ANON_KEY)
         )
 
+    private val _supabaseConnectionStatus = MutableStateFlow<SupabaseConnectionStatus>(SupabaseConnectionStatus.NotConfigured)
+    val supabaseConnectionStatus: StateFlow<SupabaseConnectionStatus> = _supabaseConnectionStatus.asStateFlow()
+
     private val _aiProductState = MutableStateFlow<AiProductUiState>(AiProductUiState.Idle)
     val aiProductState: StateFlow<AiProductUiState> = _aiProductState.asStateFlow()
+
+    private val _manualAiPhotoState = MutableStateFlow<ManualAiPhotoState>(ManualAiPhotoState.Idle)
+    val manualAiPhotoState: StateFlow<ManualAiPhotoState> = _manualAiPhotoState.asStateFlow()
 
     val storeSettings: StateFlow<StoreSettings> = repository.storeSettingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, StoreSettings())
@@ -156,7 +216,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
-    private var wasOfflineSinceLaunch = false
+    private var previousOnlineState: Boolean? = null
 
     init {
         viewModelScope.launch {
@@ -170,15 +230,20 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     sess.databaseId.isNotBlank() &&
                     !sess.isDemoMode &&
                     sess.databaseId != KasirRepository.DEMO_DB_ID) to online
-            }.collect { (isConnected, online) ->
-                if (!online) {
-                    wasOfflineSinceLaunch = true
-                } else if (isConnected) {
-                    val hasPending = repository.hasPendingLocalChanges()
-                    val hasPastFailures = sessionPrefs.getConsecutiveSyncFailures() > 0
-                    if (wasOfflineSinceLaunch || hasPending || hasPastFailures) {
-                        wasOfflineSinceLaunch = false
-                        SyncCoordinator.triggerBackgroundSync(context)
+            }.distinctUntilChanged().collect { (isConnected, online) ->
+                val wasOnline = previousOnlineState
+                previousOnlineState = online
+                if (online && isConnected) {
+                    if (wasOnline == false) {
+                        SyncCoordinator.onNetworkReconnected(context)
+                    } else if (wasOnline == null) {
+                        val hasPending = repository.hasRetryablePendingLocalChanges(
+                            SyncCoordinator.unavailableOptionalTables.value
+                        )
+                        val hasPastFailures = sessionPrefs.getConsecutiveSyncFailures() > 0
+                        if (hasPending || hasPastFailures) {
+                            SyncCoordinator.triggerBackgroundSync(context)
+                        }
                     }
                 }
             }
@@ -194,10 +259,100 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         _events.tryEmit(msg)
     }
 
+    // --- Developer Setup Activation Code, YouTube Guide URL & Web Version URL ---
+
+    fun refreshSetupActivationCode() {
+        viewModelScope.launch {
+            sessionPrefs.getOrRotateSetupActivationCode()
+        }
+    }
+
+    fun regenerateSetupActivationCode() {
+        viewModelScope.launch {
+            sessionPrefs.regenerateSetupActivationCode()
+            emitMessage("Kode aktivasi setup 6 angka baru berhasil dibuat!")
+        }
+    }
+
+    fun updateDevCodeInterval(hours: Int, minutes: Int) {
+        val totalMinutes = (hours.coerceAtLeast(0) * 60 + minutes.coerceAtLeast(0)).coerceAtLeast(1)
+        viewModelScope.launch {
+            sessionPrefs.setDevCodeIntervalMinutes(totalMinutes.toLong())
+            emitMessage("Durasi pergantian kode disimpan: ${hours} jam ${minutes} menit.")
+        }
+    }
+
+    suspend fun verifySetupActivationCode(input: String): Boolean {
+        val active = sessionPrefs.getOrRotateSetupActivationCode()
+        return input.trim() == active.code
+    }
+
+    fun saveSetupGuideYoutubeUrl(url: String) {
+        viewModelScope.launch {
+            sessionPrefs.saveSetupGuideYoutubeUrl(url)
+            emitMessage("Link YouTube Panduan Setup tersimpan!")
+        }
+    }
+
+    fun saveWebAppUrl(url: String) {
+        viewModelScope.launch {
+            sessionPrefs.saveWebAppUrl(url)
+            emitMessage("Link Versi Web tersimpan!")
+        }
+    }
+
+    fun checkRoleDirectToLogin(isOwnerRole: Boolean, onResult: (canGoDirectToLogin: Boolean) -> Unit) {
+        viewModelScope.launch {
+            val savedUrl = sessionPrefs.getSupabaseUrl().trim()
+            val savedKey = SupabaseSyncClient.normalizeAnonKey(sessionPrefs.getSupabaseAnonKey())
+            val sess = repository.sessionFlow.first()
+            if (savedUrl.isBlank() || savedKey.isBlank() || !sess.isDatabaseConnected || sess.isDemoMode) {
+                onResult(false)
+                return@launch
+            }
+            val online = networkMonitor.isCurrentlyOnline()
+            val canSkip = if (online) {
+                repository.verifySavedSupabaseReachable()
+            } else {
+                true // Automatic offline mode: saved credentials + connected local DB
+            }
+            if (canSkip) {
+                sessionPrefs.completeRoleOnboarding(if (isOwnerRole) "OWNER" else "KASIR")
+            }
+            onResult(canSkip)
+        }
+    }
+
+    private fun logActivity(
+        category: String,
+        actionTitle: String,
+        description: String,
+        actor: UserAccount? = currentUser.value
+    ) {
+        val user = actor ?: return
+        viewModelScope.launch {
+            repository.recordActivityLog(
+                ActivityLog(
+                    id = Formatters.generateId("LOG"),
+                    userId = user.id,
+                    userName = user.nama,
+                    userRole = user.role,
+                    category = category,
+                    actionTitle = actionTitle,
+                    description = description,
+                    tanggal = Formatters.todayDate(),
+                    waktu = Formatters.currentTime(),
+                    createdAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
     fun connectSupabaseOneClick(
         rawUrl: String,
         rawAnonKey: String,
         clipboardSnippet: String = "",
+        onboardingRole: String? = null,
         onFieldsResolved: (String, String) -> Unit = { _, _ -> },
         onNeedsCredentials: () -> Unit = {},
         onSuccess: () -> Unit
@@ -206,6 +361,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val fallbackUrl = rawUrl.trim().trimEnd('/').ifBlank {
                 sessionPrefs.getSupabaseUrl().ifBlank { SupabaseSyncClient.DEFAULT_SUPABASE_URL }
             }
+            val explicitInputUrl = SupabaseSyncClient.extractSupabaseUrl(rawAnonKey)
+            val explicitClipUrl = SupabaseSyncClient.extractSupabaseUrl(clipboardSnippet)
             val (typedUrl, typedKey) = SupabaseSyncClient.parseQuickConfigInput(
                 rawInput = rawAnonKey,
                 fallbackUrl = fallbackUrl
@@ -214,9 +371,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 rawInput = clipboardSnippet,
                 fallbackUrl = typedUrl
             )
+            val trimmedRawUrl = rawUrl.trim().trimEnd('/')
             val finalUrl = when {
-                rawUrl.trim().isNotBlank() && !SupabaseSyncClient.isManagementToken(typedKey) ->
-                    rawUrl.trim().trimEnd('/')
+                explicitInputUrl.isNotBlank() && !SupabaseSyncClient.isManagementToken(typedKey) ->
+                    explicitInputUrl
+                trimmedRawUrl.startsWith("https://") &&
+                    trimmedRawUrl != SupabaseSyncClient.DEFAULT_SUPABASE_URL &&
+                    !SupabaseSyncClient.isManagementToken(typedKey) ->
+                    trimmedRawUrl
+                explicitClipUrl.isNotBlank() && trimmedRawUrl.isBlank() ->
+                    explicitClipUrl
+                trimmedRawUrl.isNotBlank() && !SupabaseSyncClient.isManagementToken(typedKey) ->
+                    trimmedRawUrl
                 typedUrl != SupabaseSyncClient.DEFAULT_SUPABASE_URL -> typedUrl
                 else -> clipUrl
             }
@@ -243,9 +409,16 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
             _isBusy.value = false
             res.onSuccess { session ->
+                if (!onboardingRole.isNullOrBlank()) {
+                    sessionPrefs.completeRoleOnboarding(onboardingRole)
+                }
                 val resolvedUrl = session.supabaseUrl.ifBlank { finalUrl }
                 val resolvedKey = sessionPrefs.getSupabaseAnonKey().ifBlank { finalKey }
                 onFieldsResolved(resolvedUrl, resolvedKey)
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
+                    url = resolvedUrl,
+                    checkedAt = Formatters.currentTime()
+                )
                 emitMessage("Supabase URL & Anon Key otomatis terkonfigurasi dan tersinkronisasi!")
                 onSuccess()
             }.onFailure { err ->
@@ -254,7 +427,17 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 if (resolvedSavedKey.isNotBlank() && !SupabaseSyncClient.isManagementToken(resolvedSavedKey)) {
                     onFieldsResolved(resolvedSavedUrl, resolvedSavedKey)
                 }
-                emitMessage("Koneksi Supabase gagal: ${SupabaseSyncClient.extractReadableError(err)}")
+                val readable = SupabaseSyncClient.extractReadableError(err)
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.Disconnected(
+                    url = resolvedSavedUrl,
+                    reason = readable,
+                    hasSavedCredentials = resolvedSavedKey.isNotBlank()
+                )
+                if (SupabaseSyncClient.isMissingTableError(err)) {
+                    emitMessage("URL & Anon Key tersimpan! Buka Install Database untuk menjalankan Script SQL tabel Supabase.")
+                } else {
+                    emitMessage("Koneksi Supabase gagal: $readable")
+                }
             }
         }
     }
@@ -289,11 +472,168 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             _isBusy.value = false
 
             if (syncedOnline) {
+                verifySupabaseConnection(silent = true)
                 emitMessage("Kode Supabase URL & Anon Key tersimpan dan tersinkronisasi!")
             } else {
-                emitMessage("Kode Supabase URL & Anon Key tersimpan! Bagikan ke Kasir atau tekan Masuk.")
+                verifySupabaseConnection(silent = true)
+                emitMessage("Kode Supabase URL & Anon Key tersimpan! Bagikan ke Karyawan atau tekan Masuk.")
             }
             onSaved(savedUrl, savedKey, syncedOnline)
+        }
+    }
+
+    fun verifySupabaseConnection(silent: Boolean = false) {
+        viewModelScope.launch {
+            val sess = repository.sessionFlow.first()
+            if (sess.isDemoMode || sess.databaseId == KasirRepository.DEMO_DB_ID) {
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.DemoMode
+                return@launch
+            }
+
+            val savedUrl = sessionPrefs.getSupabaseUrl()
+                .ifBlank { sess.supabaseUrl }
+                .ifBlank { SupabaseSyncClient.DEFAULT_SUPABASE_URL }
+            val savedKey = SupabaseSyncClient.normalizeAnonKey(sessionPrefs.getSupabaseAnonKey())
+                .ifBlank { SupabaseSyncClient.normalizeAnonKey(BuildConfig.SUPABASE_ANON_KEY) }
+            val hasCreds = savedKey.isNotBlank() && !SupabaseSyncClient.isManagementToken(savedKey)
+
+            if (!sess.isDatabaseConnected || sess.databaseId.isBlank()) {
+                _supabaseConnectionStatus.value = if (hasCreds) {
+                    SupabaseConnectionStatus.Disconnected(
+                        url = savedUrl,
+                        reason = "Koneksi database sedang terputus. Tekan 'Hubungkan Kembali ke Database' untuk menyambungkan ulang.",
+                        hasSavedCredentials = true
+                    )
+                } else {
+                    SupabaseConnectionStatus.NotConfigured
+                }
+                if (!silent) {
+                    emitMessage(
+                        if (hasCreds) "Database terputus. Gunakan tombol Hubungkan Kembali ke Database."
+                        else "Supabase belum dikonfigurasi."
+                    )
+                }
+                return@launch
+            }
+
+            if (!hasCreds) {
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.Disconnected(
+                    url = savedUrl,
+                    reason = "Anon Key Supabase belum tersimpan atau tidak valid.",
+                    hasSavedCredentials = false
+                )
+                return@launch
+            }
+
+            _supabaseConnectionStatus.value = SupabaseConnectionStatus.Checking(savedUrl)
+            val testResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { SupabaseSyncClient.testConnection(savedUrl, savedKey) }
+            }
+            testResult.onSuccess {
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
+                    url = savedUrl,
+                    checkedAt = Formatters.currentTime()
+                )
+                if (!silent) {
+                    emitMessage("Valid: Supabase terhubung dan siap digunakan!")
+                }
+            }.onFailure { err ->
+                val readable = SupabaseSyncClient.extractReadableError(err)
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.Disconnected(
+                    url = savedUrl,
+                    reason = readable,
+                    hasSavedCredentials = true
+                )
+                if (!silent) {
+                    emitMessage("Koneksi Supabase tidak valid / terputus: $readable")
+                }
+            }
+        }
+    }
+
+    fun reconnectSupabaseDatabase(
+        draftUrl: String = "",
+        draftKey: String = "",
+        clipboardSnippet: String = "",
+        onFieldsResolved: (String, String) -> Unit = { _, _ -> },
+        onNeedsCredentials: () -> Unit = {},
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val savedUrl = sessionPrefs.getSupabaseUrl()
+            val savedKey = SupabaseSyncClient.normalizeAnonKey(sessionPrefs.getSupabaseAnonKey())
+                .ifBlank { SupabaseSyncClient.normalizeAnonKey(BuildConfig.SUPABASE_ANON_KEY) }
+
+            val cleanDraftUrl = draftUrl.trim().trimEnd('/')
+            val fallbackUrl = savedUrl
+                .ifBlank { cleanDraftUrl }
+                .ifBlank { SupabaseSyncClient.DEFAULT_SUPABASE_URL }
+
+            val (draftParsedUrl, draftParsedKey) = SupabaseSyncClient.parseQuickConfigInput(
+                rawInput = draftKey,
+                fallbackUrl = fallbackUrl
+            )
+            val (clipUrl, clipKey) = SupabaseSyncClient.parseQuickConfigInput(
+                rawInput = clipboardSnippet,
+                fallbackUrl = fallbackUrl
+            )
+
+            val normalizedDraftKey = SupabaseSyncClient.normalizeAnonKey(draftParsedKey)
+            val normalizedClipKey = SupabaseSyncClient.normalizeAnonKey(clipKey)
+
+            val resolvedKey = when {
+                normalizedDraftKey.isNotBlank() && normalizedDraftKey != savedKey -> normalizedDraftKey
+                savedKey.isNotBlank() -> savedKey
+                normalizedDraftKey.isNotBlank() -> normalizedDraftKey
+                else -> normalizedClipKey
+            }
+
+            val resolvedUrl = when {
+                cleanDraftUrl.startsWith("https://") &&
+                    cleanDraftUrl != savedUrl &&
+                    (savedUrl.isBlank() || cleanDraftUrl != SupabaseSyncClient.DEFAULT_SUPABASE_URL) -> cleanDraftUrl
+                savedUrl.isNotBlank() -> savedUrl
+                cleanDraftUrl.startsWith("https://") -> cleanDraftUrl
+                draftParsedUrl != SupabaseSyncClient.DEFAULT_SUPABASE_URL -> draftParsedUrl
+                else -> clipUrl
+            }
+
+            if (resolvedKey.isBlank()) {
+                emitMessage("Belum ada URL/Anon Key tersimpan. Tempel Token sbp_... atau Anon Key untuk menyambungkan.")
+                onNeedsCredentials()
+                return@launch
+            }
+
+            _isBusy.value = true
+            _busyMessage.value = "Menghubungkan kembali ke database Supabase..."
+            val res = repository.connectSupabaseDatabase(resolvedUrl, resolvedKey) { step ->
+                _busyMessage.value = step
+            }
+            _isBusy.value = false
+            res.onSuccess { session ->
+                val finalUrl = session.supabaseUrl.ifBlank { resolvedUrl }
+                val finalKey = sessionPrefs.getSupabaseAnonKey().ifBlank { resolvedKey }
+                onFieldsResolved(finalUrl, finalKey)
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
+                    url = finalUrl,
+                    checkedAt = Formatters.currentTime()
+                )
+                emitMessage("Database Supabase berhasil terhubung kembali!")
+                onSuccess()
+            }.onFailure { err ->
+                val persistedUrl = sessionPrefs.getSupabaseUrl().ifBlank { resolvedUrl }
+                val persistedKey = sessionPrefs.getSupabaseAnonKey().ifBlank { resolvedKey }
+                if (persistedKey.isNotBlank() && !SupabaseSyncClient.isManagementToken(persistedKey)) {
+                    onFieldsResolved(persistedUrl, persistedKey)
+                }
+                val readable = SupabaseSyncClient.extractReadableError(err)
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.Disconnected(
+                    url = persistedUrl,
+                    reason = readable,
+                    hasSavedCredentials = persistedKey.isNotBlank()
+                )
+                emitMessage("Gagal menghubungkan kembali: $readable")
+            }
         }
     }
 
@@ -307,6 +647,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     fun connectSupabaseForKasir(
         rawUrl: String,
         rawAnonKey: String,
+        isOwner: Boolean = false,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -320,22 +661,40 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             if (cleanKey.isBlank()) {
-                emitMessage("Masukkan atau tempel Kode Anon Key Supabase dari Owner.")
+                val hint = if (isOwner) {
+                    "Masukkan atau tempel Kode Anon Key dari Supabase Anda."
+                } else {
+                    "Masukkan atau tempel Kode Anon Key Supabase dari Owner."
+                }
+                emitMessage(hint)
                 return@launch
             }
 
+            val roleLabel = if (isOwner) "Owner" else "Karyawan"
+            val onboardingKey = if (isOwner) "OWNER" else "KASIR"
+
             _isBusy.value = true
-            _busyMessage.value = "Menghubungkan perangkat Kasir ke Supabase..."
+            _busyMessage.value = "Menghubungkan perangkat $roleLabel ke Supabase..."
             val res = repository.connectSupabaseDatabase(cleanUrl, cleanKey) { step ->
                 _busyMessage.value = step
             }
             _isBusy.value = false
             res.onSuccess {
-                sessionPrefs.completeRoleOnboarding("KASIR")
-                emitMessage("Perangkat Kasir terhubung! Silakan login dengan akun Kasir Anda.")
+                sessionPrefs.completeRoleOnboarding(onboardingKey)
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
+                    url = cleanUrl,
+                    checkedAt = Formatters.currentTime()
+                )
+                emitMessage("Perangkat $roleLabel terhubung! Silakan login dengan akun $roleLabel Anda.")
                 onSuccess()
             }.onFailure { err ->
-                emitMessage("Gagal menghubungkan Supabase: ${SupabaseSyncClient.extractReadableError(err)}")
+                val readable = SupabaseSyncClient.extractReadableError(err)
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.Disconnected(
+                    url = cleanUrl,
+                    reason = readable,
+                    hasSavedCredentials = cleanKey.isNotBlank()
+                )
+                emitMessage("Gagal menghubungkan Supabase: $readable")
             }
         }
     }
@@ -348,6 +707,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isBusy.value = true
             _busyMessage.value = "Menyinkronkan data dengan Supabase..."
+            SyncCoordinator.clearUnavailableOptionalTablesCache()
             val res = SyncCoordinator.runSyncInternal(context)
             _isBusy.value = false
             res.onSuccess { synced ->
@@ -371,6 +731,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isBusy.value = true
             _busyMessage.value = "Mengunggah data offline ke Supabase..."
+            SyncCoordinator.clearUnavailableOptionalTablesCache()
             val res = SyncCoordinator.runSyncInternal(context)
             _isBusy.value = false
             res.onSuccess { count ->
@@ -457,6 +818,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
             if (matched != null) {
                 sessionPrefs.setLoggedInUserId(matched.id, matched.role)
+                logActivity(
+                    category = "Login",
+                    actionTitle = "Masuk Aplikasi",
+                    description = "${matched.nama} (${matched.role}) login ke kasir",
+                    actor = matched
+                )
                 emitMessage("Selamat datang, ${matched.nama} (${matched.role})")
                 onSuccess(matched)
             } else {
@@ -482,6 +849,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.disconnectDatabase()
             _isBusy.value = false
             res.onSuccess {
+                verifySupabaseConnection(silent = true)
                 emitMessage("Hubungan dengan database berhasil diputuskan.")
                 onDone()
             }.onFailure { err ->
@@ -492,30 +860,46 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Cart & POS Operations ---
 
+    fun effectiveDiscountedPrice(product: Product): Long {
+        val discount = productDiscounts.value.firstOrNull { it.productId == product.id && it.active }
+        return discount?.applyToPrice(product.hargaJual) ?: product.hargaJual
+    }
+
     fun addToCart(product: Product) {
-        if (product.stok <= 0) {
+        if (!product.isUnlimitedStock && product.stok <= 0) {
             emitMessage("Stok ${product.namaProduk} habis!")
             return
         }
+        val activeDiscount = productDiscounts.value.firstOrNull { it.productId == product.id && it.active }
+        val diskonUnit = activeDiscount?.computeDiscountPerUnit(product.hargaJual) ?: 0L
+        val finalUnitPrice = (product.hargaJual - diskonUnit).coerceAtLeast(0L)
+
         val current = _cart.value.toMutableList()
         val idx = current.indexOfFirst { it.productId == product.id }
         if (idx >= 0) {
             val item = current[idx]
-            if (item.qty >= product.stok) {
+            if (!product.isUnlimitedStock && item.qty >= product.stok) {
                 emitMessage("Stok ${product.namaProduk} hanya tersisa ${product.stok}.")
                 return
             }
-            current[idx] = item.copy(qty = item.qty + 1)
+            current[idx] = item.copy(
+                qty = item.qty + 1,
+                hargaJual = finalUnitPrice,
+                hargaAsli = product.hargaJual,
+                diskonPerUnit = diskonUnit
+            )
         } else {
             current.add(
                 CartItem(
                     productId = product.id,
                     kodeBarcode = product.kodeBarcode,
                     namaProduk = product.namaProduk,
-                    hargaJual = product.hargaJual,
+                    hargaJual = finalUnitPrice,
                     qty = 1,
                     satuan = product.satuan,
-                    fotoUrl = product.fotoUrl
+                    fotoUrl = product.fotoUrl,
+                    hargaAsli = product.hargaJual,
+                    diskonPerUnit = diskonUnit
                 )
             )
         }
@@ -528,8 +912,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         val idx = current.indexOfFirst { it.productId == productId }
         if (idx >= 0) {
             val item = current[idx]
-            val maxStock = product?.stok ?: Int.MAX_VALUE
-            if (item.qty >= maxStock) {
+            val isUnlimited = product?.isUnlimitedStock == true
+            val maxStock = if (isUnlimited) Int.MAX_VALUE else (product?.stok ?: Int.MAX_VALUE)
+            if (!isUnlimited && item.qty >= maxStock) {
                 emitMessage("Stok maksimal tercapai ($maxStock).")
                 return
             }
@@ -556,6 +941,43 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         _cart.value = _cart.value.filterNot { it.productId == productId }
     }
 
+    fun addCustomProductToCart(
+        name: String,
+        price: Long,
+        qty: Int = 1,
+        unit: String = "pcs"
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            emitMessage("Nama produk custom wajib diisi.")
+            return
+        }
+        if (price <= 0L) {
+            emitMessage("Harga produk custom harus lebih dari Rp 0.")
+            return
+        }
+        val safeQty = qty.coerceAtLeast(1)
+        val safeUnit = unit.trim().ifBlank { "pcs" }
+        val customId = Formatters.generateId("CUSTOM")
+        val current = _cart.value.toMutableList()
+        current.add(
+            CartItem(
+                productId = customId,
+                kodeBarcode = "CUSTOM",
+                namaProduk = cleanName,
+                hargaJual = price,
+                qty = safeQty,
+                satuan = safeUnit,
+                fotoUrl = "",
+                hargaAsli = price,
+                diskonPerUnit = 0L,
+                catatanKhusus = "Produk Custom"
+            )
+        )
+        _cart.value = current
+        emitMessage("Produk custom '$cleanName' ditambahkan ke keranjang.")
+    }
+
     fun clearCart() {
         _cart.value = emptyList()
     }
@@ -574,6 +996,278 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         return match
     }
 
+    fun saveProductDiscount(
+        product: Product,
+        discountType: String,
+        discountValue: Long,
+        active: Boolean = true,
+        onDone: () -> Unit = {}
+    ) {
+        if (discountValue <= 0L) {
+            emitMessage("Nilai diskon harus lebih dari 0.")
+            return
+        }
+        val safeVal = if (discountType == ProductDiscount.TYPE_PERCENT) {
+            discountValue.coerceIn(1L, 100L)
+        } else {
+            discountValue.coerceIn(1L, product.hargaJual.coerceAtLeast(1L))
+        }
+        viewModelScope.launch {
+            val discount = ProductDiscount(
+                productId = product.id,
+                productName = product.namaProduk,
+                discountType = discountType,
+                discountValue = safeVal,
+                active = active,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            val res = repository.upsertProductDiscount(discount)
+            res.onSuccess {
+                logActivity(
+                    category = "Diskon",
+                    actionTitle = "Atur Diskon Produk",
+                    description = "${product.namaProduk} (${if (discountType == ProductDiscount.TYPE_PERCENT) "$safeVal%" else Formatters.rupiah(safeVal)})"
+                )
+                emitMessage("Diskon '${product.namaProduk}' tersimpan!")
+                onDone()
+            }.onFailure { err ->
+                emitMessage("Gagal menyimpan diskon: ${SupabaseSyncClient.extractReadableError(err)}")
+            }
+        }
+    }
+
+    fun toggleProductDiscount(discount: ProductDiscount, active: Boolean) {
+        viewModelScope.launch {
+            repository.upsertProductDiscount(
+                discount.copy(active = active, updatedAtMs = System.currentTimeMillis())
+            ).onSuccess {
+                emitMessage(if (active) "Diskon '${discount.productName}' diaktifkan." else "Diskon '${discount.productName}' dinonaktifkan.")
+            }
+        }
+    }
+
+    fun deleteProductDiscount(discount: ProductDiscount) {
+        viewModelScope.launch {
+            repository.deleteProductDiscount(discount.productId).onSuccess {
+                logActivity("Diskon", "Hapus Diskon Produk", discount.productName)
+                emitMessage("Diskon '${discount.productName}' dihapus.")
+            }
+        }
+    }
+
+    private fun normalizeAndValidateSplits(
+        splitPayments: List<SplitPaymentPart>,
+        total: Long
+    ): Result<List<SplitPaymentPart>> {
+        if (splitPayments.size < 2) {
+            return Result.failure(IllegalArgumentException("Minimal 2 orang untuk bayar terpisah dalam 1 struk."))
+        }
+        val cleaned = splitPayments.mapIndexed { idx, part ->
+            val method = if (part.method.equals("Non-Tunai", ignoreCase = true)) "Non-Tunai" else "Tunai"
+            val computedAmount = if (part.items.isNotEmpty()) {
+                part.items.sumOf { it.subtotal }
+            } else {
+                part.amount.coerceAtLeast(0L)
+            }
+            val paid = if (method == "Non-Tunai" && part.paid < computedAmount) computedAmount else part.paid
+            SplitPaymentPart(
+                payerName = part.payerName.trim().ifBlank { "Pemesan ${idx + 1}" },
+                method = method,
+                amount = computedAmount,
+                paid = paid.coerceAtLeast(0L),
+                change = (paid - computedAmount).coerceAtLeast(0L),
+                note = part.note.trim(),
+                items = part.items
+            )
+        }
+        if (cleaned.any { it.amount <= 0L }) {
+            return Result.failure(IllegalArgumentException("Setiap orang harus memiliki minimal 1 barang dengan nominal > Rp 0."))
+        }
+        val allocated = cleaned.sumOf { it.amount }
+        if (allocated != total) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Total pembagian barang (${Formatters.rupiah(allocated)}) harus sama dengan total keranjang (${Formatters.rupiah(total)})."
+                )
+            )
+        }
+        val underpaid = cleaned.firstOrNull { it.paid < it.amount }
+        if (underpaid != null) {
+            return Result.failure(
+                IllegalArgumentException("Uang pembayaran ${underpaid.payerName} kurang dari tagihannya (${Formatters.rupiah(underpaid.amount)}).")
+            )
+        }
+        return Result.success(cleaned)
+    }
+
+    fun checkoutRevampedSplitBill(
+        input: SplitBillCalculationInput,
+        customerName: String,
+        customerPhone: String,
+        onSuccess: (TransactionRecord) -> Unit
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            if (sessionState.value.isDemoMode) {
+                KasirRepository.validateDemoNewTransaction(transactions.value.size)?.let { err ->
+                    emitMessage(err)
+                    return@launch
+                }
+            }
+            val liveStockMap = products.value.associate { it.id to it.stok }
+            val calcResult = SplitBillCalculator.calculate(
+                input = input.copy(productStockById = liveStockMap),
+                validatePayment = true
+            )
+            if (calcResult.isFailure) {
+                emitMessage(calcResult.exceptionOrNull()?.message ?: "Data bayar terpisah tidak valid.")
+                return@launch
+            }
+            val calc = calcResult.getOrThrow()
+
+            _isBusy.value = true
+            _busyMessage.value = "Menyimpan transaksi bayar terpisah (1 struk)..."
+            val cashierName = currentUser.value?.nama ?: "Karyawan"
+            val metodeBayarLabel = if (calc.paymentMode == SplitPaymentMode.SINGLE) {
+                input.singlePaymentMethod.ifBlank { "Tunai" }
+            } else {
+                val distinctMethods = calc.splitPaymentParts.map { it.method }.distinct()
+                if (distinctMethods.size == 1) distinctMethods.first() else "Split (${calc.allocations.size} Org)"
+            }
+            val totalDiscount = (calc.productDiscountTotal + calc.orderDiscount).coerceAtLeast(0L)
+
+            val trx = TransactionRecord(
+                idTransaksi = Formatters.generateId("TRX"),
+                tanggal = Formatters.todayDate(),
+                waktu = Formatters.currentTime(),
+                kasir = cashierName,
+                metodePesanan = "Bayar Terpisah (1 Struk)",
+                metodeBayar = metodeBayarLabel,
+                totalHarga = calc.grandTotal,
+                bayar = calc.totalPaid,
+                kembalian = calc.totalChange,
+                status = "Selesai",
+                detailItemJson = TransactionRecord.encodeDetailJson(
+                    items = calc.consolidatedCartItems,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    splitPayments = calc.splitPaymentParts,
+                    totalDiscountOverride = totalDiscount,
+                    splitPaymentMode = calc.paymentMode.code,
+                    splitOrderDiscount = calc.orderDiscount,
+                    splitServiceFee = calc.serviceFee,
+                    splitTaxAmount = calc.taxAmount,
+                    splitTaxPercent = calc.taxPercent,
+                    splitServiceLabel = storeSettings.value.serviceFeeName.ifBlank { "Biaya Layanan" },
+                    splitTaxLabel = storeSettings.value.taxName.ifBlank { "Pajak" }
+                )
+            )
+            val res = repository.saveTransaction(
+                transaction = trx,
+                deductStock = true,
+                saveNewCustomer = customerName.isNotBlank()
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                clearCart()
+                _lastCompletedTransaction.value = trx
+                logActivity(
+                    category = "Transaksi",
+                    actionTitle = "Bayar Terpisah (1 Struk)",
+                    description = "${calc.allocations.size} pemesan (${calc.paymentMode.label}) • Total ${Formatters.rupiah(trx.totalHarga)}"
+                )
+                emitMessage("Transaksi bayar terpisah (1 struk) berhasil disimpan!")
+                onSuccess(trx)
+            }.onFailure {
+                emitMessage("Gagal menyimpan transaksi: ${SupabaseSyncClient.extractReadableError(it)}")
+            }
+        }
+    }
+
+    fun checkoutItemSplitOrder(
+        customerName: String,
+        customerPhone: String,
+        splitParts: List<SplitPaymentPart>,
+        onSuccess: (TransactionRecord) -> Unit
+    ) {
+        val items = _cart.value
+        if (items.isEmpty()) {
+            emitMessage("Keranjang masih kosong.")
+            return
+        }
+        viewModelScope.launch {
+            if (sessionState.value.isDemoMode) {
+                KasirRepository.validateDemoNewTransaction(transactions.value.size)?.let { err ->
+                    emitMessage(err)
+                    return@launch
+                }
+            }
+            val total = items.sumOf { it.subtotal }
+            // Verify every cart product quantity is 100% allocated across splitParts
+            val cartQtyById = items.groupBy { it.productId }.mapValues { (_, list) -> list.sumOf { it.qty } }
+            val allocatedQtyById = splitParts.flatMap { it.items }
+                .groupBy { it.productId }
+                .mapValues { (_, list) -> list.sumOf { it.qty } }
+            val mismatch = cartQtyById.any { (pid, qty) -> (allocatedQtyById[pid] ?: 0) != qty } ||
+                allocatedQtyById.keys.any { it !in cartQtyById }
+            if (mismatch) {
+                emitMessage("Semua barang di keranjang harus dibagi habis ke setiap pembeli.")
+                return@launch
+            }
+
+            val validated = normalizeAndValidateSplits(splitParts, total)
+            if (validated.isFailure) {
+                emitMessage(validated.exceptionOrNull()?.message ?: "Data bayar terpisah tidak valid.")
+                return@launch
+            }
+            val cleanSplits = validated.getOrThrow()
+
+            _isBusy.value = true
+            _busyMessage.value = "Menyimpan transaksi bayar terpisah..."
+            val cashierName = currentUser.value?.nama ?: "Karyawan"
+            val totalPaid = cleanSplits.sumOf { it.paid }
+            val totalChange = cleanSplits.sumOf { it.change }
+
+            val trx = TransactionRecord(
+                idTransaksi = Formatters.generateId("TRX"),
+                tanggal = Formatters.todayDate(),
+                waktu = Formatters.currentTime(),
+                kasir = cashierName,
+                metodePesanan = "Bayar Terpisah (1 Struk)",
+                metodeBayar = "Split (${cleanSplits.size} Org)",
+                totalHarga = total,
+                bayar = totalPaid,
+                kembalian = totalChange,
+                status = "Selesai",
+                detailItemJson = TransactionRecord.encodeDetailJson(
+                    items = items,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    splitPayments = cleanSplits
+                )
+            )
+            val res = repository.saveTransaction(
+                transaction = trx,
+                deductStock = true,
+                saveNewCustomer = customerName.isNotBlank()
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                clearCart()
+                _lastCompletedTransaction.value = trx
+                logActivity(
+                    category = "Transaksi",
+                    actionTitle = "Bayar Terpisah (1 Struk)",
+                    description = "${cleanSplits.size} orang • Total ${Formatters.rupiah(trx.totalHarga)}"
+                )
+                emitMessage("Transaksi bayar terpisah (1 struk) berhasil disimpan!")
+                onSuccess(trx)
+            }.onFailure {
+                emitMessage("Gagal menyimpan transaksi: ${SupabaseSyncClient.extractReadableError(it)}")
+            }
+        }
+    }
+
     fun checkoutOrder(
         mode: PaymentOrderMode,
         paymentMethod: String,
@@ -582,18 +1276,28 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         customerPhone: String = "",
         saveNewCustomer: Boolean = true,
         mergeOrderIds: Set<String>,
+        splitPayments: List<SplitPaymentPart> = emptyList(),
+        specialPriceLabel: String = "",
+        customCartItems: List<CartItem>? = null,
+        specialSettlementStatus: String = "Selesai",
         onSuccess: (TransactionRecord) -> Unit
     ) {
-        val items = _cart.value
+        val items = (customCartItems ?: _cart.value)
         if (items.isEmpty() && mode != PaymentOrderMode.GABUNGKAN_PESANAN) {
             emitMessage("Keranjang masih kosong.")
             return
         }
 
         viewModelScope.launch {
+            if (sessionState.value.isDemoMode) {
+                KasirRepository.validateDemoNewTransaction(transactions.value.size)?.let { err ->
+                    emitMessage(err)
+                    return@launch
+                }
+            }
             _isBusy.value = true
             _busyMessage.value = "Menyimpan transaksi..."
-            val cashierName = currentUser.value?.nama ?: "Kasir"
+            val cashierName = currentUser.value?.nama ?: "Karyawan"
 
             if (mode == PaymentOrderMode.GABUNGKAN_PESANAN) {
                 if (mergeOrderIds.isEmpty()) {
@@ -608,7 +1312,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     combinedMap[ci.productId] = if (prev == null) ci else prev.copy(qty = prev.qty + ci.qty)
                 }
                 val combinedItems = combinedMap.values.toList()
-                val total = combinedItems.sumOf { it.subtotal }
+                val rawSubtotal = combinedItems.sumOf { it.subtotal }
+                val adj = storeSettings.value.computeOrderAdjustments(rawSubtotal)
+                val total = adj.grandTotal
                 val labelCustomer = customerName.ifBlank {
                     selectedOrders.mapNotNull { it.parseCustomerName().takeIf(String::isNotBlank) }
                         .distinct().joinToString(" + ").ifBlank { "Pesanan Gabungan" }
@@ -624,7 +1330,16 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     bayar = 0L,
                     kembalian = 0L,
                     status = "Pending",
-                    detailItemJson = TransactionRecord.encodeDetailJson(combinedItems, labelCustomer, customerPhone)
+                    detailItemJson = TransactionRecord.encodeDetailJson(
+                        items = combinedItems,
+                        customerName = labelCustomer,
+                        customerPhone = customerPhone,
+                        splitServiceFee = adj.serviceFee,
+                        splitTaxAmount = adj.taxAmount,
+                        splitTaxPercent = adj.taxPercent,
+                        splitServiceLabel = adj.serviceLabel,
+                        splitTaxLabel = adj.taxLabel
+                    )
                 )
                 val updatedOld = selectedOrders.map { it.copy(status = "Digabung") }
                 repository.updateTransactionsBatch(updatedOld)
@@ -637,40 +1352,90 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 res.onSuccess {
                     clearCart()
                     _lastCompletedTransaction.value = mergedTrx
+                    logActivity("Pesanan", "Gabung Pesanan", "Gabung ${selectedOrders.size} pesanan • Total ${Formatters.rupiah(total)}")
                     emitMessage("Pesanan berhasil digabungkan!")
                     onSuccess(mergedTrx)
                 }.onFailure { emitMessage("Gagal menyimpan: ${SupabaseSyncClient.extractReadableError(it)}") }
                 return@launch
             }
 
-            val total = items.sumOf { it.subtotal }
+            val rawSubtotal = items.sumOf { it.subtotal }
+            val adj = storeSettings.value.computeOrderAdjustments(rawSubtotal)
+            val total = adj.grandTotal
+            var cleanSplits: List<SplitPaymentPart> = emptyList()
             val (status, bayarVal, kembalianVal, methodVal) = when (mode) {
                 PaymentOrderMode.BAYAR_LANGSUNG -> {
-                    val paid = if (paymentMethod == "Non-Tunai" && paidAmount < total) total else paidAmount
-                    if (paid < total) {
-                        _isBusy.value = false
-                        emitMessage("Nominal pembayaran kurang dari total belanja.")
-                        return@launch
+                    if (splitPayments.isNotEmpty()) {
+                        val validated = normalizeAndValidateSplits(splitPayments, total)
+                        if (validated.isFailure) {
+                            _isBusy.value = false
+                            emitMessage(validated.exceptionOrNull()?.message ?: "Data bayar terpisah tidak valid.")
+                            return@launch
+                        }
+                        cleanSplits = validated.getOrThrow()
+                        val totalPaid = cleanSplits.sumOf { it.paid }
+                        val totalChange = cleanSplits.sumOf { it.change }
+                        Quad("Selesai", totalPaid, totalChange, "Split (${cleanSplits.size} Org)")
+                    } else {
+                        val paid = if (paymentMethod == "Non-Tunai" && paidAmount < total) total else paidAmount
+                        if (paid < total) {
+                            _isBusy.value = false
+                            emitMessage("Nominal pembayaran kurang dari total belanja.")
+                            return@launch
+                        }
+                        Quad("Selesai", paid, (paid - total).coerceAtLeast(0L), paymentMethod)
                     }
-                    Quad("Selesai", paid, (paid - total).coerceAtLeast(0L), paymentMethod)
+                }
+                PaymentOrderMode.HARGA_KHUSUS -> {
+                    when {
+                        specialSettlementStatus.equals("Hutang", ignoreCase = true) -> Quad("Hutang", 0L, 0L, "-")
+                        specialSettlementStatus.equals("Pending", ignoreCase = true) -> Quad("Pending", 0L, 0L, "-")
+                        else -> {
+                            val paid = if (paymentMethod == "Non-Tunai" && paidAmount < total) total else paidAmount
+                            if (paid < total) {
+                                _isBusy.value = false
+                                emitMessage("Nominal pembayaran kurang dari total harga khusus.")
+                                return@launch
+                            }
+                            Quad("Selesai", paid, (paid - total).coerceAtLeast(0L), paymentMethod)
+                        }
+                    }
                 }
                 PaymentOrderMode.HUTANG -> Quad("Hutang", 0L, 0L, "-")
                 PaymentOrderMode.BUAT_PESANAN -> Quad("Pending", 0L, 0L, "-")
                 PaymentOrderMode.GABUNGKAN_PESANAN -> Quad("Pending", 0L, 0L, "-")
             }
 
+            val metodeLabel = if (mode == PaymentOrderMode.HARGA_KHUSUS) {
+                if (specialPriceLabel.isNotBlank()) "Harga Khusus (${specialPriceLabel.trim()})" else "Harga Khusus"
+            } else {
+                mode.label
+            }
             val trx = TransactionRecord(
                 idTransaksi = Formatters.generateId("TRX"),
                 tanggal = Formatters.todayDate(),
                 waktu = Formatters.currentTime(),
                 kasir = cashierName,
-                metodePesanan = mode.label,
+                metodePesanan = metodeLabel,
                 metodeBayar = methodVal,
                 totalHarga = total,
                 bayar = bayarVal,
                 kembalian = kembalianVal,
                 status = status,
-                detailItemJson = TransactionRecord.encodeDetailJson(items, customerName, customerPhone)
+                detailItemJson = TransactionRecord.encodeDetailJson(
+                    items = items,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    splitPayments = cleanSplits,
+                    specialPriceLabel = if (mode == PaymentOrderMode.HARGA_KHUSUS) {
+                        specialPriceLabel.ifBlank { "Khusus" }
+                    } else "",
+                    splitServiceFee = adj.serviceFee,
+                    splitTaxAmount = adj.taxAmount,
+                    splitTaxPercent = adj.taxPercent,
+                    splitServiceLabel = adj.serviceLabel,
+                    splitTaxLabel = adj.taxLabel
+                )
             )
             val res = repository.saveTransaction(
                 transaction = trx,
@@ -681,10 +1446,15 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess {
                 clearCart()
                 _lastCompletedTransaction.value = trx
+                logActivity(
+                    category = if (status == "Selesai") "Transaksi" else "Pesanan",
+                    actionTitle = "$metodeLabel ($status)",
+                    description = "ID ${trx.idTransaksi.takeLast(6)} • Total ${Formatters.rupiah(trx.totalHarga)}"
+                )
                 emitMessage("Transaksi $status berhasil disimpan!")
                 onSuccess(trx)
             }.onFailure {
-                emitMessage("Gagal menyimpan transaksi: ${GoogleApiFactory.extractReadableError(it)}")
+                emitMessage("Gagal menyimpan transaksi: ${SupabaseSyncClient.extractReadableError(it)}")
             }
         }
     }
@@ -706,7 +1476,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 emitMessage("Data transaksi '${updated.idTransaksi}' diperbarui!")
                 onDone()
             }.onFailure { err ->
-                emitMessage("Gagal memperbarui transaksi: ${GoogleApiFactory.extractReadableError(err)}")
+                emitMessage("Gagal memperbarui transaksi: ${SupabaseSyncClient.extractReadableError(err)}")
             }
         }
     }
@@ -736,7 +1506,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 emitMessage("Catatan kas '${updated.idKas}' diperbarui!")
                 onDone()
             }.onFailure { err ->
-                emitMessage("Gagal memperbarui catatan kas: ${GoogleApiFactory.extractReadableError(err)}")
+                emitMessage("Gagal memperbarui catatan kas: ${SupabaseSyncClient.extractReadableError(err)}")
             }
         }
     }
@@ -771,7 +1541,49 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 emitMessage("$totalCount riwayat berhasil dihapus!")
                 onDone()
             } else {
-                emitMessage("Gagal menghapus riwayat: ${GoogleApiFactory.extractReadableError(firstFailure)}")
+                emitMessage("Gagal menghapus riwayat: ${SupabaseSyncClient.extractReadableError(firstFailure)}")
+            }
+        }
+    }
+
+    fun updatePendingOrder(
+        updated: TransactionRecord,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Memperbarui pesanan..."
+            val res = repository.updateTransactionsBatch(listOf(updated))
+            _isBusy.value = false
+            res.onSuccess {
+                logActivity("Pesanan", "Ubah Pesanan", "${updated.idTransaksi.takeLast(6)} • Total ${Formatters.rupiah(updated.totalHarga)}")
+                emitMessage("Data pesanan '${updated.idTransaksi}' diperbarui!")
+                onDone()
+            }.onFailure { err ->
+                emitMessage("Gagal memperbarui pesanan: ${SupabaseSyncClient.extractReadableError(err)}")
+            }
+        }
+    }
+
+    fun deletePendingOrders(
+        transactionIds: Set<String>,
+        onDone: () -> Unit = {}
+    ) {
+        if (transactionIds.isEmpty()) {
+            emitMessage("Pilih minimal 1 pesanan untuk dihapus.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menghapus ${transactionIds.size} pesanan..."
+            val res = repository.deleteTransactionsBatch(transactionIds)
+            _isBusy.value = false
+            res.onSuccess {
+                logActivity("Pesanan", "Hapus Pesanan", "Menghapus ${transactionIds.size} pesanan")
+                emitMessage("${transactionIds.size} pesanan berhasil dihapus!")
+                onDone()
+            }.onFailure { err ->
+                emitMessage("Gagal menghapus pesanan: ${SupabaseSyncClient.extractReadableError(err)}")
             }
         }
     }
@@ -780,30 +1592,56 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         order: TransactionRecord,
         paymentMethod: String,
         paidAmount: Long,
+        splitPayments: List<SplitPaymentPart> = emptyList(),
         onSuccess: (TransactionRecord) -> Unit
     ) {
         viewModelScope.launch {
             val total = order.totalHarga
-            val paid = if (paymentMethod == "Non-Tunai" && paidAmount < total) total else paidAmount
-            if (paid < total) {
-                emitMessage("Nominal pembayaran kurang dari total pesanan.")
-                return@launch
+            val settled = if (splitPayments.isNotEmpty()) {
+                val validated = normalizeAndValidateSplits(splitPayments, total)
+                if (validated.isFailure) {
+                    emitMessage(validated.exceptionOrNull()?.message ?: "Data bayar terpisah tidak valid.")
+                    return@launch
+                }
+                val cleanSplits = validated.getOrThrow()
+                val totalPaid = cleanSplits.sumOf { it.paid }
+                val totalChange = cleanSplits.sumOf { it.change }
+                order.copy(
+                    metodeBayar = "Split (${cleanSplits.size} Org)",
+                    bayar = totalPaid,
+                    kembalian = totalChange,
+                    status = "Selesai",
+                    detailItemJson = TransactionRecord.encodeDetailJson(
+                        items = order.parseItems(),
+                        customerName = order.parseCustomerName(),
+                        customerPhone = order.parseCustomerPhone(),
+                        splitPayments = cleanSplits,
+                        specialPriceLabel = order.parseSpecialPriceLabel()
+                    )
+                )
+            } else {
+                val paid = if (paymentMethod == "Non-Tunai" && paidAmount < total) total else paidAmount
+                if (paid < total) {
+                    emitMessage("Nominal pembayaran kurang dari total pesanan.")
+                    return@launch
+                }
+                order.copy(
+                    metodeBayar = paymentMethod,
+                    bayar = paid,
+                    kembalian = (paid - total).coerceAtLeast(0L),
+                    status = "Selesai"
+                )
             }
             _isBusy.value = true
             _busyMessage.value = "Menyelesaikan pembayaran pesanan..."
-            val settled = order.copy(
-                metodeBayar = paymentMethod,
-                bayar = paid,
-                kembalian = (paid - total).coerceAtLeast(0L),
-                status = "Selesai"
-            )
             val res = repository.updateTransactionsBatch(listOf(settled))
             _isBusy.value = false
             res.onSuccess {
                 _lastCompletedTransaction.value = settled
+                logActivity("Pesanan", "Pelunasan Pesanan", "${order.idTransaksi.takeLast(6)} • ${settled.metodeBayar} ${Formatters.rupiah(total)}")
                 emitMessage("Pesanan ${order.idTransaksi} lunas!")
                 onSuccess(settled)
-            }.onFailure { emitMessage("Gagal melunasi pesanan: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal melunasi pesanan: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -813,6 +1651,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
+            if (sessionState.value.isDemoMode) {
+                KasirRepository.validateDemoNewTransaction(transactions.value.size)?.let { err ->
+                    emitMessage(err)
+                    return@launch
+                }
+            }
             _isBusy.value = true
             _busyMessage.value = "Menggabungkan pesanan..."
             val selected = transactions.value.filter { it.idTransaksi in orderIds }
@@ -829,7 +1673,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 idTransaksi = Formatters.generateId("TRX"),
                 tanggal = Formatters.todayDate(),
                 waktu = Formatters.currentTime(),
-                kasir = currentUser.value?.nama ?: "Kasir",
+                kasir = currentUser.value?.nama ?: "Karyawan",
                 metodePesanan = "Gabungkan Pesanan",
                 metodeBayar = "-",
                 totalHarga = total,
@@ -841,8 +1685,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val oldUpdated = selected.map { it.copy(status = "Digabung") }
             val res = repository.updateTransactionsBatch(oldUpdated + merged)
             _isBusy.value = false
-            res.onSuccess { emitMessage("${selected.size} pesanan berhasil digabungkan!") }
-                .onFailure { emitMessage("Gagal menggabungkan pesanan: ${GoogleApiFactory.extractReadableError(it)}") }
+            res.onSuccess {
+                logActivity("Pesanan", "Gabung Pesanan", "Menggabungkan ${selected.size} pesanan • Total ${Formatters.rupiah(total)}")
+                emitMessage("${selected.size} pesanan berhasil digabungkan!")
+            }
+                .onFailure { emitMessage("Gagal menggabungkan pesanan: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -877,9 +1724,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.appendCashFlow(record)
             _isBusy.value = false
             res.onSuccess {
+                logActivity("Arus Kas", "Kas $jenisTransaksi", "$metode ${Formatters.rupiah(nominal)} • ${record.keterangan}")
                 emitMessage("Catatan kas $jenisTransaksi berhasil disimpan!")
                 onDone()
-            }.onFailure { emitMessage("Gagal menyimpan kas: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal menyimpan kas: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -901,7 +1749,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess {
                 emitMessage("Saldo berhasil di-reset menjadi Rp 0.")
                 onSuccess()
-            }.onFailure { emitMessage("Gagal reset saldo: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal reset saldo: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -940,9 +1788,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.upsertProduct(product)
             _isBusy.value = false
             res.onSuccess {
+                logActivity(
+                    category = "Produk",
+                    actionTitle = if (existingId == null) "Tambah Produk" else "Ubah Produk",
+                    description = "${product.namaProduk} • Jual ${Formatters.rupiah(product.hargaJual)}"
+                )
                 emitMessage("Produk '${product.namaProduk}' tersimpan!")
                 onDone()
-            }.onFailure { emitMessage("Gagal menyimpan produk: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal menyimpan produk: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -957,9 +1810,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.insertProductsBatch(newProducts)
             _isBusy.value = false
             res.onSuccess {
+                logActivity("Produk", "Import / Batch Produk", "${newProducts.size} produk ditambahkan")
                 emitMessage("${newProducts.size} produk berhasil ditambahkan!")
                 onDone()
-            }.onFailure { emitMessage("Gagal menyimpan produk: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal menyimpan produk: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -969,8 +1823,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             _busyMessage.value = "Menghapus produk..."
             val res = repository.deleteProduct(product.id)
             _isBusy.value = false
-            res.onSuccess { emitMessage("Produk '${product.namaProduk}' dihapus.") }
-                .onFailure { emitMessage("Gagal menghapus produk: ${GoogleApiFactory.extractReadableError(it)}") }
+            res.onSuccess {
+                logActivity("Produk", "Hapus Produk", product.namaProduk)
+                emitMessage("Produk '${product.namaProduk}' dihapus.")
+            }
+                .onFailure { emitMessage("Gagal menghapus produk: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -985,10 +1842,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.deleteProductsBatch(productIds)
             _isBusy.value = false
             res.onSuccess {
+                logActivity("Produk", "Hapus Banyak Produk", "${productIds.size} produk dihapus")
                 emitMessage("${productIds.size} produk berhasil dihapus!")
                 onDone()
             }.onFailure {
-                emitMessage("Gagal menghapus produk: ${GoogleApiFactory.extractReadableError(it)}")
+                emitMessage("Gagal menghapus produk: ${SupabaseSyncClient.extractReadableError(it)}")
             }
         }
     }
@@ -1002,8 +1860,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 _busyMessage.value = "Menyimpan ${imported.size} produk ke database lokal..."
                 val res = repository.insertProductsBatch(imported)
                 _isBusy.value = false
-                res.onSuccess { emitMessage("${imported.size} produk berhasil di-import!") }
-                    .onFailure { emitMessage("Gagal sinkron import: ${GoogleApiFactory.extractReadableError(it)}") }
+                res.onSuccess {
+                    logActivity("Produk", "Import Excel/CSV", "${imported.size} produk di-import")
+                    emitMessage("${imported.size} produk berhasil di-import!")
+                }
+                    .onFailure { emitMessage("Gagal sinkron import: ${SupabaseSyncClient.extractReadableError(it)}") }
             }.onFailure { err ->
                 _isBusy.value = false
                 emitMessage("Gagal import file: ${err.message}")
@@ -1015,176 +1876,277 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isBusy.value = true
             _busyMessage.value = "Mengunggah gambar..."
-            val res = repository.uploadImageToDrive(uri, prefix)
+            val res = repository.uploadProductImage(uri, prefix)
             _isBusy.value = false
             res.onSuccess { url ->
                 emitMessage("Foto berhasil diunggah!")
                 onUploaded(url)
             }.onFailure { err ->
-                emitMessage("Gagal unggah foto: ${GoogleApiFactory.extractReadableError(err)}")
+                emitMessage("Gagal unggah foto: ${SupabaseSyncClient.extractReadableError(err)}")
             }
         }
     }
 
-    // --- AI Produk (Gemini Metadata JSON + Gemini Image Generation via Firebase AI Logic) ---
+    fun clearManualAiPhotoState() {
+        _manualAiPhotoState.value = ManualAiPhotoState.Idle
+    }
+
+    fun generateManualProductPhoto(
+        productName: String,
+        category: String,
+        onGenerated: (String) -> Unit
+    ) {
+        val cleanName = productName.trim()
+        if (cleanName.isBlank()) {
+            val msg = "Isi Nama Produk terlebih dahulu sebelum membuat foto AI."
+            _manualAiPhotoState.value = ManualAiPhotoState.Error(msg)
+            emitMessage(msg)
+            return
+        }
+        viewModelScope.launch {
+            _manualAiPhotoState.value = ManualAiPhotoState.Loading
+            try {
+                val prompt = buildString {
+                    append("Commercial studio product photography of ")
+                    append(cleanName)
+                    if (category.isNotBlank()) {
+                        append(" (").append(category.trim()).append(")")
+                    }
+                    append(", centered, clean soft light gray studio backdrop, crisp lighting, high resolution, no text or watermarks")
+                }
+                val (_, file) = aiProductGenerator.generateProductImage(prompt, null)
+                val fileUri = Uri.fromFile(file)
+                val finalUrl = repository.uploadProductImage(fileUri, "prd_ai").getOrDefault(fileUri.toString())
+                _manualAiPhotoState.value = ManualAiPhotoState.Success(finalUrl)
+                emitMessage("Foto produk AI berhasil dibuat!")
+                onGenerated(finalUrl)
+            } catch (e: CancellationException) {
+                _manualAiPhotoState.value = ManualAiPhotoState.Idle
+                throw e
+            } catch (e: Exception) {
+                val friendly = aiProductGenerator.formatAiError(e, isImageStep = true)
+                _manualAiPhotoState.value = ManualAiPhotoState.Error(friendly)
+                emitMessage(friendly)
+            }
+        }
+    }
+
+    // --- AI Produk (Multi-Product Gemini JSON + Image Generation via Firebase AI Logic) ---
 
     fun resetAiProductState() {
         _aiProductState.value = AiProductUiState.Idle
     }
 
-    fun generateAiProduct(prompt: String, referenceUri: Uri? = null) {
+    fun generateAiProducts(
+        prompt: String,
+        desiredCount: Int = 0, // 0 = otomatis (1..5 produk)
+        referenceUri: Uri? = null
+    ) {
         val cleanPrompt = prompt.trim()
         if (cleanPrompt.isBlank()) {
             emitMessage("Masukkan deskripsi produk yang ingin dibuat AI.")
             return
         }
         viewModelScope.launch {
-            _aiProductState.value = AiProductUiState.GeneratingMetadata
+            _aiProductState.value = AiProductUiState.GeneratingMetadata(desiredCount)
             try {
-                val draft = aiProductGenerator.generateProductMetadata(cleanPrompt, referenceUri)
-                _aiProductState.value = AiProductUiState.GeneratingImage(draft)
-                try {
-                    val (bmp, file) = aiProductGenerator.generateProductImage(draft.imagePrompt, referenceUri)
-                    _aiProductState.value = AiProductUiState.Ready(
-                        draft = draft,
-                        bitmap = bmp,
-                        localImageUri = Uri.fromFile(file).toString(),
-                        imageError = null
-                    )
-                } catch (imgTimeout: TimeoutCancellationException) {
-                    Log.e("KasirViewModel", "AI image timed out", imgTimeout)
-                    _aiProductState.value = AiProductUiState.Ready(
-                        draft = draft,
-                        bitmap = null,
-                        localImageUri = "",
-                        imageError = "Pembuatan gambar AI melebihi batas waktu 60 detik. Anda dapat mencoba ulang atau langsung menyimpan produk."
-                    )
-                } catch (imgCancel: CancellationException) {
-                    throw imgCancel
-                } catch (imgErr: Exception) {
-                    Log.e("KasirViewModel", "AI image generation failed", imgErr)
-                    _aiProductState.value = AiProductUiState.Ready(
-                        draft = draft,
-                        bitmap = null,
-                        localImageUri = "",
-                        imageError = imgErr.localizedMessage ?: "Gagal membuat foto produk dengan AI."
-                    )
+                val drafts = if (desiredCount == 1) {
+                    listOf(aiProductGenerator.generateProductMetadata(cleanPrompt, referenceUri))
+                } else {
+                    aiProductGenerator.generateMultipleProductsMetadata(cleanPrompt, desiredCount, referenceUri)
                 }
-            } catch (e: TimeoutCancellationException) {
-                Log.e("KasirViewModel", "AI product generation timed out", e)
-                _aiProductState.value = AiProductUiState.Error("Pembuatan detail produk AI habis waktu. Coba lagi.")
+                var items = drafts.mapIndexed { idx, draft ->
+                    AiProductDraftItemUi(
+                        id = "AI_${System.currentTimeMillis()}_$idx",
+                        draft = draft,
+                        isGeneratingImage = true,
+                        isSelected = true
+                    )
+                }.toMutableList()
+
+                _aiProductState.value = AiProductUiState.GeneratingImages(items.toList(), 0)
+
+                for (i in items.indices) {
+                    val currentItem = items[i]
+                    items[i] = currentItem.copy(isGeneratingImage = true, imageError = null)
+                    _aiProductState.value = AiProductUiState.GeneratingImages(items.toList(), i)
+
+                    try {
+                        val (bmp, file) = aiProductGenerator.generateProductImage(
+                            currentItem.draft.imagePrompt,
+                            if (i == 0) referenceUri else null
+                        )
+                        items[i] = items[i].copy(
+                            bitmap = bmp,
+                            localImageUri = Uri.fromFile(file).toString(),
+                            isGeneratingImage = false,
+                            imageError = null
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (imgErr: Exception) {
+                        items[i] = items[i].copy(
+                            bitmap = null,
+                            localImageUri = "",
+                            isGeneratingImage = false,
+                            imageError = aiProductGenerator.formatAiError(imgErr, isImageStep = true)
+                        )
+                    }
+                    _aiProductState.value = AiProductUiState.GeneratingImages(items.toList(), i + 1)
+                }
+                _aiProductState.value = AiProductUiState.Ready(items.toList())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("KasirViewModel", "AI product metadata generation failed", e)
                 _aiProductState.value = AiProductUiState.Error(
-                    e.localizedMessage ?: "Gagal membuat produk dengan AI."
+                    aiProductGenerator.formatAiError(e, isImageStep = false)
                 )
             }
         }
     }
 
-    fun regenerateAiProductImage(
-        currentDraft: AiGeneratedProductDraft,
+    fun regenerateAiProductItemImage(
+        itemId: String,
         customImagePrompt: String,
         referenceUri: Uri? = null
     ) {
+        val currentList = when (val st = _aiProductState.value) {
+            is AiProductUiState.Ready -> st.items
+            is AiProductUiState.GeneratingImages -> st.items
+            else -> return
+        }.toMutableList()
+        val idx = currentList.indexOfFirst { it.id == itemId }
+        if (idx < 0) return
+
         viewModelScope.launch {
-            _aiProductState.value = AiProductUiState.GeneratingImage(currentDraft)
+            val target = currentList[idx]
+            currentList[idx] = target.copy(isGeneratingImage = true, imageError = null)
+            _aiProductState.value = AiProductUiState.Ready(currentList.toList())
             try {
                 val (bmp, file) = aiProductGenerator.generateProductImage(
-                    customImagePrompt.ifBlank { currentDraft.imagePrompt },
+                    customImagePrompt.ifBlank { target.draft.imagePrompt },
                     referenceUri
                 )
-                _aiProductState.value = AiProductUiState.Ready(
-                    draft = currentDraft,
-                    bitmap = bmp,
-                    localImageUri = Uri.fromFile(file).toString(),
-                    imageError = null
-                )
-            } catch (e: TimeoutCancellationException) {
-                Log.e("KasirViewModel", "AI image regeneration timed out", e)
-                _aiProductState.value = AiProductUiState.Ready(
-                    draft = currentDraft,
-                    bitmap = null,
-                    localImageUri = "",
-                    imageError = "Pembuatan gambar AI melebihi batas waktu 60 detik. Coba lagi."
-                )
+                val updated = when (val st = _aiProductState.value) {
+                    is AiProductUiState.Ready -> st.items
+                    is AiProductUiState.GeneratingImages -> st.items
+                    else -> currentList
+                }.toMutableList()
+                val nowIdx = updated.indexOfFirst { it.id == itemId }
+                if (nowIdx >= 0) {
+                    updated[nowIdx] = updated[nowIdx].copy(
+                        bitmap = bmp,
+                        localImageUri = Uri.fromFile(file).toString(),
+                        isGeneratingImage = false,
+                        imageError = null
+                    )
+                    _aiProductState.value = AiProductUiState.Ready(updated.toList())
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("KasirViewModel", "AI image regeneration failed", e)
-                _aiProductState.value = AiProductUiState.Ready(
-                    draft = currentDraft,
-                    bitmap = null,
-                    localImageUri = "",
-                    imageError = e.localizedMessage ?: "Gagal membuat ulang foto produk AI."
-                )
+                val updated = when (val st = _aiProductState.value) {
+                    is AiProductUiState.Ready -> st.items
+                    is AiProductUiState.GeneratingImages -> st.items
+                    else -> currentList
+                }.toMutableList()
+                val nowIdx = updated.indexOfFirst { it.id == itemId }
+                if (nowIdx >= 0) {
+                    updated[nowIdx] = updated[nowIdx].copy(
+                        isGeneratingImage = false,
+                        imageError = aiProductGenerator.formatAiError(e, isImageStep = true)
+                    )
+                    _aiProductState.value = AiProductUiState.Ready(updated.toList())
+                }
             }
         }
     }
 
-    fun addAiProductToCatalog(
-        namaProduk: String,
-        kategori: String,
-        hargaBeli: Long,
-        hargaJual: Long,
-        stok: Int,
-        satuan: String,
-        kodeBarcode: String,
-        localImageUri: String,
-        onDone: () -> Unit
-    ) {
-        if (namaProduk.isBlank()) {
-            emitMessage("Nama produk wajib diisi.")
+    fun updateAiProductItem(itemId: String, transform: (AiProductDraftItemUi) -> AiProductDraftItemUi) {
+        val st = _aiProductState.value
+        val list = when (st) {
+            is AiProductUiState.Ready -> st.items
+            is AiProductUiState.GeneratingImages -> st.items
+            else -> return
+        }
+        val next = list.map { if (it.id == itemId) transform(it) else it }
+        _aiProductState.value = when (st) {
+            is AiProductUiState.Ready -> AiProductUiState.Ready(next)
+            is AiProductUiState.GeneratingImages -> st.copy(items = next)
+            else -> st
+        }
+    }
+
+    fun saveSelectedAiProductsToCatalog(onDone: () -> Unit) {
+        val currentList = when (val st = _aiProductState.value) {
+            is AiProductUiState.Ready -> st.items
+            is AiProductUiState.GeneratingImages -> st.items
+            else -> emptyList()
+        }.filter { it.isSelected && it.draft.namaProduk.isNotBlank() }
+
+        if (currentList.isEmpty()) {
+            emitMessage("Pilih minimal 1 produk AI yang valid untuk disimpan.")
             return
         }
+
         viewModelScope.launch {
             _isBusy.value = true
-            _busyMessage.value = "Menambahkan produk AI ke daftar produk..."
-            val resolvedPhotoUrl = if (localImageUri.isNotBlank()) {
-                val parsedUri = Uri.parse(localImageUri)
-                repository.uploadImageToDrive(parsedUri, "ai_prd").getOrDefault(localImageUri)
-            } else {
-                ""
-            }
-            val cleanStok = stok.coerceAtLeast(0)
-            val product = Product(
-                id = Formatters.generateId("PRD"),
-                kodeBarcode = kodeBarcode.ifBlank { Formatters.generateBarcodeNumber() },
-                namaProduk = namaProduk.trim(),
-                kategori = kategori.ifBlank { "Umum" }.trim(),
-                hargaBeli = hargaBeli,
-                hargaJual = hargaJual,
-                stok = 0,
-                satuan = satuan.ifBlank { "pcs" }.trim(),
-                fotoUrl = resolvedPhotoUrl
-            )
-            val saveRes = if (cleanStok > 0) {
-                repository.upsertProduct(product).fold(
-                    onSuccess = {
-                        repository.recordStockInbound(
-                            product = product,
-                            qtyMasuk = cleanStok,
-                            hargaBeliBaru = hargaBeli,
-                            supplier = null,
-                            noReferensi = "AI-INIT",
-                            catatan = "Stok awal produk dari AI Produk",
-                            petugas = currentUser.value?.nama ?: "Owner",
-                            catatKasKeluar = false
-                        )
-                    },
-                    onFailure = { Result.failure(it) }
+            _busyMessage.value = "Menyimpan ${currentList.size} produk AI ke katalog..."
+            var savedCount = 0
+            var lastError: Throwable? = null
+
+            currentList.forEach { item ->
+                val d = item.draft
+                val resolvedPhotoUrl = if (item.localImageUri.isNotBlank()) {
+                    val parsedUri = Uri.parse(item.localImageUri)
+                    repository.uploadProductImage(parsedUri, "ai_prd").getOrDefault(item.localImageUri)
+                } else ""
+
+                val isUnlimited = d.stok < 0
+                val cleanStok = if (isUnlimited) Product.UNLIMITED_STOCK else d.stok.coerceAtLeast(0)
+                val product = Product(
+                    id = Formatters.generateId("PRD"),
+                    kodeBarcode = d.kodeBarcode.ifBlank { Formatters.generateBarcodeNumber() },
+                    namaProduk = d.namaProduk.trim(),
+                    kategori = d.kategori.ifBlank { "Umum" }.trim(),
+                    hargaBeli = d.hargaBeli,
+                    hargaJual = d.hargaJual,
+                    stok = if (isUnlimited) Product.UNLIMITED_STOCK else 0,
+                    satuan = d.satuan.ifBlank { "pcs" }.trim(),
+                    fotoUrl = resolvedPhotoUrl
                 )
-            } else {
-                repository.upsertProduct(product)
+                val saveRes = if (!isUnlimited && cleanStok > 0) {
+                    repository.upsertProduct(product).fold(
+                        onSuccess = {
+                            repository.recordStockInbound(
+                                product = product,
+                                qtyMasuk = cleanStok,
+                                hargaBeliBaru = d.hargaBeli,
+                                supplier = null,
+                                noReferensi = "AI-INIT",
+                                catatan = "Stok awal produk dari AI Produk",
+                                petugas = currentUser.value?.nama ?: "Owner",
+                                catatKasKeluar = false
+                            )
+                        },
+                        onFailure = { Result.failure(it) }
+                    )
+                } else {
+                    repository.upsertProduct(product)
+                }
+                if (saveRes.isSuccess) {
+                    savedCount++
+                } else {
+                    lastError = saveRes.exceptionOrNull()
+                }
             }
             _isBusy.value = false
-            saveRes.onSuccess {
-                emitMessage("Produk AI '${product.namaProduk}' berhasil ditambahkan ke katalog!")
+            if (savedCount > 0) {
+                logActivity("Produk", "Tambah Produk AI", "$savedCount produk AI beserta foto ditambahkan")
+                emitMessage("$savedCount produk AI berhasil ditambahkan ke katalog!")
                 onDone()
-            }.onFailure { err ->
-                emitMessage("Gagal menambahkan produk AI: ${GoogleApiFactory.extractReadableError(err)}")
+            } else {
+                emitMessage("Gagal menambahkan produk AI: ${lastError?.let { SupabaseSyncClient.extractReadableError(it) } ?: "Kesalahan tidak diketahui"}")
             }
         }
     }
@@ -1224,7 +2186,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 emitMessage("Supplier '${supplier.nama}' tersimpan!")
                 onDone()
             }.onFailure { err ->
-                emitMessage("Gagal menyimpan supplier: ${GoogleApiFactory.extractReadableError(err)}")
+                emitMessage("Gagal menyimpan supplier: ${SupabaseSyncClient.extractReadableError(err)}")
             }
         }
     }
@@ -1236,7 +2198,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.deleteSupplier(supplier.id)
             _isBusy.value = false
             res.onSuccess { emitMessage("Supplier '${supplier.nama}' dihapus.") }
-                .onFailure { emitMessage("Gagal menghapus supplier: ${GoogleApiFactory.extractReadableError(it)}") }
+                .onFailure { emitMessage("Gagal menghapus supplier: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -1271,10 +2233,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             )
             _isBusy.value = false
             res.onSuccess {
+                logActivity("Gudang", "Stok Masuk", "${product.namaProduk} +$qtyMasuk ${product.satuan}")
                 emitMessage("Stok '${product.namaProduk}' bertambah +$qtyMasuk ${product.satuan}!")
                 onDone()
             }.onFailure { err ->
-                emitMessage("Gagal mencatat barang masuk: ${GoogleApiFactory.extractReadableError(err)}")
+                emitMessage("Gagal mencatat barang masuk: ${SupabaseSyncClient.extractReadableError(err)}")
             }
         }
     }
@@ -1302,10 +2265,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             )
             _isBusy.value = false
             res.onSuccess {
+                logActivity("Gudang", "Stok Keluar", "${product.namaProduk} -$qtyKeluar ${product.satuan} ($alasan)")
                 emitMessage("Stok '${product.namaProduk}' dikurangi $qtyKeluar ${product.satuan} ($alasan).")
                 onDone()
             }.onFailure { err ->
-                emitMessage("Gagal mencatat stok keluar: ${GoogleApiFactory.extractReadableError(err)}")
+                emitMessage("Gagal mencatat stok keluar: ${SupabaseSyncClient.extractReadableError(err)}")
             }
         }
     }
@@ -1329,15 +2293,16 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             )
             _isBusy.value = false
             res.onSuccess { adjusted ->
+                logActivity("Gudang", "Stock Opname", "$adjusted SKU disesuaikan")
                 emitMessage("Stock Opname tersimpan! $adjusted SKU disesuaikan.")
                 onDone()
             }.onFailure { err ->
-                emitMessage("Gagal menyimpan opname: ${GoogleApiFactory.extractReadableError(err)}")
+                emitMessage("Gagal menyimpan opname: ${SupabaseSyncClient.extractReadableError(err)}")
             }
         }
     }
 
-    // --- Customer CRUD (Offline-First + Google Sheets Sync) ---
+    // --- Customer CRUD (Offline-First + Supabase Sync) ---
 
     fun saveCustomer(
         existingId: String?,
@@ -1381,9 +2346,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.upsertCustomer(customer)
             _isBusy.value = false
             res.onSuccess {
+                logActivity("Pelanggan", if (existingId == null) "Tambah Pelanggan" else "Ubah Pelanggan", customer.nama)
                 emitMessage("Pelanggan '${customer.nama}' tersimpan!")
                 onDone()
-            }.onFailure { emitMessage("Gagal menyimpan pelanggan: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal menyimpan pelanggan: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -1393,8 +2359,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             _busyMessage.value = "Menghapus data pelanggan..."
             val res = repository.deleteCustomer(customer.id)
             _isBusy.value = false
-            res.onSuccess { emitMessage("Pelanggan '${customer.nama}' dihapus.") }
-                .onFailure { emitMessage("Gagal menghapus pelanggan: ${GoogleApiFactory.extractReadableError(it)}") }
+            res.onSuccess {
+                logActivity("Pelanggan", "Hapus Pelanggan", customer.nama)
+                emitMessage("Pelanggan '${customer.nama}' dihapus.")
+            }
+                .onFailure { emitMessage("Gagal menghapus pelanggan: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -1409,9 +2378,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.deleteCustomersBatch(customerIds)
             _isBusy.value = false
             res.onSuccess {
+                logActivity("Pelanggan", "Hapus Pelanggan", "${customerIds.size} pelanggan dihapus")
                 emitMessage("${customerIds.size} pelanggan berhasil dihapus!")
                 onDone()
-            }.onFailure { emitMessage("Gagal menghapus pelanggan: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal menghapus pelanggan: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -1438,22 +2408,22 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _isBusy.value = true
-            _busyMessage.value = "Menyimpan data kasir..."
+            _busyMessage.value = "Menyimpan data karyawan..."
             val user = UserAccount(
                 id = existingId ?: Formatters.generateId("USR"),
                 nama = nama.trim(),
                 username = username.trim(),
                 password = password,
-                role = "Kasir",
+                role = "Karyawan",
                 email = sessionState.value.connectionLabel,
                 fotoUrl = fotoUrl
             )
             val res = repository.upsertUser(user)
             _isBusy.value = false
             res.onSuccess {
-                emitMessage("Akun kasir '${user.nama}' tersimpan!")
+                emitMessage("Akun karyawan '${user.nama}' tersimpan!")
                 onDone()
-            }.onFailure { emitMessage("Gagal menyimpan kasir: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal menyimpan karyawan: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -1461,11 +2431,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         if (user.isOwner) return
         viewModelScope.launch {
             _isBusy.value = true
-            _busyMessage.value = "Menghapus akun kasir..."
+            _busyMessage.value = "Menghapus akun karyawan..."
             val res = repository.deleteUser(user.id)
             _isBusy.value = false
-            res.onSuccess { emitMessage("Kasir '${user.nama}' dihapus.") }
-                .onFailure { emitMessage("Gagal menghapus kasir: ${GoogleApiFactory.extractReadableError(it)}") }
+            res.onSuccess { emitMessage("Karyawan '${user.nama}' dihapus.") }
+                .onFailure { emitMessage("Gagal menghapus karyawan: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -1481,7 +2451,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess {
                 emitMessage("Profil Owner berhasil diperbarui!")
                 onDone()
-            }.onFailure { emitMessage("Gagal memperbarui profil: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal memperbarui profil: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -1503,7 +2473,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess {
                 emitMessage("Kata sandi berhasil diubah!")
                 onDone()
-            }.onFailure { emitMessage("Gagal mengubah kata sandi: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal mengubah kata sandi: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
     }
 
@@ -1516,7 +2486,56 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess {
                 emitMessage("Pengaturan berhasil disimpan!")
                 onDone()
-            }.onFailure { emitMessage("Gagal menyimpan pengaturan: ${GoogleApiFactory.extractReadableError(it)}") }
+            }.onFailure { emitMessage("Gagal menyimpan pengaturan: ${SupabaseSyncClient.extractReadableError(it)}") }
+        }
+    }
+
+    fun saveLayananSettings(
+        serviceEnabled: Boolean,
+        serviceName: String,
+        serviceType: String,
+        serviceValue: Long,
+        taxEnabled: Boolean,
+        taxName: String,
+        taxPercent: Double,
+        onDone: () -> Unit = {}
+    ) {
+        val current = storeSettings.value
+        val updated = current.copy(
+            serviceFeeEnabled = serviceEnabled,
+            serviceFeeName = serviceName.trim().ifBlank { "Biaya Layanan" },
+            serviceFeeType = if (serviceType.equals("PERCENT", ignoreCase = true)) "PERCENT" else "NOMINAL",
+            serviceFeeValue = serviceValue.coerceAtLeast(0L),
+            taxEnabled = taxEnabled,
+            taxName = taxName.trim().ifBlank { "Pajak" },
+            taxPercent = taxPercent.coerceIn(0.0, 100.0)
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menyimpan pengaturan layanan & pajak..."
+            val res = repository.saveStoreSettings(updated)
+            _isBusy.value = false
+            res.onSuccess {
+                logActivity("Layanan", "Pengaturan Layanan & Pajak", "Layanan=${updated.serviceFeeEnabled}, Pajak=${updated.taxEnabled} (${updated.taxPercent}%)")
+                emitMessage("Pengaturan layanan & pajak tersimpan!")
+                onDone()
+            }.onFailure {
+                emitMessage("Gagal menyimpan layanan: ${SupabaseSyncClient.extractReadableError(it)}")
+            }
+        }
+    }
+
+    fun saveQuickAccessMenus(menuIds: List<String>, onDone: () -> Unit = {}) {
+        if (menuIds.isEmpty()) {
+            emitMessage("Pilih minimal 1 menu akses cepat.")
+            return
+        }
+        val normalized = DashboardQuickMenu.normalizeIds(menuIds)
+        viewModelScope.launch {
+            sessionPrefs.saveQuickAccessMenus(normalized)
+            logActivity("Pengaturan", "Atur Akses Cepat", "${normalized.size} menu dipilih")
+            emitMessage("Akses cepat dashboard (${normalized.size} menu) tersimpan!")
+            onDone()
         }
     }
 
@@ -1539,6 +2558,29 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             _isBusy.value = false
             res.onSuccess { emitMessage(it) }
                 .onFailure { emitMessage("Gagal cetak struk: ${it.message}") }
+        }
+    }
+
+    fun printBarcodeLabels(
+        products: List<Product>,
+        isQrCode: Boolean,
+        onDone: () -> Unit = {}
+    ) {
+        if (products.isEmpty()) {
+            emitMessage("Pilih minimal 1 produk untuk dicetak labelnya.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Mencetak ${products.size} sticker label thermal..."
+            val res = EscPosPrinterManager.printBarcodeLabels(context, products, isQrCode, storeSettings.value)
+            _isBusy.value = false
+            res.onSuccess {
+                emitMessage(it)
+                onDone()
+            }.onFailure {
+                emitMessage("Gagal cetak label thermal: ${it.message}")
+            }
         }
     }
 
@@ -1585,10 +2627,24 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 it.status.equals("Selesai", ignoreCase = true) || it.status.equals("Lunas", ignoreCase = true)
             }
             val pemasukanPenjualan = completed.sumOf { it.totalHarga }
-            val tunaiPenjualan = completed.filter { it.metodeBayar.equals("Tunai", ignoreCase = true) }
-                .sumOf { it.totalHarga }
-            val nonTunaiPenjualan = completed.filter { !it.metodeBayar.equals("Tunai", ignoreCase = true) }
-                .sumOf { it.totalHarga }
+            var tunaiPenjualan = 0L
+            var nonTunaiPenjualan = 0L
+            completed.forEach { trx ->
+                val splits = trx.parseSplitPayments()
+                if (splits.isNotEmpty()) {
+                    splits.forEach { sp ->
+                        if (sp.method.equals("Tunai", ignoreCase = true)) {
+                            tunaiPenjualan += sp.amount
+                        } else {
+                            nonTunaiPenjualan += sp.amount
+                        }
+                    }
+                } else if (trx.metodeBayar.equals("Tunai", ignoreCase = true)) {
+                    tunaiPenjualan += trx.totalHarga
+                } else {
+                    nonTunaiPenjualan += trx.totalHarga
+                }
+            }
 
             val kasMasuk = cashFlows.filter { it.jenisTransaksi.equals("Masuk", ignoreCase = true) }
             val kasKeluar = cashFlows.filter { it.jenisTransaksi.equals("Keluar", ignoreCase = true) }

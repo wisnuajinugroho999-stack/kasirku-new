@@ -85,7 +85,7 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
         ) {
             item {
                 Text(
-                    text = "Daftar Akun Kasir (${cashiers.size})",
+                    text = "Daftar Akun Karyawan (${cashiers.size})",
                     style = MaterialTheme.typography.titleMedium,
                     color = SlateTextPrimary
                 )
@@ -99,7 +99,7 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Belum ada akun kasir. Klik 'Tambah Kasir Baru' di bawah untuk membuat akun Kasir 1, Kasir 2, dst.",
+                            text = "Belum ada akun karyawan. Klik 'Tambah Karyawan Baru' di bawah untuk membuat akun Karyawan 1, Karyawan 2, dst.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SlateTextSecondary,
                             modifier = Modifier.padding(20.dp)
@@ -136,13 +136,13 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
                                 },
                                 modifier = Modifier.testTag("cashier_edit_${kasir.id}")
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit Kasir", tint = PrimaryBlue)
+                                Icon(Icons.Default.Edit, contentDescription = "Edit Karyawan", tint = PrimaryBlue)
                             }
                             IconButton(
                                 onClick = { viewModel.deleteCashier(kasir) },
                                 modifier = Modifier.testTag("cashier_delete_${kasir.id}")
                             ) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus Kasir", tint = DangerRed)
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus Karyawan", tint = DangerRed)
                             }
                         }
                     }
@@ -172,7 +172,7 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Tambah Kasir Baru", fontWeight = FontWeight.SemiBold)
+                Text("Tambah Karyawan Baru", fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -216,11 +216,11 @@ private fun CashierFormDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Tambah Akun Kasir" else "Edit Akun Kasir") },
+        title = { Text(if (initial == null) "Tambah Akun Karyawan" else "Edit Akun Karyawan") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    UserAvatar(fotoUrl = fotoUrl, name = nama.ifBlank { "Kasir" }, sizeDp = 52)
+                    UserAvatar(fotoUrl = fotoUrl, name = nama.ifBlank { "Karyawan" }, sizeDp = 52)
                     OutlinedButton(
                         onClick = {
                             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -272,7 +272,7 @@ private fun CashierFormDialog(
                 onClick = { onSave(nama, username, password, fotoUrl) },
                 modifier = Modifier.testTag("cashier_save_button")
             ) {
-                Text("Simpan Kasir")
+                Text("Simpan Karyawan")
             }
         },
         dismissButton = {

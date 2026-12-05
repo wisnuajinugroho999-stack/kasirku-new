@@ -63,7 +63,7 @@ object ExcelManager {
         rows.add(listOf("II. RINCIAN PENJUALAN & BARANG TERJUAL"))
         rows.add(
             listOf(
-                "ID Transaksi", "Tanggal", "Waktu", "Kasir",
+                "ID Transaksi", "Tanggal", "Waktu", "Karyawan",
                 "Nama Barang", "Qty", "Satuan", "Harga Satuan (Rp)", "Subtotal Barang (Rp)",
                 "Metode Bayar", "Status"
             )
@@ -135,7 +135,7 @@ object ExcelManager {
                     p.namaProduk,
                     p.kategori,
                     p.hargaJual.toString(),
-                    p.stok.toString(),
+                    p.displayStock(includeUnit = false),
                     p.satuan
                 )
             )
@@ -176,7 +176,7 @@ object ExcelManager {
                     p.kodeBarcode,
                     p.namaProduk,
                     p.kategori,
-                    p.stok.toString(),
+                    p.displayStock(includeUnit = false),
                     p.satuan,
                     p.hargaBeli.toString(),
                     p.hargaJual.toString(),

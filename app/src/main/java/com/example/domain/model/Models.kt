@@ -8,7 +8,7 @@ data class UserAccount(
     val nama: String,
     val username: String,
     val password: String,
-    val role: String, // "Owner" or "Kasir"
+    val role: String, // "Owner" or "Karyawan"
     val email: String = "",
     val fotoUrl: String = ""
 ) {
@@ -25,7 +25,53 @@ data class Product(
     val stok: Int,
     val satuan: String = "pcs",
     val fotoUrl: String = ""
+) {
+    val isUnlimitedStock: Boolean get() = stok == UNLIMITED_STOCK || stok < 0
+
+    fun displayStock(includeUnit: Boolean = true): String {
+        return when {
+            isUnlimitedStock -> "Tak Terbatas"
+            includeUnit -> "$stok $satuan"
+            else -> stok.toString()
+        }
+    }
+
+    companion object {
+        const val UNLIMITED_STOCK = -1
+    }
+}
+
+data class SplitPaymentPart(
+    val payerName: String,
+    val method: String, // "Tunai", "QRIS", "Transfer", "Debit", or "Non-Tunai"
+    val amount: Long,
+    val paid: Long,
+    val change: Long = (paid - amount).coerceAtLeast(0L),
+    val note: String = "",
+    val items: List<CartItem> = emptyList(),
+    val subtotalItems: Long = amount,
+    val discountShare: Long = 0L,
+    val serviceShare: Long = 0L,
+    val taxShare: Long = 0L
 )
+
+data class SplitOrderMeta(
+    val paymentMode: String = "SINGLE",
+    val orderDiscount: Long = 0L,
+    val serviceFee: Long = 0L,
+    val taxAmount: Long = 0L,
+    val taxPercent: Double = 0.0,
+    val serviceLabel: String = "Biaya Layanan",
+    val taxLabel: String = "Pajak"
+)
+
+const val RECEIPT_PROMO_FOOTER = "Aplikasi Kasir KU, Minat?\nWA: 0856-9277-7761"
+val QUICK_CASH_NOMINALS = listOf(10_000L, 20_000L, 50_000L, 100_000L)
+
+fun addQuickCashNominal(currentText: String, nominal: Long): String {
+    val current = currentText.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    return (current + nominal.coerceAtLeast(0L)).toString()
+}
 
 data class CartItem(
     val productId: String,
@@ -34,9 +80,16 @@ data class CartItem(
     val hargaJual: Long,
     val qty: Int,
     val satuan: String = "pcs",
-    val fotoUrl: String = ""
+    val fotoUrl: String = "",
+    val hargaAsli: Long = hargaJual,
+    val diskonPerUnit: Long = 0L,
+    val catatanKhusus: String = "",
+    val customSubtotal: Long? = null,
+    val shareLabel: String = ""
 ) {
-    val subtotal: Long get() = hargaJual * qty
+    val subtotal: Long get() = customSubtotal ?: (hargaJual * qty)
+    val diskonSubtotal: Long get() = diskonPerUnit.coerceAtLeast(0L) * qty
+    val displayQtyLabel: String get() = shareLabel.ifBlank { "${qty}x" }
 }
 
 data class Customer(
@@ -54,6 +107,7 @@ data class Customer(
 
 enum class PaymentOrderMode(val label: String) {
     BAYAR_LANGSUNG("Bayar Langsung"),
+    HARGA_KHUSUS("Harga Khusus"),
     HUTANG("Hutang"),
     BUAT_PESANAN("Buat Pesanan"),
     GABUNGKAN_PESANAN("Gabungkan Pesanan")
@@ -64,13 +118,13 @@ data class TransactionRecord(
     val tanggal: String,       // yyyy-MM-dd
     val waktu: String,         // HH:mm
     val kasir: String,
-    val metodePesanan: String, // "Bayar Langsung", "Hutang", "Buat Pesanan", "Gabungkan Pesanan"
+    val metodePesanan: String, // "Bayar Langsung", "Harga Khusus", "Hutang", "Buat Pesanan", "Gabungkan Pesanan", "Bayar Terpisah (1 Struk)"
     val metodeBayar: String,   // "Tunai", "Non-Tunai", or "-"
     val totalHarga: Long,
     val bayar: Long,
     val kembalian: Long,
     val status: String,        // "Selesai", "Pending", "Hutang", "Digabung"
-    val detailItemJson: String, // JSON object/array holding items and optional customerName
+    val detailItemJson: String, // JSON object/array holding items, discounts, customerName, specialPriceLabel, splitPayments
     val customerId: String? = null
 ) {
     fun parseCustomerName(): String {
@@ -99,26 +153,60 @@ data class TransactionRecord(
         }
     }
 
-    fun parseItems(): List<CartItem> {
+    fun parseTotalDiscount(): Long {
         return try {
             val trimmed = detailItemJson.trim()
-            val array = when {
-                trimmed.startsWith("{") -> JSONObject(trimmed).optJSONArray("items") ?: JSONArray()
-                trimmed.startsWith("[") -> JSONArray(trimmed)
-                else -> JSONArray()
+            if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                if (obj.has("totalDiskon")) {
+                    return obj.optLong("totalDiskon", 0L).coerceAtLeast(0L)
+                }
             }
+            parseItems().sumOf { it.diskonSubtotal }
+        } catch (_: Exception) {
+            parseItems().sumOf { it.diskonSubtotal }
+        }
+    }
+
+    fun parseSpecialPriceLabel(): String {
+        return try {
+            val trimmed = detailItemJson.trim()
+            if (trimmed.startsWith("{")) {
+                JSONObject(trimmed).optString("specialPriceLabel", "")
+            } else {
+                ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun parseSplitPayments(): List<SplitPaymentPart> {
+        return try {
+            val trimmed = detailItemJson.trim()
+            if (!trimmed.startsWith("{")) return emptyList()
+            val array = JSONObject(trimmed).optJSONArray("splitPayments") ?: return emptyList()
             buildList {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
+                    val amount = obj.optLong("amount", 0L)
+                    val paid = obj.optLong("paid", amount)
+                    val change = obj.optLong("change", (paid - amount).coerceAtLeast(0L))
+                    val spItemsArr = obj.optJSONArray("items")
+                    val spItems = if (spItemsArr != null) parseCartItemsArray(spItemsArr) else emptyList()
                     add(
-                        CartItem(
-                            productId = obj.optString("productId", ""),
-                            kodeBarcode = obj.optString("kodeBarcode", ""),
-                            namaProduk = obj.optString("namaProduk", ""),
-                            hargaJual = obj.optLong("hargaJual", 0L),
-                            qty = obj.optInt("qty", 1),
-                            satuan = obj.optString("satuan", "pcs"),
-                            fotoUrl = obj.optString("fotoUrl", "")
+                        SplitPaymentPart(
+                            payerName = obj.optString("payerName", "Pemesan ${i + 1}"),
+                            method = obj.optString("method", "Tunai").ifBlank { "Tunai" },
+                            amount = amount,
+                            paid = paid,
+                            change = change,
+                            note = obj.optString("note", ""),
+                            items = spItems,
+                            subtotalItems = if (obj.has("subtotalItems")) obj.optLong("subtotalItems", amount) else amount,
+                            discountShare = obj.optLong("discountShare", 0L).coerceAtLeast(0L),
+                            serviceShare = obj.optLong("serviceShare", 0L).coerceAtLeast(0L),
+                            taxShare = obj.optLong("taxShare", 0L).coerceAtLeast(0L)
                         )
                     )
                 }
@@ -128,30 +216,148 @@ data class TransactionRecord(
         }
     }
 
+    fun parseSplitOrderMeta(): SplitOrderMeta {
+        return try {
+            val trimmed = detailItemJson.trim()
+            if (!trimmed.startsWith("{")) return SplitOrderMeta()
+            val obj = JSONObject(trimmed)
+            SplitOrderMeta(
+                paymentMode = obj.optString("splitPaymentMode", "SINGLE").ifBlank { "SINGLE" },
+                orderDiscount = obj.optLong("splitOrderDiscount", 0L).coerceAtLeast(0L),
+                serviceFee = obj.optLong("splitServiceFee", 0L).coerceAtLeast(0L),
+                taxAmount = obj.optLong("splitTaxAmount", 0L).coerceAtLeast(0L),
+                taxPercent = obj.optDouble("splitTaxPercent", 0.0).coerceAtLeast(0.0),
+                serviceLabel = obj.optString("splitServiceLabel", "Biaya Layanan").ifBlank { "Biaya Layanan" },
+                taxLabel = obj.optString("splitTaxLabel", "Pajak").ifBlank { "Pajak" }
+            )
+        } catch (_: Exception) {
+            SplitOrderMeta()
+        }
+    }
+
+    fun parseItems(): List<CartItem> {
+        return try {
+            val trimmed = detailItemJson.trim()
+            val array = when {
+                trimmed.startsWith("{") -> JSONObject(trimmed).optJSONArray("items") ?: JSONArray()
+                trimmed.startsWith("[") -> JSONArray(trimmed)
+                else -> JSONArray()
+            }
+            parseCartItemsArray(array)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     companion object {
+        private fun parseCartItemsArray(array: JSONArray): List<CartItem> = buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val hargaJual = obj.optLong("hargaJual", 0L)
+                val hargaAsli = if (obj.has("hargaAsli")) obj.optLong("hargaAsli", hargaJual) else hargaJual
+                val diskonPerUnit = obj.optLong("diskonPerUnit", 0L).coerceAtLeast(0L)
+                val customSubtotal = if (obj.has("customSubtotal")) obj.optLong("customSubtotal", -1L).takeIf { it >= 0L } else null
+                add(
+                    CartItem(
+                        productId = obj.optString("productId", ""),
+                        kodeBarcode = obj.optString("kodeBarcode", ""),
+                        namaProduk = obj.optString("namaProduk", ""),
+                        hargaJual = hargaJual,
+                        qty = obj.optInt("qty", 1),
+                        satuan = obj.optString("satuan", "pcs"),
+                        fotoUrl = obj.optString("fotoUrl", ""),
+                        hargaAsli = hargaAsli,
+                        diskonPerUnit = diskonPerUnit,
+                        catatanKhusus = obj.optString("catatanKhusus", ""),
+                        customSubtotal = customSubtotal,
+                        shareLabel = obj.optString("shareLabel", "")
+                    )
+                )
+            }
+        }
+
+        private fun encodeCartItemJson(item: CartItem): JSONObject = JSONObject().apply {
+            put("productId", item.productId)
+            put("kodeBarcode", item.kodeBarcode)
+            put("namaProduk", item.namaProduk)
+            put("hargaJual", item.hargaJual)
+            put("qty", item.qty)
+            put("satuan", item.satuan)
+            put("fotoUrl", item.fotoUrl)
+            if (item.hargaAsli != item.hargaJual || item.diskonPerUnit > 0L) {
+                put("hargaAsli", item.hargaAsli)
+            }
+            if (item.diskonPerUnit > 0L) {
+                put("diskonPerUnit", item.diskonPerUnit)
+            }
+            if (item.catatanKhusus.isNotBlank()) {
+                put("catatanKhusus", item.catatanKhusus)
+            }
+            if (item.customSubtotal != null) {
+                put("customSubtotal", item.customSubtotal)
+            }
+            if (item.shareLabel.isNotBlank()) {
+                put("shareLabel", item.shareLabel)
+            }
+        }
+
         fun encodeDetailJson(
             items: List<CartItem>,
             customerName: String = "",
-            customerPhone: String = ""
+            customerPhone: String = "",
+            splitPayments: List<SplitPaymentPart> = emptyList(),
+            specialPriceLabel: String = "",
+            totalDiscountOverride: Long? = null,
+            splitPaymentMode: String = "",
+            splitOrderDiscount: Long = 0L,
+            splitServiceFee: Long = 0L,
+            splitTaxAmount: Long = 0L,
+            splitTaxPercent: Double = 0.0,
+            splitServiceLabel: String = "",
+            splitTaxLabel: String = ""
         ): String {
             val itemsArray = JSONArray()
-            items.forEach { item ->
-                itemsArray.put(
-                    JSONObject().apply {
-                        put("productId", item.productId)
-                        put("kodeBarcode", item.kodeBarcode)
-                        put("namaProduk", item.namaProduk)
-                        put("hargaJual", item.hargaJual)
-                        put("qty", item.qty)
-                        put("satuan", item.satuan)
-                        put("fotoUrl", item.fotoUrl)
-                    }
-                )
-            }
+            items.forEach { item -> itemsArray.put(encodeCartItemJson(item)) }
+            val computedDiscount = (totalDiscountOverride ?: (items.sumOf { it.diskonSubtotal } + splitOrderDiscount))
+                .coerceAtLeast(0L)
             return JSONObject().apply {
                 if (customerName.isNotBlank()) put("customer", customerName.trim())
                 if (customerPhone.isNotBlank()) put("customerPhone", customerPhone.trim())
+                if (specialPriceLabel.isNotBlank()) put("specialPriceLabel", specialPriceLabel.trim())
+                if (computedDiscount > 0L) put("totalDiskon", computedDiscount)
+                if (splitPaymentMode.isNotBlank()) put("splitPaymentMode", splitPaymentMode)
+                if (splitOrderDiscount > 0L) put("splitOrderDiscount", splitOrderDiscount)
+                if (splitServiceFee > 0L) put("splitServiceFee", splitServiceFee)
+                if (splitTaxAmount > 0L) put("splitTaxAmount", splitTaxAmount)
+                if (splitTaxPercent > 0.0) put("splitTaxPercent", splitTaxPercent)
+                if (splitServiceLabel.isNotBlank() && splitServiceFee > 0L) put("splitServiceLabel", splitServiceLabel.trim())
+                if (splitTaxLabel.isNotBlank() && splitTaxAmount > 0L) put("splitTaxLabel", splitTaxLabel.trim())
                 put("items", itemsArray)
+                if (splitPayments.isNotEmpty()) {
+                    val splitArray = JSONArray()
+                    splitPayments.forEach { sp ->
+                        splitArray.put(
+                            JSONObject().apply {
+                                put("payerName", sp.payerName.trim())
+                                put("method", sp.method)
+                                put("amount", sp.amount)
+                                put("paid", sp.paid)
+                                put("change", sp.change)
+                                if (sp.subtotalItems != sp.amount) put("subtotalItems", sp.subtotalItems)
+                                if (sp.discountShare > 0L) put("discountShare", sp.discountShare)
+                                if (sp.serviceShare > 0L) put("serviceShare", sp.serviceShare)
+                                if (sp.taxShare > 0L) put("taxShare", sp.taxShare)
+                                if (sp.note.isNotBlank()) put("note", sp.note.trim())
+                                if (sp.items.isNotEmpty()) {
+                                    val spItemsArr = JSONArray()
+                                    sp.items.forEach { spItem -> spItemsArr.put(encodeCartItemJson(spItem)) }
+                                    put("items", spItemsArr)
+                                }
+                            }
+                        )
+                    }
+                    put("splitPayments", splitArray)
+                }
             }.toString()
         }
     }
@@ -166,6 +372,16 @@ data class CashFlowRecord(
     val nominal: Long,
     val keterangan: String,
     val inputOleh: String
+)
+
+data class OrderAdjustmentSummary(
+    val netSubtotal: Long,
+    val serviceFee: Long,
+    val serviceLabel: String,
+    val taxAmount: Long,
+    val taxPercent: Double,
+    val taxLabel: String,
+    val grandTotal: Long
 )
 
 data class StoreSettings(
@@ -183,8 +399,78 @@ data class StoreSettings(
     val printerAddress: String = "",
     val printerName: String = "",
     val waStoreNumber: String = "",
-    val waPreferBusiness: Boolean = false
-)
+    val waPreferBusiness: Boolean = false,
+    val serviceFeeEnabled: Boolean = false,
+    val serviceFeeName: String = "Biaya Layanan",
+    val serviceFeeType: String = "NOMINAL",  // "NOMINAL" or "PERCENT"
+    val serviceFeeValue: Long = 0L,
+    val taxEnabled: Boolean = false,
+    val taxName: String = "Pajak",
+    val taxPercent: Double = 0.0
+) {
+    fun computeServiceFee(netSubtotal: Long): Long {
+        if (!serviceFeeEnabled || netSubtotal <= 0L || serviceFeeValue <= 0L) return 0L
+        return if (serviceFeeType.equals("PERCENT", ignoreCase = true)) {
+            ((netSubtotal * serviceFeeValue.coerceIn(0L, 100L)) / 100.0).toLong().coerceAtLeast(0L)
+        } else {
+            serviceFeeValue.coerceAtLeast(0L)
+        }
+    }
+
+    fun computeOrderAdjustments(netSubtotal: Long): OrderAdjustmentSummary {
+        val safeSub = netSubtotal.coerceAtLeast(0L)
+        val svc = if (safeSub > 0L) computeServiceFee(safeSub) else 0L
+        val clampedTax = if (taxEnabled && taxPercent > 0.0) taxPercent.coerceIn(0.0, 100.0) else 0.0
+        val taxBase = (safeSub + svc).coerceAtLeast(0L)
+        val tax = if (clampedTax > 0.0) {
+            kotlin.math.round(taxBase * (clampedTax / 100.0)).toLong().coerceAtLeast(0L)
+        } else 0L
+        return OrderAdjustmentSummary(
+            netSubtotal = safeSub,
+            serviceFee = svc,
+            serviceLabel = serviceFeeName.ifBlank { "Biaya Layanan" },
+            taxAmount = tax,
+            taxPercent = clampedTax,
+            taxLabel = taxName.ifBlank { "Pajak" },
+            grandTotal = (taxBase + tax).coerceAtLeast(0L)
+        )
+    }
+}
+
+enum class DashboardQuickMenu(val id: String, val label: String) {
+    POS("POS", "Transaksi (POS)"),
+    PRODUK("PRODUK", "Produk"),
+    PESANAN("PESANAN", "Pesanan"),
+    RIWAYAT("RIWAYAT", "Riwayat"),
+    DISKON("DISKON", "Diskon"),
+    GUDANG("GUDANG", "Gudang"),
+    PELANGGAN("PELANGGAN", "Pelanggan"),
+    MANAJEMEN_KASIR("MANAJEMEN_KASIR", "Karyawan"),
+    LOG_AKTIVITAS("LOG_AKTIVITAS", "Log Aktivitas"),
+    LAPORAN_KEUANGAN("LAPORAN_KEUANGAN", "Laporan"),
+    GENERATE_BARCODE("GENERATE_BARCODE", "Barcode / QR"),
+    LAYANAN("LAYANAN", "Layanan"),
+    AI_PRODUK("AI_PRODUK", "AI Produk");
+
+    companion object {
+        const val MAX_QUICK_ACCESS_MENUS = 4
+        val DEFAULT_IDS = listOf(POS.id, PRODUK.id, PESANAN.id, RIWAYAT.id)
+
+        fun normalizeIds(ids: Collection<String>): List<String> {
+            val valid = entries.map { it.id }.toSet()
+            val filtered = ids.map { it.trim().uppercase() }
+                .filter { it in valid }
+                .distinct()
+                .take(MAX_QUICK_ACCESS_MENUS)
+            return filtered.ifEmpty { DEFAULT_IDS }
+        }
+
+        fun fromIds(ids: List<String>): List<DashboardQuickMenu> {
+            val byId = entries.associateBy { it.id }
+            return normalizeIds(ids).mapNotNull { byId[it] }
+        }
+    }
+}
 
 data class FinancialSummary(
     val totalSaldo: Long = 0L,
@@ -262,4 +548,54 @@ data class WarehouseSummary(
 ) {
     val potentialProfit: Long get() = (totalAssetJual - totalAssetModal).coerceAtLeast(0L)
 }
+
+data class ProductDiscount(
+    val productId: String,
+    val productName: String,
+    val discountType: String = TYPE_PERCENT, // "PERCENT" or "NOMINAL"
+    val discountValue: Long = 0L,
+    val active: Boolean = true,
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    fun computeDiscountPerUnit(originalPrice: Long): Long {
+        if (!active || discountValue <= 0L || originalPrice <= 0L) return 0L
+        return when (discountType.uppercase()) {
+            TYPE_NOMINAL -> discountValue.coerceIn(0L, originalPrice)
+            else -> ((originalPrice * discountValue.coerceIn(0L, 100L)) / 100L).coerceIn(0L, originalPrice)
+        }
+    }
+
+    fun applyToPrice(originalPrice: Long): Long =
+        (originalPrice - computeDiscountPerUnit(originalPrice)).coerceAtLeast(0L)
+
+    companion object {
+        const val TYPE_PERCENT = "PERCENT"
+        const val TYPE_NOMINAL = "NOMINAL"
+    }
+}
+
+data class ActivityLog(
+    val id: String,
+    val userId: String,
+    val userName: String,
+    val userRole: String,
+    val category: String,
+    val actionTitle: String,
+    val description: String,
+    val tanggal: String,
+    val waktu: String,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class DevCodeConfig(
+    val code: String = "000000",
+    val intervalMinutes: Long = 60L,
+    val generatedAtMs: Long = 0L,
+    val expiresAtMs: Long = 0L,
+    val setupYoutubeUrl: String = ""
+) {
+    val intervalHoursPart: Int get() = (intervalMinutes / 60L).toInt()
+    val intervalMinutesPart: Int get() = (intervalMinutes % 60L).toInt()
+}
+
 

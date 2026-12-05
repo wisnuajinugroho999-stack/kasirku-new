@@ -27,33 +27,36 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +67,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,14 +83,14 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.remote.StartupDestination
 import com.example.data.remote.SupabaseSyncClient
+import com.example.ui.components.OfflineModeBanner
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueContainer
 import com.example.ui.theme.PureWhite
@@ -100,12 +104,13 @@ import com.example.ui.theme.SuccessGreenContainer
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
+import com.example.ui.viewmodel.SupabaseConnectionStatus
 
 @Composable
 fun SetupDatabaseScreen(
     viewModel: KasirViewModel,
     onNavigateToLogin: () -> Unit,
-    onDemoDestination: (StartupDestination) -> Unit = { onNavigateToLogin() }
+    onOpenWelcomeRole: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -114,6 +119,21 @@ fun SetupDatabaseScreen(
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val savedSupabaseUrl by viewModel.supabaseUrl.collectAsStateWithLifecycle()
     val savedSupabaseKey by viewModel.supabaseAnonKey.collectAsStateWithLifecycle()
+    val connectionStatus by viewModel.supabaseConnectionStatus.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val youtubeUrl by viewModel.setupGuideYoutubeUrl.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        session.isDatabaseConnected,
+        session.databaseId,
+        session.isDemoMode,
+        savedSupabaseUrl,
+        savedSupabaseKey,
+        isOnline
+    ) {
+        viewModel.verifySupabaseConnection(silent = true)
+    }
 
     var supabaseUrlDraft by remember(savedSupabaseUrl) {
         mutableStateOf(savedSupabaseUrl.ifBlank { SupabaseSyncClient.DEFAULT_SUPABASE_URL })
@@ -123,9 +143,6 @@ fun SetupDatabaseScreen(
     var showManualFields by remember { mutableStateOf(false) }
 
     var showGuideDialog by remember { mutableStateOf(false) }
-    var showSqlScriptDialog by remember { mutableStateOf(false) }
-    var showDemoDialog by remember { mutableStateOf(false) }
-    var showDisconnectDialog by remember { mutableStateOf(false) }
     var showConnectedCredentialsDialog by remember { mutableStateOf(false) }
     var showOneClickTokenDialog by remember { mutableStateOf(false) }
 
@@ -163,6 +180,13 @@ fun SetupDatabaseScreen(
                 modifier = Modifier.widthIn(max = 500.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                OfflineModeBanner(
+                    isOnline = isOnline,
+                    pendingCount = pendingSyncCount,
+                    isDemoMode = session.isDemoMode,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+
                 Image(
                     painter = painterResource(R.drawable.logo_kasir_ku),
                     contentDescription = "Logo Kasir KU",
@@ -188,158 +212,446 @@ fun SetupDatabaseScreen(
 
                 Spacer(Modifier.height(20.dp))
 
-                // Active / Saved Connection Banner + Informasi Kode untuk Kasir + Tombol Masuk Besar
-                val hasSavedSupabaseCreds = !session.isDemoMode &&
-                    ((session.isDatabaseConnected && session.databaseId.isNotBlank()) || savedSupabaseKey.isNotBlank())
-                if (hasSavedSupabaseCreds) {
-                    val activeSupabaseUrl = session.supabaseUrl
-                        .ifBlank { savedSupabaseUrl }
-                        .ifBlank { supabaseUrlDraft }
-                        .ifBlank { SupabaseSyncClient.DEFAULT_SUPABASE_URL }
-                    val activeAnonKey = savedSupabaseKey.ifBlank { supabaseKeyDraft }
-                    val isSyncedActive = session.isDatabaseConnected && session.databaseId.isNotBlank()
+                // Always-visible Live Valid Connection Indicator + 1-Tap Reconnect Action
+                val activeSupabaseUrl = session.supabaseUrl
+                    .ifBlank { savedSupabaseUrl }
+                    .ifBlank { supabaseUrlDraft }
+                    .ifBlank { SupabaseSyncClient.DEFAULT_SUPABASE_URL }
+                val activeAnonKey = savedSupabaseKey.ifBlank { supabaseKeyDraft }
 
-                    Surface(
-                        color = SuccessGreenContainer,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                val onQuickReconnect: () -> Unit = {
+                    viewModel.reconnectSupabaseDatabase(
+                        draftUrl = supabaseUrlDraft,
+                        draftKey = quickTokenDraft.trim().ifBlank { supabaseKeyDraft.trim() },
+                        clipboardSnippet = clipboardManager.getText()?.text.orEmpty(),
+                        onFieldsResolved = { resolvedUrl, resolvedKey ->
+                            supabaseUrlDraft = resolvedUrl
+                            supabaseKeyDraft = resolvedKey
+                        },
+                        onNeedsCredentials = {
+                            showOneClickTokenDialog = true
+                        },
+                        onSuccess = {
+                            showConnectedCredentialsDialog = true
+                        }
+                    )
+                }
+
+                when (val status = connectionStatus) {
+                    is SupabaseConnectionStatus.ValidConnected -> {
+                        Surface(
+                            color = SuccessGreenContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.3.dp, SuccessGreen.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_connection_status_card")
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = if (isSyncedActive) Icons.Default.CloudDone else Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = SuccessGreen,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isSyncedActive) "Supabase Terhubung" else "Kode Supabase Tersimpan",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SuccessGreen
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudDone,
+                                        contentDescription = "Supabase Terhubung Valid",
+                                        tint = SuccessGreen,
+                                        modifier = Modifier.size(28.dp)
                                     )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Surface(
+                                            color = SuccessGreen,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.testTag("supabase_status_badge")
+                                        ) {
+                                            Text(
+                                                text = "TERHUBUNG & VALID",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PureWhite,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = status.url,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SlateTextPrimary
+                                        )
+                                        Text(
+                                            text = "Seluruh 9 tabel Supabase aktif • Terverifikasi ${status.checkedAt}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SlateTextSecondary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.verifySupabaseConnection(silent = false) },
+                                        modifier = Modifier.testTag("verify_supabase_connection_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Refresh,
+                                            contentDescription = "Uji Validitas Koneksi",
+                                            tint = SuccessGreen
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = onNavigateToLogin,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(58.dp)
+                                        .testTag("setup_enter_login_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Login,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
                                     Text(
-                                        text = activeSupabaseUrl,
+                                        text = "MASUK KE KASIR KU",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                if (activeAnonKey.isNotBlank()) {
+                                    Surface(
+                                        color = PrimaryBlueContainer.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Info,
+                                                contentDescription = null,
+                                                tint = PrimaryBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Info Kode untuk Karyawan: Salin URL Supabase & Anon Key di bawah ini, lalu tempelkan pada perangkat Karyawan agar terhubung ke database toko yang sama.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateTextPrimary
+                                            )
+                                        }
+                                    }
+
+                                    SupabaseKasirShareBox(
+                                        supabaseUrl = status.url.ifBlank { activeSupabaseUrl },
+                                        anonKey = activeAnonKey,
+                                        onCopyText = { label, value ->
+                                            clipboardManager.setText(AnnotatedString(value))
+                                            viewModel.emitMessage("$label berhasil disalin ke clipboard!")
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    is SupabaseConnectionStatus.Checking -> {
+                        Surface(
+                            color = PrimaryBlueContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_connection_status_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = PrimaryBlue,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Surface(
+                                        color = PrimaryBlue,
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.testTag("supabase_status_badge")
+                                    ) {
+                                        Text(
+                                            text = "MEMERIKSA VALIDITAS KONEKSI",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PureWhite,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "Menguji server & tabel Supabase (${status.url})...",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateTextPrimary
                                     )
                                 }
                             }
+                        }
+                    }
 
-                            // Tombol Masuk Besar & Jelas Terlihat
-                            Button(
-                                onClick = onNavigateToLogin,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(58.dp)
-                                    .testTag("setup_enter_login_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
+                    is SupabaseConnectionStatus.DemoMode -> {
+                        Surface(
+                            color = WarningAmberContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.2.dp, WarningAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_connection_status_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Login,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = "MASUK KE KASIR KU",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            if (activeAnonKey.isNotBlank()) {
-                                Surface(
-                                    color = PrimaryBlueContainer.copy(alpha = 0.65f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Info,
-                                            contentDescription = null,
-                                            tint = PrimaryBlue,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Surface(
+                                            color = WarningAmber,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.testTag("supabase_status_badge")
+                                        ) {
+                                            Text(
+                                                text = "MODE DEMO LOKAL (NON-SUPABASE)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PureWhite,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
                                         Text(
-                                            text = "Info Kode untuk Kasir: Salin URL Supabase & Anon Key di bawah ini, lalu tempelkan pada perangkat Kasir agar terhubung ke database toko yang sama.",
+                                            text = "Semua fitur terbuka • Data lokal terhapus otomatis saat keluar aplikasi",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SlateTextPrimary
                                         )
                                     }
+                                    TextButton(onClick = { viewModel.resetDemo() }) {
+                                        Text("Reset")
+                                    }
+                                }
+                                if (activeAnonKey.isNotBlank()) {
+                                    Button(
+                                        onClick = onQuickReconnect,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("reconnect_database_button"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                                    ) {
+                                        Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Hubungkan Kembali ke Database", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    is SupabaseConnectionStatus.Disconnected -> {
+                        Surface(
+                            color = DangerRedContainer.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.3.dp, DangerRed.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_connection_status_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudOff,
+                                        contentDescription = "Database Terputus",
+                                        tint = DangerRed,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Surface(
+                                            color = DangerRed,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.testTag("supabase_status_badge")
+                                        ) {
+                                            Text(
+                                                text = "TIDAK TERHUBUNG / TERPUTUS",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PureWhite,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        if (status.url.isNotBlank()) {
+                                            Text(
+                                                text = status.url,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SlateTextPrimary
+                                            )
+                                        }
+                                        Text(
+                                            text = status.reason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateTextPrimary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.verifySupabaseConnection(silent = false) },
+                                        modifier = Modifier.testTag("verify_supabase_connection_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Refresh,
+                                            contentDescription = "Cek Koneksi Supabase",
+                                            tint = DangerRed
+                                        )
+                                    }
                                 }
 
-                                SupabaseKasirShareBox(
-                                    supabaseUrl = activeSupabaseUrl,
-                                    anonKey = activeAnonKey,
-                                    onCopyText = { label, value ->
-                                        clipboardManager.setText(AnnotatedString(value))
-                                        viewModel.emitMessage("$label berhasil disalin ke clipboard!")
-                                    }
-                                )
-                            }
+                                Button(
+                                    onClick = onQuickReconnect,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("reconnect_database_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                                ) {
+                                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Hubungkan Kembali ke Database",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
 
-                            OutlinedButton(
-                                onClick = { showDisconnectDialog = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("disconnect_database_button"),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.2.dp, DangerRed),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = PureWhite,
-                                    contentColor = DangerRed
-                                )
-                            ) {
-                                Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Putuskan Database", fontWeight = FontWeight.SemiBold)
+                                if (status.hasSavedCredentials || activeAnonKey.isNotBlank()) {
+                                    Text(
+                                        text = "Data URL & Anon Key tetap tersimpan — cukup 1 klik tombol di atas untuk menyambungkan kembali.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateTextSecondary
+                                    )
+                                }
+
+                                if (activeAnonKey.isNotBlank()) {
+                                    SupabaseKasirShareBox(
+                                        supabaseUrl = status.url.ifBlank { activeSupabaseUrl },
+                                        anonKey = activeAnonKey,
+                                        onCopyText = { label, value ->
+                                            clipboardManager.setText(AnnotatedString(value))
+                                            viewModel.emitMessage("$label berhasil disalin ke clipboard!")
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                } else if (session.isDemoMode) {
-                    Surface(
-                        color = WarningAmberContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+
+                    is SupabaseConnectionStatus.NotConfigured -> {
+                        Surface(
+                            color = DangerRedContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.2.dp, DangerRed.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_connection_status_card")
                         ) {
-                            Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber)
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Mode Demo Full Akses Aktif", fontWeight = FontWeight.SemiBold, color = WarningAmber)
-                                Text(
-                                    "Semua fitur terbuka • Data lokal terhapus otomatis saat keluar aplikasi",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SlateTextPrimary
-                                )
-                            }
-                            TextButton(onClick = { viewModel.resetDemo() }) {
-                                Text("Reset")
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = "Belum Terhubung",
+                                        tint = DangerRed,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Surface(
+                                            color = DangerRed,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.testTag("supabase_status_badge")
+                                        ) {
+                                            Text(
+                                                text = "BELUM TERHUBUNG KE SUPABASE",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PureWhite,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Belum ada koneksi database aktif. Hubungkan baru di bawah, atau tekan Hubungkan Kembali untuk menempel kode tersalin.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateTextPrimary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.verifySupabaseConnection(silent = false) },
+                                        modifier = Modifier.testTag("verify_supabase_connection_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Refresh,
+                                            contentDescription = "Cek Koneksi Supabase",
+                                            tint = DangerRed
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = onQuickReconnect,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("reconnect_database_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                                ) {
+                                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Hubungkan Kembali ke Database",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
                 }
+                Spacer(Modifier.height(14.dp))
 
-                // Card 1: Install Database Supabase + Panduan + Code Script SQL
+                // Card 1: Install Database Supabase + Panduan
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = PureWhite),
@@ -365,7 +677,7 @@ fun SetupDatabaseScreen(
                             Column {
                                 Text("1. Instalasi Database Supabase", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "Buka SQL Editor Supabase, jalankan script SQL bertoken, dan ikuti panduan bergambar",
+                                    "Buka SQL Editor Supabase dan ikuti panduan bergambar instalasi database",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateTextSecondary
                                 )
@@ -400,21 +712,6 @@ fun SetupDatabaseScreen(
                             Icon(Icons.Default.MenuBook, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Panduan Step-by-Step & Key (Bergambar)", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
-                        }
-
-                        // Code Script SQL (Protected by Token 130592)
-                        OutlinedButton(
-                            onClick = { showSqlScriptDialog = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("supabase_sql_script_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.2.dp, SlateBorder)
-                        ) {
-                            Icon(Icons.Default.Code, contentDescription = null, tint = SlateTextPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Code Script SQL (Butuh Token)", color = SlateTextPrimary, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -499,7 +796,10 @@ fun SetupDatabaseScreen(
                         Button(
                             onClick = {
                                 val clipText = clipboardManager.getText()?.text.orEmpty()
-                                val tokenOrKeyInput = quickTokenDraft.trim().ifBlank { supabaseKeyDraft.trim() }
+                                val (_, clipParsedKey) = SupabaseSyncClient.parseQuickConfigInput(clipText)
+                                val tokenOrKeyInput = quickTokenDraft.trim()
+                                    .ifBlank { clipParsedKey }
+                                    .ifBlank { supabaseKeyDraft.trim() }
                                 viewModel.connectSupabaseOneClick(
                                     rawUrl = supabaseUrlDraft,
                                     rawAnonKey = tokenOrKeyInput,
@@ -638,33 +938,35 @@ fun SetupDatabaseScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Card 3: Mode Demo Full Akses (Data Lokal Sementara)
+                // Card 3: Akun Owner Default (menggantikan Menu Demo)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = PureWhite),
                     border = BorderStroke(1.dp, SlateBorder),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_default_owner_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
-                                color = WarningAmberContainer,
+                                color = PrimaryBlueContainer,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.size(42.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber)
+                                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = PrimaryBlue)
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column {
-                                Text("Mode Demo (Full Akses)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("3. Akun Owner Default", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "Semua fitur terbuka penuh (POS, Gudang, AI Produk tanpa batas). Data tersimpan lokal dan terhapus otomatis saat keluar aplikasi.",
+                                    "Gunakan kredensial bawaan berikut saat login pertama kali sebagai Owner (bisa diubah di Pengaturan).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateTextSecondary
                                 )
@@ -672,43 +974,77 @@ fun SetupDatabaseScreen(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(SlateBackground, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = { showDemoDialog = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("open_demo_mode_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.5.dp, WarningAmber),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = WarningAmber)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Buka Mode Demo", fontWeight = FontWeight.SemiBold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Username Owner", style = MaterialTheme.typography.labelSmall, color = SlateTextMuted)
+                                Text(
+                                    text = "owner",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary
+                                )
                             }
-                            if (session.isDemoMode) {
-                                OutlinedButton(
-                                    onClick = { viewModel.resetDemo() },
-                                    modifier = Modifier
-                                        .height(50.dp)
-                                        .testTag("setup_reset_demo_button"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.5.dp, DangerRed),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
-                                ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = "Reset Demo", modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Reset", fontWeight = FontWeight.SemiBold)
-                                }
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString("owner"))
+                                    viewModel.emitMessage("Username 'owner' disalin ke clipboard!")
+                                },
+                                modifier = Modifier.testTag("copy_default_owner_user")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Salin Username", tint = PrimaryBlue)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(SlateBackground, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Password Owner", style = MaterialTheme.typography.labelSmall, color = SlateTextMuted)
+                                Text(
+                                    text = "owner123",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString("owner123"))
+                                    viewModel.emitMessage("Password 'owner123' disalin ke clipboard!")
+                                },
+                                modifier = Modifier.testTag("copy_default_owner_pass")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Salin Password", tint = PrimaryBlue)
                             }
                         }
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
+                OutlinedButton(
+                    onClick = onOpenWelcomeRole,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("setup_welcome_role_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, PrimaryBlue)
+                ) {
+                    Icon(Icons.Default.Group, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Pilih Role (Setup / Owner / Karyawan / Demo)", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
+                }
+
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "Offline-First Active: Semua perubahan tersimpan cepat di database lokal Room dan otomatis disinkronkan ke Supabase secara berkesinambungan saat jaringan tersedia.",
                     style = MaterialTheme.typography.bodySmall,
@@ -730,10 +1066,51 @@ fun SetupDatabaseScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    if (youtubeUrl.isNotBlank()) {
+                        Surface(
+                            color = DangerRedContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Video Panduan Step-by-Step (YouTube)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary
+                                )
+                                Button(
+                                    onClick = {
+                                        val normalized = if (youtubeUrl.trim().startsWith("http")) {
+                                            youtubeUrl.trim()
+                                        } else {
+                                            "https://${youtubeUrl.trim()}"
+                                        }
+                                        openBrowserUrl(normalized)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .testTag("setup_guide_youtube_button")
+                                ) {
+                                    Icon(Icons.Default.SmartDisplay, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Tonton Video Panduan di YouTube", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+
                     GuideStepItem(
                         stepNumber = "Langkah 1",
-                        title = "Buka Code Script SQL & Salin",
-                        description = "Tekan tombol \"Code Script SQL\", masukkan token akses (130592), lalu tekan \"Salin Script SQL\". Script ini otomatis membuat 9 tabel (users, products, transactions, cash_flows, customers, store_settings, suppliers, stock_movements, stock_opname) + bucket foto.",
+                        title = "Siapkan Skema Tabel Supabase",
+                        description = "Pastikan proyek Supabase memiliki tabel inti (users, products, transactions, cash_flows, customers, store_settings) dan bucket foto.",
                         imageRes = R.drawable.img_guide_supabase_sql
                     )
                     HorizontalDivider(color = SlateBorder)
@@ -769,184 +1146,6 @@ fun SetupDatabaseScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showGuideDialog = false }) {
-                    Text("Tutup")
-                }
-            }
-        )
-    }
-
-    // Token-Gated SQL Script Dialog (Token: 130592)
-    if (showSqlScriptDialog) {
-        var tokenInput by remember { mutableStateOf("") }
-        var isUnlocked by remember { mutableStateOf(false) }
-        var tokenError by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showSqlScriptDialog = false },
-            icon = { Icon(Icons.Default.Code, contentDescription = null, tint = PrimaryBlue) },
-            title = {
-                Text(if (isUnlocked) "Script SQL Database Supabase" else "Verifikasi Token Script SQL")
-            },
-            text = {
-                if (!isUnlocked) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Masukkan token akses untuk melihat dan menyalin script SQL instalasi database Supabase.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextSecondary
-                        )
-                        OutlinedTextField(
-                            value = tokenInput,
-                            onValueChange = {
-                                tokenInput = it
-                                tokenError = null
-                            },
-                            label = { Text("Token Script SQL") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            isError = tokenError != null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sql_token_input"),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        if (tokenError != null) {
-                            Text(tokenError!!, color = DangerRed, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Salin script di bawah ini, lalu tekan \"Install Database\" dan tempel di Supabase SQL Editor -> Run.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextSecondary
-                        )
-                        Surface(
-                            color = SlateBackground,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, SlateBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = SupabaseSyncClient.SUPABASE_SCHEMA_SQL,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateTextPrimary,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (!isUnlocked) {
-                    Button(
-                        onClick = {
-                            if (tokenInput.trim() == SupabaseSyncClient.SQL_SCRIPT_TOKEN) {
-                                isUnlocked = true
-                                tokenError = null
-                            } else {
-                                tokenError = "Token salah! Masukkan token yang valid untuk membuka script SQL."
-                            }
-                        },
-                        modifier = Modifier.testTag("sql_token_verify_button")
-                    ) {
-                        Text("Buka Script SQL")
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            clipboardManager.setText(AnnotatedString(SupabaseSyncClient.SUPABASE_SCHEMA_SQL))
-                            viewModel.emitMessage("Script SQL Supabase berhasil disalin ke clipboard!")
-                        },
-                        modifier = Modifier.testTag("supabase_copy_sql_button")
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Salin Script SQL")
-                    }
-                }
-            },
-            dismissButton = {
-                Row {
-                    if (isUnlocked) {
-                        TextButton(onClick = {
-                            showSqlScriptDialog = false
-                            openBrowserUrl(SupabaseSyncClient.SUPABASE_SQL_EDITOR_URL)
-                        }) {
-                            Text("Buka Browser")
-                        }
-                    }
-                    TextButton(onClick = { showSqlScriptDialog = false }) {
-                        Text("Tutup")
-                    }
-                }
-            }
-        )
-    }
-
-    // Full-Access Ephemeral Demo Mode Dialog
-    if (showDemoDialog) {
-        AlertDialog(
-            onDismissRequest = { showDemoDialog = false },
-            icon = { Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber) },
-            title = { Text("Mode Demo Full Akses") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(color = WarningAmberContainer, shape = RoundedCornerShape(10.dp)) {
-                        Text(
-                            text = "Keuntungan Mode Demo:\n• Akses penuh seluruh fitur (Kasir POS, Manajemen Produk, AI Produk Gemini, Gudang Lengkap, Laporan PDF/Excel)\n• Tanpa batas jumlah produk, kategori, atau transaksi\n• Semua data masuk ke database lokal dan terhapus otomatis saat Anda keluar dari aplikasi",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextPrimary,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            showDemoDialog = false
-                            viewModel.enterDemoMode("Owner", onDemoDestination)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("demo_enter_owner_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                    ) {
-                        Text("Masuk sebagai Owner (Demo Full)", fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            showDemoDialog = false
-                            viewModel.enterDemoMode("Kasir", onDemoDestination)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("demo_enter_kasir_button"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Masuk sebagai Kasir (Demo Full)", fontWeight = FontWeight.SemiBold)
-                    }
-                    TextButton(
-                        onClick = {
-                            showDemoDialog = false
-                            viewModel.enterDemoMode(null, onDemoDestination)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("demo_enter_login_button")
-                    ) {
-                        Text("Login Manual Demo (owner / kasir)")
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showDemoDialog = false }) {
                     Text("Tutup")
                 }
             }
@@ -1044,7 +1243,7 @@ fun SetupDatabaseScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Informasi Kode untuk Kasir: Salin Supabase URL dan Anon Key berikut agar bisa ditempel di perangkat akun Kasir:",
+                        text = "Informasi Kode untuk Karyawan: Salin Supabase URL dan Anon Key berikut agar bisa ditempel di perangkat akun Karyawan:",
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateTextSecondary
                     )
@@ -1081,37 +1280,6 @@ fun SetupDatabaseScreen(
             }
         )
     }
-
-    // Disconnect Database Dialog
-    if (showDisconnectDialog) {
-        AlertDialog(
-            onDismissRequest = { showDisconnectDialog = false },
-            icon = { Icon(Icons.Default.LinkOff, contentDescription = null, tint = DangerRed) },
-            title = { Text("Putuskan Database?") },
-            text = {
-                Text(
-                    "Koneksi dengan database Supabase (${session.supabaseUrl.ifBlank { savedSupabaseUrl }}) akan diputuskan dan cache lokal di perangkat ini akan dibersihkan. Data di cloud Supabase tetap aman."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDisconnectDialog = false
-                        viewModel.disconnectDatabase()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
-                    modifier = Modifier.testTag("confirm_disconnect_database_button")
-                ) {
-                    Text("Ya, Putuskan")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDisconnectDialog = false }) {
-                    Text("Batal")
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -1131,7 +1299,7 @@ internal fun SupabaseKasirShareBox(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "Kode Koneksi untuk Perangkat Kasir",
+                text = "Kode Koneksi untuk Perangkat Karyawan",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = PrimaryBlue
@@ -1188,11 +1356,11 @@ internal fun SupabaseKasirShareBox(
                 }
             }
 
-            // Combined 1-Click Copy for Kasir
+            // Combined 1-Click Copy for Karyawan
             OutlinedButton(
                 onClick = {
                     val snippet = SupabaseSyncClient.buildKasirShareSnippet(supabaseUrl, anonKey)
-                    onCopyText("Kode URL & Anon Key untuk Kasir", snippet)
+                    onCopyText("Kode URL & Anon Key untuk Karyawan", snippet)
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1203,7 +1371,7 @@ internal fun SupabaseKasirShareBox(
             ) {
                 Icon(Icons.Default.ContentCopy, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Copy URL & Anon Key (Untuk Kasir)", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
+                Text("Copy URL & Anon Key (Untuk Karyawan)", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
             }
         }
     }

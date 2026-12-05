@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,17 +32,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RoomService
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AlertDialog
@@ -84,6 +97,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.CashFlowRecord
+import com.example.domain.model.DashboardQuickMenu
 import com.example.domain.model.TransactionRecord
 import com.example.domain.model.UserAccount
 import com.example.ui.components.CashFlowBottomSheet
@@ -147,20 +161,27 @@ private data class TrendPoint(
 @Composable
 fun DashboardScreen(
     viewModel: KasirViewModel,
-    onOpenPos: () -> Unit,
-    onOpenProducts: () -> Unit,
-    onOpenPendingOrders: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenAiProduct: () -> Unit = {},
-    onOpenWarehouse: () -> Unit = {}
+    onOpenQuickMenu: (DashboardQuickMenu) -> Unit
 ) {
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val summary by viewModel.financialSummary.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
+    val discounts by viewModel.productDiscounts.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val warehouseSummary by viewModel.warehouseSummary.collectAsStateWithLifecycle()
+    val quickAccessMenuIds by viewModel.quickAccessMenuIds.collectAsStateWithLifecycle()
+
+    val quickMenus = remember(quickAccessMenuIds) {
+        DashboardQuickMenu.fromIds(quickAccessMenuIds)
+    }
+
+    val activeDiscountCount = remember(discounts) {
+        discounts.count { it.active && it.discountValue > 0L }
+    }
 
     val pendingCount = remember(transactions) {
         transactions.count {
@@ -177,8 +198,8 @@ fun DashboardScreen(
             .fillMaxSize()
             .background(SlateBackground)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (session.isDemoMode) {
             Card(
@@ -199,7 +220,7 @@ fun DashboardScreen(
                             Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Mode Demo Full Akses",
+                                text = "Mode Demo (Maks 10 Transaksi)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = WarningAmber
@@ -207,7 +228,7 @@ fun DashboardScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Semua fitur terbuka tanpa batas • Data tersimpan lokal & terhapus otomatis saat keluar aplikasi",
+                            text = "Semua fitur terbuka untuk uji coba hingga 10 transaksi • Data terhapus otomatis saat keluar aplikasi",
                             style = MaterialTheme.typography.bodySmall,
                             color = SlateTextPrimary
                         )
@@ -231,11 +252,12 @@ fun DashboardScreen(
 
         // Kartu Ringkasan Saldo (Klik untuk Rekapitulasi per Role)
         Card(
-            shape = RoundedCornerShape(16.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            shape = RoundedCornerShape(18.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.2f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .clickable { activeBreakdownType = SaldoBreakdownType.TOTAL }
                 .testTag("dashboard_total_saldo_card")
         ) {
@@ -341,136 +363,102 @@ fun DashboardScreen(
             }
         }
 
-        // Action Row: Pemasukan (Kas Masuk) & Pengeluaran (Kas Keluar) terpisah
+        // Action Row: Pemasukan (Kas Masuk) & Pengeluaran (Kas Keluar) ukuran ringkas
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Button(
                 onClick = { cashFlowInitialType = "Masuk" },
                 modifier = Modifier
                     .weight(1f)
-                    .height(52.dp)
+                    .height(40.dp)
                     .testTag("dashboard_cash_in_button"),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                contentPadding = PaddingValues(horizontal = 12.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Kas Masuk", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Kas Masuk", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             }
 
             Button(
                 onClick = { cashFlowInitialType = "Keluar" },
                 modifier = Modifier
                     .weight(1f)
-                    .height(52.dp)
+                    .height(40.dp)
                     .testTag("dashboard_cash_out_button"),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
-                contentPadding = PaddingValues(horizontal = 12.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Kas Keluar", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Kas Keluar", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        // Quick Access Header
-        Text(
-            text = "Menu Akses Cepat",
-            style = MaterialTheme.typography.titleLarge,
-            color = SlateTextPrimary
-        )
+        // Quick Access Header (Maksimal 4 menu terkonfigurasi)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Menu Akses Cepat",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = SlateTextPrimary
+            )
+            Text(
+                text = "${quickMenus.size} Menu",
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateTextMuted
+            )
+        }
 
-        // 2x2 Thumbnail Grid berlogo
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                QuickAccessTile(
-                    title = "Kasir (POS)",
-                    subtitle = "Mulai transaksi penjualan",
-                    icon = Icons.Default.PointOfSale,
-                    iconBg = PrimaryBlueContainer,
-                    iconTint = PrimaryBlue,
-                    badgeText = null,
-                    testTag = "tile_kasir_pos",
-                    onClick = onOpenPos,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickAccessTile(
-                    title = "Manajemen Produk",
-                    subtitle = "${products.size} produk tersimpan",
-                    icon = Icons.Default.Inventory2,
-                    iconBg = SuccessGreenContainer,
-                    iconTint = SuccessGreen,
-                    badgeText = null,
-                    testTag = "tile_manajemen_produk",
-                    onClick = onOpenProducts,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                QuickAccessTile(
-                    title = "Daftar Pesanan",
-                    subtitle = "Open bill & hutang",
-                    icon = Icons.Default.ReceiptLong,
-                    iconBg = WarningAmberContainer,
-                    iconTint = WarningAmber,
-                    badgeText = if (pendingCount > 0) "$pendingCount" else null,
-                    testTag = "tile_daftar_pesanan",
-                    onClick = onOpenPendingOrders,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickAccessTile(
-                    title = "Riwayat Transaksi",
-                    subtitle = "${summary.totalTransaksiSelesai} transaksi selesai",
-                    icon = Icons.Default.History,
-                    iconBg = Color(0xFFE0E7FF),
-                    iconTint = Color(0xFF4338CA),
-                    badgeText = null,
-                    testTag = "tile_riwayat_transaksi",
-                    onClick = onOpenHistory,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                QuickAccessTile(
-                    title = "AI Produk",
-                    subtitle = "Buat produk & foto AI",
-                    icon = Icons.Default.AutoAwesome,
-                    iconBg = Color(0xFFF3E8FF),
-                    iconTint = Color(0xFF7E22CE),
-                    badgeText = "AI",
-                    testTag = "tile_ai_produk",
-                    onClick = onOpenAiProduct,
-                    modifier = Modifier.weight(1f)
-                )
-                val criticalCount = warehouseSummary.outOfStockCount + warehouseSummary.lowStockCount
-                QuickAccessTile(
-                    title = "Gudang",
-                    subtitle = "${warehouseSummary.totalUnit} unit stok",
-                    icon = Icons.Default.LocalShipping,
-                    iconBg = Color(0xFFCCFBF1),
-                    iconTint = Color(0xFF0F766E),
-                    badgeText = if (criticalCount > 0) "$criticalCount" else null,
-                    testTag = "tile_gudang",
-                    onClick = onOpenWarehouse,
-                    modifier = Modifier.weight(1f)
-                )
+        val criticalStockCount = warehouseSummary.outOfStockCount + warehouseSummary.lowStockCount
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            quickMenus.chunked(2).forEach { rowMenus ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowMenus.forEach { menu ->
+                        val spec = quickMenuVisualSpec(
+                            menu = menu,
+                            productsCount = products.size,
+                            pendingCount = pendingCount,
+                            completedCount = summary.totalTransaksiSelesai,
+                            activeDiscountCount = activeDiscountCount,
+                            warehouseTotalUnit = warehouseSummary.totalUnit,
+                            criticalStockCount = criticalStockCount,
+                            customersCount = customers.size,
+                            cashierCount = users.count { !it.isOwner },
+                            serviceActive = storeSettings.serviceFeeEnabled || storeSettings.taxEnabled
+                        )
+                        QuickAccessTile(
+                            title = spec.title,
+                            subtitle = spec.subtitle,
+                            icon = spec.icon,
+                            iconBg = spec.iconBg,
+                            iconTint = spec.iconTint,
+                            badgeText = spec.badgeText,
+                            isPosHighlight = menu == DashboardQuickMenu.POS,
+                            testTag = spec.testTag,
+                            onClick = { onOpenQuickMenu(menu) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (rowMenus.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
             }
         }
 
-        // Aesthetic Responsive Sales & Expense Trend Chart at bottom of Dashboard
+        // Aesthetic Responsive Sales & Expense Trend Chart visible comfortably on Dashboard
         SalesTrendChartCard(
             transactions = transactions,
             cashFlows = cashFlows
@@ -556,6 +544,147 @@ private fun SaldoSubBox(
     }
 }
 
+private data class QuickMenuVisualSpec(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val iconBg: Color,
+    val iconTint: Color,
+    val badgeText: String?,
+    val testTag: String
+)
+
+private fun quickMenuVisualSpec(
+    menu: DashboardQuickMenu,
+    productsCount: Int,
+    pendingCount: Int,
+    completedCount: Int,
+    activeDiscountCount: Int,
+    warehouseTotalUnit: Int,
+    criticalStockCount: Int,
+    customersCount: Int,
+    cashierCount: Int,
+    serviceActive: Boolean
+): QuickMenuVisualSpec = when (menu) {
+    DashboardQuickMenu.POS -> QuickMenuVisualSpec(
+        title = "Transaksi (POS)",
+        subtitle = "Kasir cepat & bayar",
+        icon = Icons.Default.PointOfSale,
+        iconBg = PureWhite.copy(alpha = 0.22f),
+        iconTint = PureWhite,
+        badgeText = null,
+        testTag = "tile_kasir_pos"
+    )
+    DashboardQuickMenu.PRODUK -> QuickMenuVisualSpec(
+        title = "Produk",
+        subtitle = "$productsCount produk tersimpan",
+        icon = Icons.Default.Inventory2,
+        iconBg = SuccessGreenContainer,
+        iconTint = SuccessGreen,
+        badgeText = null,
+        testTag = "tile_manajemen_produk"
+    )
+    DashboardQuickMenu.PESANAN -> QuickMenuVisualSpec(
+        title = "Pesanan",
+        subtitle = "Open bill & hutang",
+        icon = Icons.Default.ReceiptLong,
+        iconBg = WarningAmberContainer,
+        iconTint = WarningAmber,
+        badgeText = if (pendingCount > 0) "$pendingCount" else null,
+        testTag = "tile_daftar_pesanan"
+    )
+    DashboardQuickMenu.RIWAYAT -> QuickMenuVisualSpec(
+        title = "Riwayat",
+        subtitle = "$completedCount transaksi selesai",
+        icon = Icons.Default.History,
+        iconBg = Color(0xFFE0E7FF),
+        iconTint = Color(0xFF4338CA),
+        badgeText = null,
+        testTag = "tile_riwayat_transaksi"
+    )
+    DashboardQuickMenu.DISKON -> QuickMenuVisualSpec(
+        title = "Diskon",
+        subtitle = "Promo & diskon barang",
+        icon = Icons.Default.LocalOffer,
+        iconBg = Color(0xFFFEE2E2),
+        iconTint = Color(0xFFDC2626),
+        badgeText = if (activeDiscountCount > 0) "$activeDiscountCount" else null,
+        testTag = "tile_pengaturan_diskon"
+    )
+    DashboardQuickMenu.GUDANG -> QuickMenuVisualSpec(
+        title = "Gudang",
+        subtitle = "$warehouseTotalUnit unit stok",
+        icon = Icons.Default.LocalShipping,
+        iconBg = Color(0xFFCCFBF1),
+        iconTint = Color(0xFF0F766E),
+        badgeText = if (criticalStockCount > 0) "$criticalStockCount" else null,
+        testTag = "tile_gudang"
+    )
+    DashboardQuickMenu.PELANGGAN -> QuickMenuVisualSpec(
+        title = "Pelanggan",
+        subtitle = "$customersCount pelanggan",
+        icon = Icons.Default.People,
+        iconBg = Color(0xFFF3E8FF),
+        iconTint = Color(0xFF7E22CE),
+        badgeText = null,
+        testTag = "tile_pelanggan"
+    )
+    DashboardQuickMenu.MANAJEMEN_KASIR -> QuickMenuVisualSpec(
+        title = "Karyawan",
+        subtitle = "$cashierCount akun kasir",
+        icon = Icons.Default.Group,
+        iconBg = PrimaryBlueContainer,
+        iconTint = PrimaryBlue,
+        badgeText = null,
+        testTag = "tile_karyawan"
+    )
+    DashboardQuickMenu.LOG_AKTIVITAS -> QuickMenuVisualSpec(
+        title = "Log Aktivitas",
+        subtitle = "Pantau aktivitas kasir",
+        icon = Icons.Default.Assignment,
+        iconBg = Color(0xFFFEF3C7),
+        iconTint = Color(0xFFB45309),
+        badgeText = null,
+        testTag = "tile_log_aktivitas"
+    )
+    DashboardQuickMenu.LAPORAN_KEUANGAN -> QuickMenuVisualSpec(
+        title = "Laporan",
+        subtitle = "Laba rugi & arus kas",
+        icon = Icons.Default.Assessment,
+        iconBg = Color(0xFFDCFCE7),
+        iconTint = Color(0xFF15803D),
+        badgeText = null,
+        testTag = "tile_laporan_keuangan"
+    )
+    DashboardQuickMenu.GENERATE_BARCODE -> QuickMenuVisualSpec(
+        title = "Barcode / QR",
+        subtitle = "Cetak label & stiker",
+        icon = Icons.Default.QrCode2,
+        iconBg = Color(0xFFE0F2FE),
+        iconTint = Color(0xFF0369A1),
+        badgeText = null,
+        testTag = "tile_generate_barcode"
+    )
+    DashboardQuickMenu.LAYANAN -> QuickMenuVisualSpec(
+        title = "Layanan",
+        subtitle = if (serviceActive) "Layanan / Pajak aktif" else "Atur layanan & pajak",
+        icon = Icons.Default.RoomService,
+        iconBg = Color(0xFFFCE7F3),
+        iconTint = Color(0xFFBE185D),
+        badgeText = null,
+        testTag = "tile_layanan"
+    )
+    DashboardQuickMenu.AI_PRODUK -> QuickMenuVisualSpec(
+        title = "AI Produk",
+        subtitle = "Buat produk & foto AI",
+        icon = Icons.Default.AutoAwesome,
+        iconBg = Color(0xFFEDE9FE),
+        iconTint = Color(0xFF6D28D9),
+        badgeText = null,
+        testTag = "tile_ai_produk"
+    )
+}
+
 @Composable
 private fun QuickAccessTile(
     title: String,
@@ -564,58 +693,89 @@ private fun QuickAccessTile(
     iconBg: Color,
     iconTint: Color,
     badgeText: String?,
+    isPosHighlight: Boolean,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = PureWhite),
-        border = BorderStroke(1.dp, SlateBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isPosHighlight) Color.Transparent else PureWhite
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isPosHighlight) Color(0xFF0EA5E9) else SlateBorder.copy(alpha = 0.9f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isPosHighlight) 4.dp else 1.5.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Column(
-            modifier = Modifier
+        val containerMod = if (isPosHighlight) {
+            Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
-        ) {
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFF0F766E), Color(0xFF0EA5E9))
+                    )
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        }
+        Column(modifier = containerMod) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     color = iconBg,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(48.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(26.dp))
+                        Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(20.dp))
                     }
                 }
                 if (badgeText != null) {
                     Badge(containerColor = DangerRed, contentColor = PureWhite) {
                         Text(badgeText, modifier = Modifier.padding(horizontal = 4.dp))
                     }
+                } else if (isPosHighlight) {
+                    Surface(
+                        color = PureWhite.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            text = "UTAMA",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = SlateTextPrimary,
-                maxLines = 1
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isPosHighlight) PureWhite else SlateTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = SlateTextSecondary,
-                maxLines = 1
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isPosHighlight) PureWhite.copy(alpha = 0.88f) else SlateTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -709,34 +869,44 @@ private fun SalesTrendChartCard(
                     color = SlateBackground,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, SlateBorder),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(tween(180))
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Periode ${selectedPoint.label}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = SlateTextPrimary
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AnimatedContent(
+                        targetState = selectedPoint,
+                        transitionSpec = {
+                            fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
+                        },
+                        label = "dashboard_chart_selected_point"
+                    ) { pt ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = "Masuk: ${Formatters.rupiah(selectedPoint.salesAmount)}",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "Periode ${pt.label}",
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = PrimaryBlue
+                                color = SlateTextPrimary
                             )
-                            Text(
-                                text = "Keluar: ${Formatters.rupiah(selectedPoint.expenseAmount)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = DangerRed
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "Masuk: ${Formatters.rupiah(pt.salesAmount)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PrimaryBlue
+                                )
+                                Text(
+                                    text = "Keluar: ${Formatters.rupiah(pt.expenseAmount)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DangerRed
+                                )
+                            }
                         }
                     }
                 }
@@ -1101,7 +1271,7 @@ private fun computeRoleBreakdowns(
         val roleTag = if (u.isOwner) {
             "Owner"
         } else {
-            val tag = "Kasir $kasirIdx"
+            val tag = "Karyawan $kasirIdx"
             kasirIdx++
             tag
         }
@@ -1113,12 +1283,12 @@ private fun computeRoleBreakdowns(
     }
 
     fun getOrCreate(actorName: String): Acc {
-        val clean = actorName.trim().ifBlank { "Kasir" }
+        val clean = actorName.trim().ifBlank { "Karyawan" }
         val key = clean.lowercase()
         return byKey.getOrPut(key) {
             val guessedRole = when {
                 key.contains("owner") -> "Owner"
-                else -> kasirNumberByName[key] ?: "Kasir"
+                else -> kasirNumberByName[key] ?: "Karyawan"
             }
             Acc(displayName = clean, roleLabel = guessedRole)
         }
@@ -1129,7 +1299,16 @@ private fun computeRoleBreakdowns(
         .forEach { trx ->
             val acc = getOrCreate(trx.kasir)
             acc.trxCount += 1
-            if (trx.metodeBayar.equals("Tunai", true)) {
+            val splits = trx.parseSplitPayments()
+            if (splits.isNotEmpty()) {
+                splits.forEach { part ->
+                    if (part.method.equals("Tunai", true)) {
+                        acc.salesTunai += part.amount
+                    } else {
+                        acc.salesNonTunai += part.amount
+                    }
+                }
+            } else if (trx.metodeBayar.equals("Tunai", true)) {
                 acc.salesTunai += trx.totalHarga
             } else {
                 acc.salesNonTunai += trx.totalHarga

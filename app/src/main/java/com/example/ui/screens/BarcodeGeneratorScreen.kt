@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material3.Button
@@ -65,18 +71,26 @@ import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.BarcodeGenerator
+import com.example.util.EscPosPrinterManager
 import com.example.util.ExcelManager
 import com.example.util.Formatters
 import com.example.util.PdfExporter
+
+enum class BarcodePaperFormat(val label: String, val helper: String) {
+    THERMAL_STICKER("Sticker Label Thermal", "Tombol Print aktif untuk mencetak ke printer thermal label."),
+    HVS_MATTE_A4("HVS / Matte A4", "Gunakan Export PDF atau Excel untuk cetak kertas lembar HVS / Matte A4.")
+}
 
 @Composable
 fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
     val context = LocalContext.current
     val products by viewModel.products.collectAsStateWithLifecycle()
+    val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Semua") }
     var isQrCode by remember { mutableStateOf(true) }
+    var selectedPaperFormat by remember { mutableStateOf(BarcodePaperFormat.THERMAL_STICKER) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var previewProduct by remember { mutableStateOf<Product?>(null) }
 
@@ -97,6 +111,25 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
     LaunchedEffect(filtered) {
         if (previewProduct == null && filtered.isNotEmpty()) {
             previewProduct = filtered.first()
+        }
+    }
+
+    val exportList = remember(filtered, selectedIds, previewProduct) {
+        val chosen = filtered.filter { it.id in selectedIds }
+        when {
+            chosen.isNotEmpty() -> chosen
+            previewProduct != null -> listOf(previewProduct!!)
+            else -> filtered
+        }
+    }
+
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        if (granted.values.all { it }) {
+            viewModel.printBarcodeLabels(exportList, isQrCode)
+        } else {
+            viewModel.emitMessage("Izin Bluetooth diperlukan untuk mencetak sticker label thermal.")
         }
     }
 
@@ -170,6 +203,40 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
                     ) {
                         Text(if (selectedIds.size == filtered.size && filtered.isNotEmpty()) "Batal Semua" else "Pilih Semua")
                     }
+                }
+
+                // Paper Size Format Selector
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Ukuran Kertas Print",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SlateTextSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BarcodePaperFormat.entries.forEach { format ->
+                            FilterChip(
+                                selected = selectedPaperFormat == format,
+                                onClick = { selectedPaperFormat = format },
+                                label = { Text(format.label, maxLines = 1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("barcode_paper_${format.name.lowercase()}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryBlue,
+                                    selectedLabelColor = PureWhite
+                                )
+                            )
+                        }
+                    }
+                    Text(
+                        text = selectedPaperFormat.helper,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateTextMuted
+                    )
                 }
             }
         }
@@ -264,75 +331,113 @@ fun BarcodeGeneratorScreen(viewModel: KasirViewModel) {
             }
         }
 
-        // Bottom Export Bar
+        // Bottom Export & Thermal Print Bar
         Surface(
             color = PureWhite,
             shadowElevation = 8.dp,
             border = BorderStroke(1.dp, SlateBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
-            val exportList = remember(filtered, selectedIds, previewProduct) {
-                val chosen = filtered.filter { it.id in selectedIds }
-                when {
-                    chosen.isNotEmpty() -> chosen
-                    previewProduct != null -> listOf(previewProduct!!)
-                    else -> filtered
-                }
-            }
-            Row(
+            val isThermalStickerSelected = selectedPaperFormat == BarcodePaperFormat.THERMAL_STICKER
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .navigationBarsPadding(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Button(
-                    onClick = {
-                        if (exportList.isEmpty()) {
-                            viewModel.emitMessage("Tidak ada produk untuk di-export.")
-                        } else {
-                            val pdf = PdfExporter.exportBarcodeLabelsPdf(context, exportList, isQrCode)
-                            PdfExporter.shareOrOpenFile(
-                                context,
-                                pdf,
-                                "application/pdf",
-                                "Export Label Barcode/QR PDF"
-                            )
-                        }
-                    },
-                    modifier = Modifier.weight(1f).height(50.dp).testTag("barcode_export_pdf"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("PDF Label Isi 10 (${exportList.size})")
+                    Button(
+                        onClick = {
+                            if (exportList.isEmpty()) {
+                                viewModel.emitMessage("Tidak ada produk untuk di-export.")
+                            } else {
+                                val pdf = PdfExporter.exportBarcodeLabelsPdf(context, exportList, isQrCode)
+                                PdfExporter.shareOrOpenFile(
+                                    context,
+                                    pdf,
+                                    "application/pdf",
+                                    "Export Label Barcode/QR PDF"
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(46.dp).testTag("barcode_export_pdf"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("PDF (${exportList.size})", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            if (exportList.isEmpty()) {
+                                viewModel.emitMessage("Tidak ada produk untuk di-export.")
+                            } else {
+                                val xlsx = ExcelManager.exportBarcodeCatalogXlsx(
+                                    context,
+                                    exportList,
+                                    if (isQrCode) "QR" else "Barcode"
+                                )
+                                PdfExporter.shareOrOpenFile(
+                                    context,
+                                    xlsx,
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "Export Label Produk Excel"
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(46.dp).testTag("barcode_export_excel"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                    ) {
+                        Icon(Icons.Default.TableView, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export Excel", maxLines = 1)
+                    }
                 }
-                Button(
-                    onClick = {
-                        if (exportList.isEmpty()) {
-                            viewModel.emitMessage("Tidak ada produk untuk di-export.")
-                        } else {
-                            val xlsx = ExcelManager.exportBarcodeCatalogXlsx(
-                                context,
-                                exportList,
-                                if (isQrCode) "QR" else "Barcode"
-                            )
-                            PdfExporter.shareOrOpenFile(
-                                context,
-                                xlsx,
-                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                "Export Label Produk Excel"
-                            )
-                        }
-                    },
-                    modifier = Modifier.weight(1f).height(50.dp).testTag("barcode_export_excel"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+
+                // Centered Bottom Print Button (Active ONLY for Sticker Label Thermal)
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.TableView, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Export Excel")
+                    Button(
+                        onClick = {
+                            if (exportList.isEmpty()) {
+                                viewModel.emitMessage("Pilih minimal 1 produk untuk dicetak.")
+                            } else {
+                                val perms = EscPosPrinterManager.requiredBluetoothPermissions()
+                                if (storeSettings.printerTipe.equals("Bluetooth", ignoreCase = true) &&
+                                    perms.isNotEmpty() &&
+                                    !EscPosPrinterManager.hasBluetoothConnectPermission(context)
+                                ) {
+                                    btPermissionLauncher.launch(perms)
+                                } else {
+                                    viewModel.printBarcodeLabels(exportList, isQrCode)
+                                }
+                            }
+                        },
+                        enabled = isThermalStickerSelected && exportList.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth(0.7f)
+                            .height(48.dp)
+                            .testTag("barcode_print_thermal_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = "Print Label Thermal", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isThermalStickerSelected) "Print Sticker Thermal" else "Print (Pilih Sticker Thermal)",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

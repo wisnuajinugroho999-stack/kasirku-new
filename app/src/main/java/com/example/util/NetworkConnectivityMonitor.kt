@@ -25,8 +25,7 @@ class NetworkConnectivityMonitor(context: Context) {
             network: Network,
             networkCapabilities: NetworkCapabilities
         ) {
-            val hasInternet = hasActiveInternetCapability(networkCapabilities)
-            _isOnline.value = hasInternet || checkCurrentlyOnline()
+            _isOnline.value = hasActiveInternetCapability(networkCapabilities) || checkCurrentlyOnline()
         }
 
         override fun onLost(network: Network) {
@@ -46,7 +45,9 @@ class NetworkConnectivityMonitor(context: Context) {
 
     fun isCurrentlyOnline(): Boolean {
         val online = checkCurrentlyOnline()
-        _isOnline.value = online
+        if (_isOnline.value != online) {
+            _isOnline.value = online
+        }
         return online
     }
 
@@ -61,14 +62,30 @@ class NetworkConnectivityMonitor(context: Context) {
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && hasTransport
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            (hasTransport || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
     }
 
-    private fun checkCurrentlyOnline(): Boolean {
-        return runCatching {
-            val activeNetwork = connectivityManager.activeNetwork ?: return false
-            val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-            hasActiveInternetCapability(capabilities)
-        }.getOrDefault(false)
+    private fun checkCurrentlyOnline(): Boolean = isNetworkAvailable(connectivityManager)
+
+    companion object {
+        fun isNetworkAvailable(context: Context): Boolean {
+            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            return isNetworkAvailable(cm)
+        }
+
+        private fun isNetworkAvailable(cm: ConnectivityManager): Boolean {
+            return runCatching {
+                val activeNetwork = cm.activeNetwork ?: return false
+                val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return false
+                val hasTransport = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    (hasTransport || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+            }.getOrDefault(false)
+        }
     }
 }

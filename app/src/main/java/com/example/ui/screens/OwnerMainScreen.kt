@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,19 +19,31 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RoomService
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -59,7 +78,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.domain.model.DashboardQuickMenu
+import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
@@ -77,18 +97,22 @@ import kotlinx.coroutines.launch
 
 enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
     DASHBOARD("Dashboard", true),
+    POS("Transaksi (POS)", true),
+    PRODUK("Manajemen Produk", true),
+    DISKON("Pengaturan Diskon", true),
+    PESANAN("Daftar Pesanan", true),
+    RIWAYAT("Riwayat Transaksi", true),
     AI_PRODUK("AI Produk", true),
     GUDANG("Gudang", true),
     PELANGGAN("Pelanggan", true),
-    MANAJEMEN_KASIR("Manajemen Kasir", true),
+    MANAJEMEN_KASIR("Manajemen Karyawan", true),
+    LOG_AKTIVITAS("Log Aktivitas Karyawan", true),
     LAPORAN_KEUANGAN("Laporan Keuangan", true),
     GENERATE_BARCODE("Generate Barcode / QR", true),
+    LAYANAN("Layanan", true),
+    ATUR_AKSES_CEPAT("Atur Akses Cepat", true),
     PENGATURAN("Pengaturan", true),
-    POS("Kasir (POS)", false),
-    CHECKOUT("Pembayaran", false),
-    PRODUK("Manajemen Produk", false),
-    PESANAN("Daftar Pesanan", false),
-    RIWAYAT("Riwayat Transaksi", false)
+    CHECKOUT("Pembayaran", false)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,24 +120,26 @@ enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
 fun OwnerMainScreen(
     viewModel: KasirViewModel,
     onLogout: () -> Unit,
-    onExitDemoToSetup: () -> Unit = {}
+    onExitDemoToSetup: () -> Unit = {},
+    onOpenDeveloperMode: () -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var currentPage by remember { mutableStateOf(OwnerPage.DASHBOARD) }
     var showResetDemoDialog by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = !currentPage.isDrawerRoot || drawerState.isOpen) {
+    BackHandler(enabled = currentPage != OwnerPage.DASHBOARD || drawerState.isOpen) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
             currentPage == OwnerPage.CHECKOUT -> currentPage = OwnerPage.POS
-            !currentPage.isDrawerRoot -> currentPage = OwnerPage.DASHBOARD
+            currentPage != OwnerPage.DASHBOARD -> currentPage = OwnerPage.DASHBOARD
         }
     }
 
@@ -122,13 +148,22 @@ fun OwnerMainScreen(
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = PureWhite,
-                modifier = Modifier.width(300.dp)
+                modifier = Modifier
+                    .width(300.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 // 1. Profil Header Owner
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(PrimaryBlueContainer.copy(alpha = 0.45f))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    PrimaryBlueContainer.copy(alpha = 0.62f),
+                                    PrimaryBlueContainer.copy(alpha = 0.22f)
+                                )
+                            )
+                        )
                         .statusBarsPadding()
                         .padding(20.dp)
                 ) {
@@ -177,12 +212,20 @@ fun OwnerMainScreen(
 
                 val drawerItems = listOf(
                     Triple(OwnerPage.DASHBOARD, Icons.Default.Dashboard, "drawer_dashboard"),
+                    Triple(OwnerPage.POS, Icons.Default.PointOfSale, "drawer_pos"),
+                    Triple(OwnerPage.PRODUK, Icons.Default.Inventory2, "drawer_produk"),
+                    Triple(OwnerPage.DISKON, Icons.Default.LocalOffer, "drawer_diskon"),
+                    Triple(OwnerPage.PESANAN, Icons.Default.ReceiptLong, "drawer_pesanan"),
+                    Triple(OwnerPage.RIWAYAT, Icons.Default.History, "drawer_riwayat"),
                     Triple(OwnerPage.AI_PRODUK, Icons.Default.AutoAwesome, "drawer_ai_produk"),
                     Triple(OwnerPage.GUDANG, Icons.Default.LocalShipping, "drawer_gudang"),
                     Triple(OwnerPage.PELANGGAN, Icons.Default.People, "drawer_pelanggan"),
                     Triple(OwnerPage.MANAJEMEN_KASIR, Icons.Default.Group, "drawer_manajemen_kasir"),
+                    Triple(OwnerPage.LOG_AKTIVITAS, Icons.Default.Assignment, "drawer_log_aktivitas"),
                     Triple(OwnerPage.LAPORAN_KEUANGAN, Icons.Default.Assessment, "drawer_laporan_keuangan"),
                     Triple(OwnerPage.GENERATE_BARCODE, Icons.Default.QrCode2, "drawer_generate_barcode"),
+                    Triple(OwnerPage.LAYANAN, Icons.Default.RoomService, "drawer_layanan"),
+                    Triple(OwnerPage.ATUR_AKSES_CEPAT, Icons.Default.DashboardCustomize, "drawer_atur_akses_cepat"),
                     Triple(OwnerPage.PENGATURAN, Icons.Default.Settings, "drawer_pengaturan")
                 )
 
@@ -206,7 +249,7 @@ fun OwnerMainScreen(
                     )
                 }
 
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(12.dp))
                 if (session.isDemoMode) {
                     HorizontalDivider(color = SlateBorder)
                     NavigationDrawerItem(
@@ -296,47 +339,83 @@ fun OwnerMainScreen(
                 )
             }
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding())
             ) {
-                when (currentPage) {
-                    OwnerPage.DASHBOARD -> DashboardScreen(
-                        viewModel = viewModel,
-                        onOpenPos = { currentPage = OwnerPage.POS },
-                        onOpenProducts = { currentPage = OwnerPage.PRODUK },
-                        onOpenPendingOrders = { currentPage = OwnerPage.PESANAN },
-                        onOpenHistory = { currentPage = OwnerPage.RIWAYAT },
-                        onOpenAiProduct = { currentPage = OwnerPage.AI_PRODUK },
-                        onOpenWarehouse = { currentPage = OwnerPage.GUDANG }
-                    )
-                    OwnerPage.AI_PRODUK -> AiProductScreen(
-                        viewModel = viewModel,
-                        onProductAdded = { currentPage = OwnerPage.PRODUK }
-                    )
-                    OwnerPage.GUDANG -> WarehouseScreen(viewModel = viewModel)
-                    OwnerPage.POS -> PosScreen(
-                        viewModel = viewModel,
-                        onNavigateToCheckout = { currentPage = OwnerPage.CHECKOUT }
-                    )
-                    OwnerPage.CHECKOUT -> CheckoutScreen(
-                        viewModel = viewModel,
-                        onBack = { currentPage = OwnerPage.POS },
-                        onOrderCompleted = { currentPage = OwnerPage.POS }
-                    )
-                    OwnerPage.PRODUK -> ProductManagementScreen(viewModel = viewModel, readOnly = false)
-                    OwnerPage.PESANAN -> PendingOrdersScreen(viewModel = viewModel)
-                    OwnerPage.RIWAYAT -> TransactionHistoryScreen(viewModel = viewModel)
-                    OwnerPage.PELANGGAN -> CustomerManagementScreen(viewModel = viewModel)
-                    OwnerPage.MANAJEMEN_KASIR -> CashierManagementScreen(viewModel = viewModel)
-                    OwnerPage.LAPORAN_KEUANGAN -> FinancialReportScreen(viewModel = viewModel)
-                    OwnerPage.GENERATE_BARCODE -> BarcodeGeneratorScreen(viewModel = viewModel)
-                    OwnerPage.PENGATURAN -> SettingsScreen(
-                        viewModel = viewModel,
-                        onLogout = { viewModel.logout(onLogout) },
-                        onExitDemoToSetup = onExitDemoToSetup
-                    )
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.65f))
+                OfflineModeBanner(
+                    isOnline = isOnline,
+                    pendingCount = pendingSyncCount,
+                    isDemoMode = session.isDemoMode
+                )
+                AnimatedContent(
+                    targetState = currentPage,
+                    transitionSpec = {
+                        val easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                        (fadeIn(tween(220, easing = easing)) +
+                            scaleIn(tween(220, easing = easing), initialScale = 0.988f))
+                            .togetherWith(fadeOut(tween(160, easing = easing)))
+                    },
+                    label = "owner_page_transition",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) { page ->
+                    when (page) {
+                        OwnerPage.DASHBOARD -> DashboardScreen(
+                            viewModel = viewModel,
+                            onOpenQuickMenu = { menu ->
+                                currentPage = when (menu) {
+                                    DashboardQuickMenu.POS -> OwnerPage.POS
+                                    DashboardQuickMenu.PRODUK -> OwnerPage.PRODUK
+                                    DashboardQuickMenu.PESANAN -> OwnerPage.PESANAN
+                                    DashboardQuickMenu.RIWAYAT -> OwnerPage.RIWAYAT
+                                    DashboardQuickMenu.DISKON -> OwnerPage.DISKON
+                                    DashboardQuickMenu.GUDANG -> OwnerPage.GUDANG
+                                    DashboardQuickMenu.PELANGGAN -> OwnerPage.PELANGGAN
+                                    DashboardQuickMenu.MANAJEMEN_KASIR -> OwnerPage.MANAJEMEN_KASIR
+                                    DashboardQuickMenu.LOG_AKTIVITAS -> OwnerPage.LOG_AKTIVITAS
+                                    DashboardQuickMenu.LAPORAN_KEUANGAN -> OwnerPage.LAPORAN_KEUANGAN
+                                    DashboardQuickMenu.GENERATE_BARCODE -> OwnerPage.GENERATE_BARCODE
+                                    DashboardQuickMenu.LAYANAN -> OwnerPage.LAYANAN
+                                    DashboardQuickMenu.AI_PRODUK -> OwnerPage.AI_PRODUK
+                                }
+                            }
+                        )
+                        OwnerPage.AI_PRODUK -> AiProductScreen(
+                            viewModel = viewModel,
+                            onProductAdded = { currentPage = OwnerPage.PRODUK }
+                        )
+                        OwnerPage.GUDANG -> WarehouseScreen(viewModel = viewModel)
+                        OwnerPage.POS -> PosScreen(
+                            viewModel = viewModel,
+                            onNavigateToCheckout = { currentPage = OwnerPage.CHECKOUT }
+                        )
+                        OwnerPage.CHECKOUT -> CheckoutScreen(
+                            viewModel = viewModel,
+                            onBack = { currentPage = OwnerPage.POS },
+                            onOrderCompleted = { currentPage = OwnerPage.POS }
+                        )
+                        OwnerPage.PRODUK -> ProductManagementScreen(viewModel = viewModel, readOnly = false)
+                        OwnerPage.DISKON -> DiscountManagementScreen(viewModel = viewModel)
+                        OwnerPage.PESANAN -> PendingOrdersScreen(viewModel = viewModel)
+                        OwnerPage.RIWAYAT -> TransactionHistoryScreen(viewModel = viewModel)
+                        OwnerPage.PELANGGAN -> CustomerManagementScreen(viewModel = viewModel)
+                        OwnerPage.MANAJEMEN_KASIR -> CashierManagementScreen(viewModel = viewModel)
+                        OwnerPage.LOG_AKTIVITAS -> EmployeeActivityLogScreen(viewModel = viewModel)
+                        OwnerPage.LAPORAN_KEUANGAN -> FinancialReportScreen(viewModel = viewModel)
+                        OwnerPage.GENERATE_BARCODE -> BarcodeGeneratorScreen(viewModel = viewModel)
+                        OwnerPage.LAYANAN -> LayananScreen(viewModel = viewModel)
+                        OwnerPage.ATUR_AKSES_CEPAT -> AturAksesCepatScreen(viewModel = viewModel)
+                        OwnerPage.PENGATURAN -> SettingsScreen(
+                            viewModel = viewModel,
+                            onLogout = { viewModel.logout(onLogout) },
+                            onExitDemoToSetup = onExitDemoToSetup,
+                            onOpenDeveloperMode = onOpenDeveloperMode
+                        )
+                    }
                 }
             }
         }

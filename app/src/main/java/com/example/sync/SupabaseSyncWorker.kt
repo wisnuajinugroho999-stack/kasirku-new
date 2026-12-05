@@ -37,14 +37,18 @@ class SupabaseSyncWorker(
                 dao = dao,
                 sessionPrefs = sessionPrefs
             )
-            return if (repo.hasPendingLocalChanges()) Result.retry() else Result.success()
+            return if (repo.hasRetryablePendingLocalChanges(SyncCoordinator.unavailableOptionalTables.value)) {
+                Result.retry()
+            } else {
+                Result.success()
+            }
         }
 
         val error = syncResult.exceptionOrNull()
-        return if (error is IOException || error?.cause is IOException || runAttemptCount < 10) {
+        return if (error is IOException || error?.cause is IOException || runAttemptCount < 5) {
             Result.retry()
         } else {
-            Result.retry()
+            Result.failure()
         }
     }
 }

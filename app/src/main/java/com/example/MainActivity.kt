@@ -10,8 +10,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -37,6 +42,7 @@ import com.example.data.local.SessionPreferences
 import com.example.data.remote.StartupDestination
 import com.example.sync.SyncCoordinator
 import com.example.ui.components.BusyOverlayDialog
+import com.example.ui.screens.DeveloperScreen
 import com.example.ui.screens.KasirMainScreen
 import com.example.ui.screens.KasirSetupScreen
 import com.example.ui.screens.LoginScreen
@@ -56,10 +62,12 @@ object KasirRoutes {
     const val ROUTE_SPLASH = "splash"
     const val ROUTE_WELCOME_ROLE = "welcome_role"
     const val ROUTE_SETUP = "setup_database"
+    const val ROUTE_OWNER_KEY_SETUP = "owner_key_setup"
     const val ROUTE_KASIR_SETUP = "kasir_setup"
     const val ROUTE_LOGIN = "login"
     const val ROUTE_OWNER_MAIN = "owner_main"
     const val ROUTE_KASIR_MAIN = "kasir_main"
+    const val ROUTE_DEVELOPER = "developer"
 }
 
 class MainActivity : ComponentActivity() {
@@ -103,6 +111,8 @@ class MainActivity : ComponentActivity() {
                         dao.clearProducts()
                         dao.clearCustomers()
                         dao.clearUsers()
+                        dao.clearProductDiscounts()
+                        dao.clearActivityLogs()
                         prefs.disconnectDatabase()
                     }
                 }
@@ -143,12 +153,30 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
         }
     }
 
+    val smoothEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = KasirRoutes.ROUTE_SPLASH,
-            enterTransition = { fadeIn() },
-            exitTransition = { fadeOut() }
+            enterTransition = {
+                fadeIn(tween(260, easing = smoothEasing)) +
+                    slideInHorizontally(tween(260, easing = smoothEasing)) { it / 16 } +
+                    scaleIn(tween(260, easing = smoothEasing), initialScale = 0.985f)
+            },
+            exitTransition = {
+                fadeOut(tween(200, easing = smoothEasing)) +
+                    slideOutHorizontally(tween(220, easing = smoothEasing)) { -it / 24 }
+            },
+            popEnterTransition = {
+                fadeIn(tween(260, easing = smoothEasing)) +
+                    slideInHorizontally(tween(260, easing = smoothEasing)) { -it / 16 } +
+                    scaleIn(tween(260, easing = smoothEasing), initialScale = 0.985f)
+            },
+            popExitTransition = {
+                fadeOut(tween(200, easing = smoothEasing)) +
+                    slideOutHorizontally(tween(220, easing = smoothEasing)) { it / 20 }
+            }
         ) {
             composable(KasirRoutes.ROUTE_SPLASH) {
                 SplashScreen(
@@ -160,6 +188,11 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                     },
                     onNavigateToSetup = {
                         navController.navigate(KasirRoutes.ROUTE_SETUP) {
+                            popUpTo(KasirRoutes.ROUTE_SPLASH) { inclusive = true }
+                        }
+                    },
+                    onNavigateToOwnerKeySetup = {
+                        navController.navigate(KasirRoutes.ROUTE_OWNER_KEY_SETUP) {
                             popUpTo(KasirRoutes.ROUTE_SPLASH) { inclusive = true }
                         }
                     },
@@ -189,14 +222,60 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
             composable(KasirRoutes.ROUTE_WELCOME_ROLE) {
                 WelcomeRoleScreen(
                     viewModel = viewModel,
-                    onSelectOwner = {
+                    onSelectSetup = {
                         navController.navigate(KasirRoutes.ROUTE_SETUP) {
+                            popUpTo(KasirRoutes.ROUTE_WELCOME_ROLE) { inclusive = true }
+                        }
+                    },
+                    onSelectOwner = {
+                        navController.navigate(KasirRoutes.ROUTE_OWNER_KEY_SETUP) {
                             popUpTo(KasirRoutes.ROUTE_WELCOME_ROLE) { inclusive = true }
                         }
                     },
                     onSelectKasir = {
                         navController.navigate(KasirRoutes.ROUTE_KASIR_SETUP) {
                             popUpTo(KasirRoutes.ROUTE_WELCOME_ROLE) { inclusive = true }
+                        }
+                    },
+                    onDirectLogin = {
+                        navController.navigate(KasirRoutes.ROUTE_LOGIN) {
+                            popUpTo(KasirRoutes.ROUTE_WELCOME_ROLE) { inclusive = true }
+                        }
+                    },
+                    onDemoDestination = { destination ->
+                        val route = when (destination) {
+                            StartupDestination.OWNER_MAIN -> KasirRoutes.ROUTE_OWNER_MAIN
+                            StartupDestination.KASIR_MAIN -> KasirRoutes.ROUTE_KASIR_MAIN
+                            StartupDestination.LOGIN -> KasirRoutes.ROUTE_LOGIN
+                            StartupDestination.KASIR_SETUP -> KasirRoutes.ROUTE_KASIR_SETUP
+                            StartupDestination.OWNER_KEY_SETUP -> KasirRoutes.ROUTE_OWNER_KEY_SETUP
+                            StartupDestination.WELCOME_ROLE -> KasirRoutes.ROUTE_WELCOME_ROLE
+                            StartupDestination.SETUP -> KasirRoutes.ROUTE_SETUP
+                        }
+                        navController.navigate(route) {
+                            popUpTo(KasirRoutes.ROUTE_WELCOME_ROLE) { inclusive = true }
+                        }
+                    }
+                )
+            }
+
+            composable(KasirRoutes.ROUTE_OWNER_KEY_SETUP) {
+                KasirSetupScreen(
+                    viewModel = viewModel,
+                    isOwnerRole = true,
+                    onNavigateToLogin = {
+                        navController.navigate(KasirRoutes.ROUTE_LOGIN) {
+                            popUpTo(KasirRoutes.ROUTE_OWNER_KEY_SETUP) { inclusive = true }
+                        }
+                    },
+                    onSwitchToOwnerSetup = {
+                        navController.navigate(KasirRoutes.ROUTE_SETUP) {
+                            popUpTo(KasirRoutes.ROUTE_OWNER_KEY_SETUP) { inclusive = true }
+                        }
+                    },
+                    onOpenWelcomeRole = {
+                        navController.navigate(KasirRoutes.ROUTE_WELCOME_ROLE) {
+                            popUpTo(KasirRoutes.ROUTE_OWNER_KEY_SETUP) { inclusive = true }
                         }
                     }
                 )
@@ -205,6 +284,7 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
             composable(KasirRoutes.ROUTE_KASIR_SETUP) {
                 KasirSetupScreen(
                     viewModel = viewModel,
+                    isOwnerRole = false,
                     onNavigateToLogin = {
                         navController.navigate(KasirRoutes.ROUTE_LOGIN) {
                             popUpTo(KasirRoutes.ROUTE_KASIR_SETUP) { inclusive = true }
@@ -212,6 +292,11 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                     },
                     onSwitchToOwnerSetup = {
                         navController.navigate(KasirRoutes.ROUTE_SETUP) {
+                            popUpTo(KasirRoutes.ROUTE_KASIR_SETUP) { inclusive = true }
+                        }
+                    },
+                    onOpenWelcomeRole = {
+                        navController.navigate(KasirRoutes.ROUTE_WELCOME_ROLE) {
                             popUpTo(KasirRoutes.ROUTE_KASIR_SETUP) { inclusive = true }
                         }
                     }
@@ -226,16 +311,8 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                             popUpTo(KasirRoutes.ROUTE_SETUP) { inclusive = true }
                         }
                     },
-                    onDemoDestination = { destination ->
-                        val route = when (destination) {
-                            StartupDestination.OWNER_MAIN -> KasirRoutes.ROUTE_OWNER_MAIN
-                            StartupDestination.KASIR_MAIN -> KasirRoutes.ROUTE_KASIR_MAIN
-                            StartupDestination.LOGIN -> KasirRoutes.ROUTE_LOGIN
-                            StartupDestination.KASIR_SETUP -> KasirRoutes.ROUTE_KASIR_SETUP
-                            StartupDestination.WELCOME_ROLE -> KasirRoutes.ROUTE_WELCOME_ROLE
-                            StartupDestination.SETUP -> KasirRoutes.ROUTE_SETUP
-                        }
-                        navController.navigate(route) {
+                    onOpenWelcomeRole = {
+                        navController.navigate(KasirRoutes.ROUTE_WELCOME_ROLE) {
                             popUpTo(KasirRoutes.ROUTE_SETUP) { inclusive = true }
                         }
                     }
@@ -255,11 +332,13 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                             popUpTo(KasirRoutes.ROUTE_LOGIN) { inclusive = true }
                         }
                     },
-                    onChangeDatabase = {
-                        navController.navigate(KasirRoutes.ROUTE_SETUP)
+                    onSelectRole = {
+                        navController.navigate(KasirRoutes.ROUTE_WELCOME_ROLE) {
+                            popUpTo(KasirRoutes.ROUTE_LOGIN) { inclusive = true }
+                        }
                     },
                     onExitDemoToSetup = {
-                        navController.navigate(KasirRoutes.ROUTE_SETUP) {
+                        navController.navigate(KasirRoutes.ROUTE_WELCOME_ROLE) {
                             popUpTo(KasirRoutes.ROUTE_LOGIN) { inclusive = true }
                         }
                     }
@@ -275,10 +354,20 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                         }
                     },
                     onExitDemoToSetup = {
-                        navController.navigate(KasirRoutes.ROUTE_SETUP) {
+                        navController.navigate(KasirRoutes.ROUTE_WELCOME_ROLE) {
                             popUpTo(KasirRoutes.ROUTE_OWNER_MAIN) { inclusive = true }
                         }
+                    },
+                    onOpenDeveloperMode = {
+                        navController.navigate(KasirRoutes.ROUTE_DEVELOPER)
                     }
+                )
+            }
+
+            composable(KasirRoutes.ROUTE_DEVELOPER) {
+                DeveloperScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
                 )
             }
 
@@ -291,7 +380,7 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                         }
                     },
                     onExitDemoToSetup = {
-                        navController.navigate(KasirRoutes.ROUTE_SETUP) {
+                        navController.navigate(KasirRoutes.ROUTE_WELCOME_ROLE) {
                             popUpTo(KasirRoutes.ROUTE_KASIR_MAIN) { inclusive = true }
                         }
                     }

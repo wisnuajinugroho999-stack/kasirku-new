@@ -266,7 +266,7 @@ private fun WarehouseOverviewTab(
     onExportExcel: () -> Unit
 ) {
     val alertProducts = remember(products) {
-        products.filter { it.stok <= 5 }.sortedBy { it.stok }
+        products.filter { !it.isUnlimitedStock && it.stok <= 5 }.sortedBy { it.stok }
     }
     val categoryBreakdowns = remember(products) {
         products.groupBy { it.kategori.ifBlank { "Umum" } }
@@ -644,7 +644,21 @@ private fun WarehouseInboundTab(
 
                 val qtyInt = qtyText.toIntOrNull() ?: 0
                 val hppLong = hargaBeliText.toLongOrNull() ?: selectedProduct?.hargaBeli ?: 0L
-                if (qtyInt > 0 && selectedProduct != null) {
+                val isSelectedUnlimited = selectedProduct?.isUnlimitedStock == true
+                if (isSelectedUnlimited) {
+                    Surface(
+                        color = WarningAmberContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Produk ini menggunakan Stok Tak Terbatas sehingga tidak perlu pencatatan barang masuk.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateTextPrimary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                } else if (qtyInt > 0 && selectedProduct != null) {
                     Text(
                         text = "Total Nilai Pembelian: ${Formatters.rupiah(qtyInt * hppLong)} • Stok menjadi ${selectedProduct.stok + qtyInt} ${selectedProduct.satuan}",
                         style = MaterialTheme.typography.labelMedium,
@@ -671,7 +685,7 @@ private fun WarehouseInboundTab(
                             catatan = ""
                         }
                     },
-                    enabled = selectedProduct != null && qtyInt > 0,
+                    enabled = selectedProduct != null && !selectedProduct.isUnlimitedStock && qtyInt > 0,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
@@ -797,7 +811,21 @@ private fun WarehouseOutboundTab(
                 )
 
                 val qtyInt = qtyText.toIntOrNull() ?: 0
-                if (qtyInt > 0 && selectedProduct != null) {
+                val isSelectedUnlimited = selectedProduct?.isUnlimitedStock == true
+                if (isSelectedUnlimited) {
+                    Surface(
+                        color = WarningAmberContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Produk ini menggunakan Stok Tak Terbatas sehingga stok keluar tidak dihitung.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateTextPrimary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                } else if (qtyInt > 0 && selectedProduct != null) {
                     val after = (selectedProduct.stok - qtyInt).coerceAtLeast(0)
                     Text(
                         text = "Stok setelah pengurangan: $after ${selectedProduct.satuan} (Sebelumnya ${selectedProduct.stok})",
@@ -815,7 +843,7 @@ private fun WarehouseOutboundTab(
                             catatan = ""
                         }
                     },
-                    enabled = selectedProduct != null && qtyInt > 0,
+                    enabled = selectedProduct != null && !selectedProduct.isUnlimitedStock && qtyInt > 0,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
@@ -853,17 +881,21 @@ private fun WarehouseOpnameTab(
     var showScanner by remember { mutableStateOf(false) }
     val physicalCounts = remember { mutableStateMapOf<String, String>() }
 
-    val filteredProducts = remember(products, searchQuery) {
-        if (searchQuery.isBlank()) products
-        else products.filter {
+    val opnameProducts = remember(products) {
+        products.filter { !it.isUnlimitedStock }
+    }
+
+    val filteredProducts = remember(opnameProducts, searchQuery) {
+        if (searchQuery.isBlank()) opnameProducts
+        else opnameProducts.filter {
             it.namaProduk.contains(searchQuery, true) ||
                 it.kodeBarcode.contains(searchQuery, true) ||
                 it.kategori.contains(searchQuery, true)
         }
     }
 
-    val entries = remember(products, physicalCounts.toMap()) {
-        products.mapNotNull { prod ->
+    val entries = remember(opnameProducts, physicalCounts.toMap()) {
+        opnameProducts.mapNotNull { prod ->
             val raw = physicalCounts[prod.id] ?: return@mapNotNull null
             val fisik = raw.toIntOrNull() ?: return@mapNotNull null
             OpnameDraftEntry(product = prod, stokFisik = fisik)
@@ -1540,7 +1572,7 @@ private fun ProductSelectorField(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Produk", style = MaterialTheme.typography.labelSmall, color = SlateTextMuted)
                         Text(
-                            text = selectedProduct?.let { "${it.namaProduk} (Stok: ${it.stok} ${it.satuan})" }
+                            text = selectedProduct?.let { "${it.namaProduk} (Stok: ${it.displayStock()})" }
                                 ?: "Belum ada produk",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -1554,7 +1586,7 @@ private fun ProductSelectorField(
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 products.forEach { prod ->
                     DropdownMenuItem(
-                        text = { Text("${prod.namaProduk} (${prod.stok} ${prod.satuan})") },
+                        text = { Text("${prod.namaProduk} (${prod.displayStock()})") },
                         onClick = {
                             onSelect(prod)
                             expanded = false

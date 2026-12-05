@@ -14,6 +14,7 @@ import com.example.data.local.SessionPreferences
 import com.example.data.remote.KasirRepository
 import com.example.data.remote.SupabaseSyncClient
 import com.example.util.Formatters
+import com.example.util.NetworkConnectivityMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,7 +54,7 @@ object SyncCoordinator {
     private const val AUTO_RETRY_INTERVAL_MS = 8_000L
     private const val WORK_UNIQUE_NAME = "kasir_ku_supabase_sync"
     private const val PERIODIC_WORK_NAME = "kasir_ku_supabase_periodic_sync"
-    const val NETWORK_WARNING_FAILURE_STEP = 5
+    const val NETWORK_WARNING_INTERVAL_MS = 5L * 60L * 1000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncLock = Mutex()
@@ -71,8 +72,21 @@ object SyncCoordinator {
     private val _syncAlertEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val syncAlertEvents: SharedFlow<String> = _syncAlertEvents.asSharedFlow()
 
-    fun shouldShowNetworkWarning(failureCount: Int): Boolean =
-        failureCount > 0 && failureCount % NETWORK_WARNING_FAILURE_STEP == 0
+    private val _unavailableOptionalTables = MutableStateFlow<Set<String>>(emptySet())
+    val unavailableOptionalTables: StateFlow<Set<String>> = _unavailableOptionalTables.asStateFlow()
+
+    fun clearUnavailableOptionalTablesCache() {
+        _unavailableOptionalTables.value = emptySet()
+    }
+
+    internal fun updateUnavailableOptionalTables(tables: Set<String>) {
+        _unavailableOptionalTables.value = tables
+    }
+
+    fun shouldShowNetworkWarning(
+        lastNotifiedMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean = lastNotifiedMs <= 0L || (nowMs - lastNotifiedMs) >= NETWORK_WARNING_INTERVAL_MS
 
     fun onAppForeground(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
@@ -92,12 +106,31 @@ object SyncCoordinator {
     }
 
     /**
+     * Dipanggil saat koneksi internet Android kembali aktif agar perubahan offline langsung tersinkron.
+     */
+    fun onNetworkReconnected(context: Context) {
+        val appContext = context.applicationContext
+        clearUnavailableOptionalTablesCache()
+        if (syncLock.isLocked) {
+            hasQueuedFollowUpSync = true
+            return
+        }
+        scope.launch {
+            runSyncInternal(appContext)
+        }
+    }
+
+    /**
      * Dipanggil segera setelah penyimpanan lokal selesai agar data langsung tersinkronisasi
-     * otomatis ke Supabase secara asinkron tanpa menahan UI, disertai WorkManager fallback.
+     * otomatis ke Supabase secara asinkron tanpa menahan UI; jika offline, WorkManager dijadwalkan.
      */
     fun triggerBackgroundSync(context: Context) {
         val appContext = context.applicationContext
-        scheduleBackgroundSyncWorker(appContext)
+        val isOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+        if (!isOnline) {
+            scheduleBackgroundSyncWorker(appContext, replace = false)
+            return
+        }
         if (syncLock.isLocked) {
             hasQueuedFollowUpSync = true
             return
@@ -141,6 +174,9 @@ object SyncCoordinator {
     }
 
     fun ensurePeriodicBackgroundSync(context: Context) {
+        val appContext = context.applicationContext
+        cancelLegacySheetsWork(appContext)
+
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -155,11 +191,28 @@ object SyncCoordinator {
             .build()
 
         runCatching {
-            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
                 PERIODIC_WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,
                 periodicRequest
             )
+        }
+    }
+
+    private fun cancelLegacySheetsWork(appContext: Context) {
+        runCatching {
+            val wm = WorkManager.getInstance(appContext)
+            listOf(
+                "kasir_ku_sheets_sync",
+                "kasir_ku_sheets_periodic_sync",
+                "sheets_sync",
+                "sheets_periodic_sync"
+            ).forEach { legacyName ->
+                wm.cancelUniqueWork(legacyName)
+                wm.cancelAllWorkByTag(legacyName)
+            }
+            wm.cancelAllWorkByTag("com.example.sync.SheetsSyncWorker")
+            wm.pruneWork()
         }
     }
 
@@ -177,6 +230,9 @@ object SyncCoordinator {
                 ) {
                     break
                 }
+                if (!NetworkConnectivityMonitor.isNetworkAvailable(appContext)) {
+                    continue
+                }
                 val result = runSyncInternal(appContext)
                 if (result.isSuccess) {
                     val dao = KasirDatabase.getInstance(appContext).kasirDao()
@@ -185,7 +241,7 @@ object SyncCoordinator {
                         dao = dao,
                         sessionPrefs = sessionPrefs
                     )
-                    if (!repo.hasPendingLocalChanges()) {
+                    if (!repo.hasRetryablePendingLocalChanges(_unavailableOptionalTables.value)) {
                         break
                     }
                 }
@@ -213,13 +269,16 @@ object SyncCoordinator {
         appContext: Context,
         sessionPrefs: SessionPreferences,
         pendingCount: Int,
-        err: Throwable
+        err: Throwable,
+        nowMs: Long = System.currentTimeMillis()
     ): Int {
         val failureCount = sessionPrefs.incrementConsecutiveSyncFailures()
-        if (shouldShowNetworkWarning(failureCount)) {
+        val lastNotifiedMs = sessionPrefs.getLastSyncWarningNotifiedMs()
+        if (shouldShowNetworkWarning(lastNotifiedMs, nowMs)) {
+            sessionPrefs.setLastSyncWarningNotifiedMs(nowMs)
             SyncNotificationHelper.showNetworkWarningNotification(appContext, failureCount)
             _syncAlertEvents.tryEmit(
-                "Sinkronisasi gagal ${failureCount}x berturut-turut. Periksa jaringan internet Anda — tetap mencoba sinkron otomatis."
+                "Tidak dapat sinkron ke database. Periksa jaringan internet Anda — tetap mencoba sinkron otomatis."
             )
         }
         val isNetworkFailure = err is IOException || err.cause is IOException
@@ -258,11 +317,14 @@ object SyncCoordinator {
             var lastResult: Result<Int> = Result.success(0)
             do {
                 hasQueuedFollowUpSync = false
-                _syncStatus.value = SyncStatus.Syncing
-                val res = repo.syncBidirectional()
-                lastResult = res
-                res.onSuccess { syncedChanges ->
-                    totalSyncedChanges += syncedChanges
+                if (_syncStatus.value != SyncStatus.Syncing) {
+                    _syncStatus.value = SyncStatus.Syncing
+                }
+                val res = repo.syncBidirectionalDetailed()
+                lastResult = res.map { it.syncedChanges }
+                res.onSuccess { bridgeRes ->
+                    totalSyncedChanges += bridgeRes.syncedChanges
+                    _unavailableOptionalTables.value = bridgeRes.missingOptionalTables
                 }.onFailure { err ->
                     hasQueuedFollowUpSync = false
                     val pending = repo.pendingSyncCountFlow.first()
@@ -274,11 +336,12 @@ object SyncCoordinator {
 
             if (lastResult.isSuccess) {
                 recordSyncSuccess(appContext, sessionPrefs, totalSyncedChanges)
-                if (repo.hasPendingLocalChanges()) {
-                    scheduleBackgroundSyncWorker(appContext)
+                if (repo.hasRetryablePendingLocalChanges(_unavailableOptionalTables.value)) {
+                    scheduleBackgroundSyncWorker(appContext, replace = false)
                     startContinuousRetryLoop(appContext)
                 } else {
                     autoRetryJob?.cancel()
+                    runCatching { WorkManager.getInstance(appContext).cancelUniqueWork(WORK_UNIQUE_NAME) }
                 }
                 Result.success(totalSyncedChanges)
             } else {

@@ -5,7 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,8 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,7 +52,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,10 +64,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.PaymentOrderMode
+import com.example.domain.model.QUICK_CASH_NOMINALS
 import com.example.domain.model.TransactionRecord
+import com.example.domain.model.addQuickCashNominal
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
@@ -79,6 +85,8 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.Formatters
+
+private val SPECIAL_TIER_PRESETS = listOf("Keluarga", "Sahabat", "Tetangga", "Reseller", "Karyawan")
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -105,6 +113,23 @@ fun CheckoutScreen(
     var selectedMergeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var completedReceipt by remember { mutableStateOf<TransactionRecord?>(null) }
 
+    // Harga Khusus state (misal Keluarga / Sahabat)
+    var specialPriceLabel by remember { mutableStateOf("Keluarga") }
+    var specialSettlementStatus by remember { mutableStateOf("Selesai") } // "Selesai", "Hutang", "Pending"
+    var customUnitPricesText by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+    LaunchedEffect(cart) {
+        val currentMap = customUnitPricesText.toMutableMap()
+        val idsInCart = cart.map { it.productId }.toSet()
+        currentMap.keys.retainAll(idsInCart)
+        cart.forEach { ci ->
+            if (!currentMap.containsKey(ci.productId)) {
+                currentMap[ci.productId] = ci.hargaJual.toString()
+            }
+        }
+        customUnitPricesText = currentMap
+    }
+
     val matchingCustomers = remember(customers, customerName) {
         val q = customerName.trim()
         if (q.isEmpty()) customers.take(8)
@@ -128,11 +153,36 @@ fun CheckoutScreen(
         }
     }
 
-    val cartTotal = remember(cart) { cart.sumOf { it.subtotal } }
-    val mergeTotal = remember(mergeableOrders, selectedMergeIds, cartTotal) {
-        cartTotal + mergeableOrders.filter { it.idTransaksi in selectedMergeIds }.sumOf { it.totalHarga }
+    val specialPriceCartItems = remember(cart, customUnitPricesText, specialPriceLabel) {
+        val cleanLabel = specialPriceLabel.trim().ifBlank { "Khusus" }
+        cart.map { item ->
+            val customUnit = customUnitPricesText[item.productId]?.toLongOrNull()?.coerceAtLeast(0L) ?: item.hargaJual
+            item.copy(
+                hargaJual = customUnit,
+                hargaAsli = item.hargaAsli,
+                diskonPerUnit = 0L,
+                catatanKhusus = if (customUnit != item.hargaJual) "Harga Khusus ($cleanLabel)" else item.catatanKhusus
+            )
+        }
     }
-    val effectiveTotal = if (selectedMode == PaymentOrderMode.GABUNGKAN_PESANAN) mergeTotal else cartTotal
+
+    val cartTotal = remember(cart) { cart.sumOf { it.subtotal } }
+    val cartDiscountTotal = remember(cart) { cart.sumOf { it.diskonSubtotal } }
+    val specialCartTotal = remember(specialPriceCartItems) { specialPriceCartItems.sumOf { it.subtotal } }
+    val mergeItemsTotal = remember(mergeableOrders, selectedMergeIds, cartTotal) {
+        cartTotal + mergeableOrders.filter { it.idTransaksi in selectedMergeIds }.sumOf { order ->
+            order.parseItems().sumOf { it.subtotal }.takeIf { it > 0L } ?: order.totalHarga
+        }
+    }
+    val rawOrderSubtotal = when (selectedMode) {
+        PaymentOrderMode.GABUNGKAN_PESANAN -> mergeItemsTotal
+        PaymentOrderMode.HARGA_KHUSUS -> specialCartTotal
+        else -> cartTotal
+    }
+    val orderAdjustments = remember(rawOrderSubtotal, storeSettings) {
+        storeSettings.computeOrderAdjustments(rawOrderSubtotal)
+    }
+    val effectiveTotal = orderAdjustments.grandTotal
     val paidAmount = paidAmountText.toLongOrNull() ?: 0L
     val changeAmount = if (paymentMethod == "Non-Tunai") 0L else (paidAmount - effectiveTotal).coerceAtLeast(0L)
 
@@ -189,40 +239,90 @@ fun CheckoutScreen(
                 }
             } else {
                 items(cart, key = { it.productId }) { item ->
+                    val displayUnitPrice = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
+                        customUnitPricesText[item.productId]?.toLongOrNull() ?: item.hargaJual
+                    } else {
+                        item.hargaJual
+                    }
+                    val displaySubtotal = displayUnitPrice * item.qty
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = PureWhite),
                         border = BorderStroke(1.dp, SlateBorder)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.namaProduk, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = "${Formatters.rupiah(item.hargaJual)} / ${item.satuan}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SlateTextSecondary
-                                )
-                                Text(
-                                    text = Formatters.rupiah(item.subtotal),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PrimaryBlue
-                                )
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.namaProduk, style = MaterialTheme.typography.titleSmall)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (selectedMode != PaymentOrderMode.HARGA_KHUSUS && item.diskonPerUnit > 0L) {
+                                            Text(
+                                                text = Formatters.rupiah(item.hargaAsli),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                textDecoration = TextDecoration.LineThrough,
+                                                color = SlateTextMuted
+                                            )
+                                        }
+                                        Text(
+                                            text = "${Formatters.rupiah(displayUnitPrice)} / ${item.satuan}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (item.diskonPerUnit > 0L) SuccessGreen else SlateTextSecondary
+                                        )
+                                    }
+                                    if (selectedMode != PaymentOrderMode.HARGA_KHUSUS && item.diskonPerUnit > 0L) {
+                                        Text(
+                                            text = "Diskon -${Formatters.rupiah(item.diskonPerUnit)}/unit (Hemat ${Formatters.rupiah(item.diskonSubtotal)})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SuccessGreen,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    Text(
+                                        text = Formatters.rupiah(displaySubtotal),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryBlue
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { viewModel.decrementCartItem(item.productId) }) {
+                                        Icon(Icons.Default.Remove, contentDescription = "Kurangi")
+                                    }
+                                    Text("${item.qty}", fontWeight = FontWeight.Bold)
+                                    IconButton(onClick = { viewModel.incrementCartItem(item.productId) }) {
+                                        Icon(Icons.Default.Add, contentDescription = "Tambah", tint = PrimaryBlue)
+                                    }
+                                    IconButton(onClick = { viewModel.removeCartItem(item.productId) }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus", tint = DangerRed)
+                                    }
+                                }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { viewModel.decrementCartItem(item.productId) }) {
-                                    Icon(Icons.Default.Remove, contentDescription = "Kurangi")
-                                }
-                                Text("${item.qty}", fontWeight = FontWeight.Bold)
-                                IconButton(onClick = { viewModel.incrementCartItem(item.productId) }) {
-                                    Icon(Icons.Default.Add, contentDescription = "Tambah", tint = PrimaryBlue)
-                                }
-                                IconButton(onClick = { viewModel.removeCartItem(item.productId) }) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus", tint = DangerRed)
-                                }
+
+                            if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = customUnitPricesText[item.productId] ?: item.hargaJual.toString(),
+                                    onValueChange = { raw ->
+                                        val clean = raw.filter { it.isDigit() }
+                                        customUnitPricesText = customUnitPricesText.toMutableMap().apply {
+                                            put(item.productId, clean)
+                                        }
+                                    },
+                                    label = { Text("Harga Khusus per ${item.satuan} (Normal: ${Formatters.rupiah(item.hargaAsli)})") },
+                                    prefix = { Text("Rp ") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("checkout_special_price_${item.productId}"),
+                                    shape = RoundedCornerShape(10.dp)
+                                )
                             }
                         }
                     }
@@ -289,6 +389,7 @@ fun CheckoutScreen(
                                             PaymentOrderMode.HUTANG -> "Nama Pelanggan (Penghutang)"
                                             PaymentOrderMode.BUAT_PESANAN -> "Nama Pelanggan / Nomor Meja"
                                             PaymentOrderMode.GABUNGKAN_PESANAN -> "Nama Pelanggan / Pesanan Gabungan"
+                                            PaymentOrderMode.HARGA_KHUSUS -> "Nama Keluarga / Sahabat"
                                             PaymentOrderMode.BAYAR_LANGSUNG -> "Nama Pelanggan (Opsional / Ketik untuk cari)"
                                         }
                                     )
@@ -404,6 +505,64 @@ fun CheckoutScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        if (selectedMode != PaymentOrderMode.HARGA_KHUSUS && cartDiscountTotal > 0L) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Total Hemat Diskon", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
+                                Text(
+                                    text = "-${Formatters.rupiah(cartDiscountTotal)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SuccessGreen
+                                )
+                            }
+                        }
+                        if (orderAdjustments.serviceFee > 0L || orderAdjustments.taxAmount > 0L) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Subtotal Item", style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
+                                Text(
+                                    text = Formatters.rupiah(orderAdjustments.netSubtotal),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SlateTextPrimary
+                                )
+                            }
+                            if (orderAdjustments.serviceFee > 0L) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(orderAdjustments.serviceLabel, style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
+                                    Text(
+                                        text = "+${Formatters.rupiah(orderAdjustments.serviceFee)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SlateTextPrimary
+                                    )
+                                }
+                            }
+                            if (orderAdjustments.taxAmount > 0L) {
+                                val pctLabel = if (orderAdjustments.taxPercent % 1.0 == 0.0) {
+                                    "${orderAdjustments.taxPercent.toInt()}%"
+                                } else {
+                                    "${orderAdjustments.taxPercent}%"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("${orderAdjustments.taxLabel} ($pctLabel)", style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
+                                    Text(
+                                        text = "+${Formatters.rupiah(orderAdjustments.taxAmount)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SlateTextPrimary
+                                    )
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -420,18 +579,54 @@ fun CheckoutScreen(
 
                         when (selectedMode) {
                             PaymentOrderMode.BAYAR_LANGSUNG -> {
-                                Text("Pilih Metode Bayar", style = MaterialTheme.typography.titleSmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    listOf("Tunai", "Non-Tunai").forEach { method ->
+                                DirectPaymentSection(
+                                    effectiveTotal = effectiveTotal,
+                                    paymentMethod = paymentMethod,
+                                    paidAmountText = paidAmountText,
+                                    changeAmount = changeAmount,
+                                    autoPrintReceipt = autoPrintReceipt,
+                                    onSelectPaymentMethod = { method ->
+                                        paymentMethod = method
+                                        if (method == "Non-Tunai") {
+                                            paidAmountText = effectiveTotal.toString()
+                                        }
+                                    },
+                                    onPaidAmountChange = { paidAmountText = it },
+                                    onAutoPrintChange = { autoPrintReceipt = it }
+                                )
+                            }
+
+                            PaymentOrderMode.HARGA_KHUSUS -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.LocalOffer, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Kategori Harga Khusus", style = MaterialTheme.typography.titleSmall)
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            customUnitPricesText = cart.associate { it.productId to it.hargaJual.toString() }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Reset Harga")
+                                    }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SPECIAL_TIER_PRESETS.forEach { preset ->
                                         FilterChip(
-                                            selected = paymentMethod == method,
-                                            onClick = {
-                                                paymentMethod = method
-                                                if (method == "Non-Tunai") {
-                                                    paidAmountText = effectiveTotal.toString()
-                                                }
-                                            },
-                                            label = { Text(method) },
+                                            selected = specialPriceLabel.equals(preset, ignoreCase = true),
+                                            onClick = { specialPriceLabel = preset },
+                                            label = { Text(preset) },
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = PrimaryBlueContainer,
                                                 selectedLabelColor = PrimaryBlue
@@ -441,50 +636,57 @@ fun CheckoutScreen(
                                 }
 
                                 OutlinedTextField(
-                                    value = paidAmountText,
-                                    onValueChange = { paidAmountText = it.filter { ch -> ch.isDigit() } },
-                                    label = { Text("Uang Diterima (Rp)") },
-                                    prefix = { Text("Rp ") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    value = specialPriceLabel,
+                                    onValueChange = { specialPriceLabel = it },
+                                    label = { Text("Label Harga Khusus (misal: Keluarga / Sahabat)") },
                                     singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("checkout_paid_input"),
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_special_label_input"),
                                     shape = RoundedCornerShape(12.dp)
+                                )
+
+                                Text(
+                                    text = "Anda dapat mengubah harga jual tiap barang di daftar item di atas, lalu pilih status penyelesaian transaksi:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateTextSecondary
                                 )
 
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    OutlinedButton(onClick = { paidAmountText = effectiveTotal.toString() }) {
-                                        Text("Uang Pas")
-                                    }
-                                    listOf(10000L, 20000L, 50000L, 100000L).forEach { nominal ->
-                                        OutlinedButton(onClick = { paidAmountText = nominal.toString() }) {
-                                            Text(Formatters.rupiah(nominal))
-                                        }
+                                    listOf(
+                                        "Selesai" to "Bayar Langsung",
+                                        "Pending" to "Buat Pesanan",
+                                        "Hutang" to "Hutang"
+                                    ).forEach { (statusVal, labelText) ->
+                                        FilterChip(
+                                            selected = specialSettlementStatus == statusVal,
+                                            onClick = { specialSettlementStatus = statusVal },
+                                            label = { Text(labelText) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = PrimaryBlueContainer,
+                                                selectedLabelColor = PrimaryBlue
+                                            )
+                                        )
                                     }
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Kembalian", style = MaterialTheme.typography.titleSmall, color = SlateTextSecondary)
-                                    Text(
-                                        text = Formatters.rupiah(changeAmount),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SuccessGreen
+                                if (specialSettlementStatus == "Selesai") {
+                                    DirectPaymentSection(
+                                        effectiveTotal = effectiveTotal,
+                                        paymentMethod = paymentMethod,
+                                        paidAmountText = paidAmountText,
+                                        changeAmount = changeAmount,
+                                        autoPrintReceipt = autoPrintReceipt,
+                                        onSelectPaymentMethod = { method ->
+                                            paymentMethod = method
+                                            if (method == "Non-Tunai") {
+                                                paidAmountText = effectiveTotal.toString()
+                                            }
+                                        },
+                                        onPaidAmountChange = { paidAmountText = it },
+                                        onAutoPrintChange = { autoPrintReceipt = it }
                                     )
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Cetak Struk Otomatis", style = MaterialTheme.typography.bodyMedium)
-                                    Switch(checked = autoPrintReceipt, onCheckedChange = { autoPrintReceipt = it })
                                 }
                             }
 
@@ -592,9 +794,21 @@ fun CheckoutScreen(
                             customerName = customerName,
                             customerPhone = customerPhone,
                             saveNewCustomer = saveNewCustomer,
-                            mergeOrderIds = selectedMergeIds
+                            mergeOrderIds = selectedMergeIds,
+                            splitPayments = emptyList(),
+                            specialPriceLabel = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
+                                specialPriceLabel.trim().ifBlank { "Khusus" }
+                            } else "",
+                            customCartItems = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
+                                specialPriceCartItems
+                            } else null,
+                            specialSettlementStatus = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
+                                specialSettlementStatus
+                            } else "Selesai"
                         ) { savedTrx ->
-                            if (autoPrintReceipt && selectedMode == PaymentOrderMode.BAYAR_LANGSUNG) {
+                            val isDirectPaid = selectedMode == PaymentOrderMode.BAYAR_LANGSUNG ||
+                                (selectedMode == PaymentOrderMode.HARGA_KHUSUS && specialSettlementStatus == "Selesai")
+                            if (autoPrintReceipt && isDirectPaid) {
                                 viewModel.printTransactionReceipt(savedTrx)
                             }
                             completedReceipt = savedTrx
@@ -625,5 +839,92 @@ fun CheckoutScreen(
                 viewModel.printTransactionReceipt(completedReceipt!!)
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DirectPaymentSection(
+    effectiveTotal: Long,
+    paymentMethod: String,
+    paidAmountText: String,
+    changeAmount: Long,
+    autoPrintReceipt: Boolean,
+    onSelectPaymentMethod: (String) -> Unit,
+    onPaidAmountChange: (String) -> Unit,
+    onAutoPrintChange: (Boolean) -> Unit
+) {
+    Text("Pilih Metode Bayar", style = MaterialTheme.typography.titleSmall)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf("Tunai", "Non-Tunai").forEach { methodKey ->
+            FilterChip(
+                selected = paymentMethod == methodKey,
+                onClick = { onSelectPaymentMethod(methodKey) },
+                label = { Text(methodKey) },
+                modifier = Modifier.testTag(
+                    "checkout_payment_${methodKey.lowercase().replace("-", "_")}"
+                ),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = PrimaryBlueContainer,
+                    selectedLabelColor = PrimaryBlue
+                )
+            )
+        }
+    }
+
+    OutlinedTextField(
+        value = paidAmountText,
+        onValueChange = { onPaidAmountChange(it.filter { ch -> ch.isDigit() }) },
+        label = { Text("Uang Diterima (Rp)") },
+        prefix = { Text("Rp ") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("checkout_paid_input"),
+        shape = RoundedCornerShape(12.dp)
+    )
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = { onPaidAmountChange(effectiveTotal.toString()) },
+            modifier = Modifier.testTag("checkout_uang_pas_button")
+        ) {
+            Text("Uang Pas")
+        }
+        QUICK_CASH_NOMINALS.forEach { nominal ->
+            OutlinedButton(
+                onClick = { onPaidAmountChange(addQuickCashNominal(paidAmountText, nominal)) },
+                modifier = Modifier.testTag("checkout_nominal_$nominal")
+            ) {
+                Text("+${Formatters.rupiah(nominal)}")
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text("Kembalian", style = MaterialTheme.typography.titleSmall, color = SlateTextSecondary)
+        Text(
+            text = Formatters.rupiah(changeAmount),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = SuccessGreen
+        )
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Cetak Struk Otomatis", style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = autoPrintReceipt, onCheckedChange = onAutoPrintChange)
     }
 }

@@ -16,7 +16,8 @@ import com.example.R
 
 object SyncNotificationHelper {
 
-    const val CHANNEL_ID = "kasir_ku_sync_alert"
+    private const val LEGACY_CHANNEL_ID = "kasir_ku_sync_alert"
+    const val CHANNEL_ID = "kasir_ku_sync_alert_silent"
     private const val CHANNEL_NAME = "Status Sinkronisasi Database"
     const val NOTIFICATION_ID_NETWORK_WARNING = 10042
 
@@ -24,13 +25,21 @@ object SyncNotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
-            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
+            val existing = manager.getNotificationChannel(CHANNEL_ID)
+            if (existing == null || existing.importance > NotificationManager.IMPORTANCE_LOW || existing.sound != null) {
+                if (existing != null) {
+                    runCatching { manager.deleteNotificationChannel(CHANNEL_ID) }
+                }
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     CHANNEL_NAME,
-                    NotificationManager.IMPORTANCE_HIGH
+                    NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Notifikasi peringatan jaringan ketika sinkronisasi database cloud tertunda berulang."
+                    description = "Notifikasi senyap ketika sinkronisasi database cloud tertunda."
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -63,21 +72,36 @@ object SyncNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val message = "Sinkronisasi gagal ${failureCount}x berturut-turut. Periksa jaringan internet Anda. Aplikasi tetap mencoba sinkron otomatis sampai berhasil."
+        val message = "Tidak dapat menyinkronkan ke database ($failureCount× percobaan gagal). Periksa jaringan internet Anda. Aplikasi tetap mencoba sinkron otomatis."
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_sync_warning)
-            .setContentTitle("Periksa Jaringan Internet ($failureCount× Gagal)")
+            .setContentTitle("Tidak Dapat Sinkronisasi Database")
             .setContentText("Sinkronisasi tertunda, aplikasi terus mencoba ulang...")
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setSound(null)
+            .setVibrate(null)
+            .setDefaults(0)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .setContentIntent(pendingIntent)
             .build()
 
-        runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        try {
             NotificationManagerCompat.from(appContext)
                 .notify(NOTIFICATION_ID_NETWORK_WARNING, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked at runtime between check and notify
         }
     }
 

@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -29,8 +31,12 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DeveloperMode
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -48,6 +54,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.BuildConfig
+import com.example.data.remote.KasirRepository
 import com.example.util.WhatsAppManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -68,6 +75,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,6 +91,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.CartItem
 import com.example.domain.model.TransactionRecord
+import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.ProductThumbnail
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.ResetSaldoDialog
@@ -105,17 +115,26 @@ import com.example.util.PrinterDeviceInfo
 fun SettingsScreen(
     viewModel: KasirViewModel,
     onLogout: () -> Unit,
-    onExitDemoToSetup: () -> Unit = {}
+    onExitDemoToSetup: () -> Unit = {},
+    onOpenDeveloperMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val savedSupabaseUrl by viewModel.supabaseUrl.collectAsStateWithLifecycle()
     val savedSupabaseKey by viewModel.supabaseAnonKey.collectAsStateWithLifecycle()
+    val savedWebAppUrl by viewModel.webAppUrl.collectAsStateWithLifecycle()
     var showResetDemoDialog by remember { mutableStateOf(false) }
     var showResetSaldoDialog by remember { mutableStateOf(false) }
+    var showDevTokenDialog by remember { mutableStateOf(false) }
+    var devTokenInput by remember { mutableStateOf("") }
+    var devTapCount by remember { mutableIntStateOf(0) }
+    var lastDevTapMs by remember { mutableLongStateOf(0L) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCropTarget by remember { mutableStateOf("") } // "owner" or "logo"
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
+    var webUrlDraft by remember(savedWebAppUrl) { mutableStateOf(savedWebAppUrl) }
 
     // Owner Profile State
     var ownerName by remember(currentUser) { mutableStateOf(currentUser?.nama ?: "Owner") }
@@ -180,7 +199,8 @@ fun SettingsScreen(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            viewModel.uploadImage(uri, "owner") { url -> ownerPhotoUrl = url }
+            pendingCropTarget = "owner"
+            pendingCropUri = uri
         }
     }
 
@@ -188,7 +208,8 @@ fun SettingsScreen(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            viewModel.uploadImage(uri, "logo") { url -> logoUrl = url }
+            pendingCropTarget = "logo"
+            pendingCropUri = uri
         }
     }
 
@@ -623,9 +644,9 @@ fun SettingsScreen(
         if (!session.isDemoMode && session.isDatabaseConnected && savedSupabaseKey.isNotBlank()) {
             item {
                 val activeUrl = session.supabaseUrl.ifBlank { savedSupabaseUrl }
-                SettingsCard(title = "Kode Koneksi Kasir (Supabase)", icon = Icons.Default.CloudUpload) {
+                SettingsCard(title = "Kode Koneksi Karyawan (Supabase)", icon = Icons.Default.CloudUpload) {
                     Text(
-                        text = "Bagikan URL Supabase dan Anon Key berikut ke perangkat Kasir baru agar langsung terhubung ke database toko ini.",
+                        text = "Bagikan URL Supabase dan Anon Key berikut ke perangkat Karyawan baru agar langsung terhubung ke database toko ini.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateTextSecondary
                     )
@@ -718,10 +739,93 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Logout
+        // 4D. Versi Web Kasir KU
+        item {
+            SettingsCard(title = "Versi Web Kasir KU", icon = Icons.Default.Language) {
+                Text(
+                    text = "Buka dashboard & kasir Kasir KU versi web melalui browser perangkat Anda.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateTextSecondary
+                )
+                OutlinedTextField(
+                    value = webUrlDraft,
+                    onValueChange = { webUrlDraft = it },
+                    label = { Text("Alamat Link Versi Web") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_web_url_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val targetUrl = webUrlDraft.trim().ifBlank { savedWebAppUrl }
+                            val normalized = if (targetUrl.startsWith("http")) targetUrl else "https://$targetUrl"
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                            }.onFailure {
+                                viewModel.emitMessage("Gagal membuka browser: ${it.message}")
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_open_web_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                    ) {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Buka Versi Web", fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.saveWebAppUrl(webUrlDraft)
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("settings_save_web_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Simpan Link")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(webUrlDraft.trim()))
+                            viewModel.emitMessage("Link Versi Web disalin ke clipboard!")
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("settings_copy_web_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Salin Link", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
+        // 5. Logout dari Akun (tekan 7x untuk menuju Mode Developer dengan token 130592)
         item {
             Button(
-                onClick = onLogout,
+                onClick = {
+                    val now = System.currentTimeMillis()
+                    if (now - lastDevTapMs > 4000L) {
+                        devTapCount = 1
+                    } else {
+                        devTapCount += 1
+                    }
+                    lastDevTapMs = now
+                    if (devTapCount >= 7) {
+                        devTapCount = 0
+                        devTokenInput = ""
+                        showDevTokenDialog = true
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().height(52.dp).testTag("settings_logout_button"),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
@@ -731,6 +835,74 @@ fun SettingsScreen(
                 Text("Logout dari Akun", fontWeight = FontWeight.Bold)
             }
         }
+    }
+
+    pendingCropUri?.let { cropSrc ->
+        ImageCropDialog(
+            imageUri = cropSrc,
+            title = if (pendingCropTarget == "logo") "Sesuaikan Area Logo Toko" else "Sesuaikan Foto Owner",
+            onDismiss = {
+                pendingCropUri = null
+                pendingCropTarget = ""
+            },
+            onCropped = { croppedUri ->
+                val target = pendingCropTarget
+                pendingCropUri = null
+                pendingCropTarget = ""
+                if (target == "logo") {
+                    viewModel.uploadImage(croppedUri, "logo") { url -> logoUrl = url }
+                } else {
+                    viewModel.uploadImage(croppedUri, "owner") { url -> ownerPhotoUrl = url }
+                }
+            }
+        )
+    }
+
+    if (showDevTokenDialog) {
+        AlertDialog(
+            onDismissRequest = { showDevTokenDialog = false },
+            icon = { Icon(Icons.Default.DeveloperMode, contentDescription = null, tint = PrimaryBlue) },
+            title = { Text("Akses Mode Developer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Masukkan token developer untuk membuka halaman pengaturan kode aktivasi setup dan panduan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateTextSecondary
+                    )
+                    OutlinedTextField(
+                        value = devTokenInput,
+                        onValueChange = { devTokenInput = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Token Developer") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_dev_token_input"),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (devTokenInput.trim() == KasirRepository.DEV_ACTIVATION_CODE) {
+                            showDevTokenDialog = false
+                            onOpenDeveloperMode()
+                        } else {
+                            viewModel.emitMessage("Token developer salah!")
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_dev_token_confirm")
+                ) {
+                    Text("Masuk Developer")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDevTokenDialog = false }) { Text("Batal") }
+            }
+        )
     }
 
     if (showResetDemoDialog) {

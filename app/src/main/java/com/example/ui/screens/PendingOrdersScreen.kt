@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,14 +18,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,7 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.QUICK_CASH_NOMINALS
 import com.example.domain.model.TransactionRecord
+import com.example.domain.model.addQuickCashNominal
 import com.example.ui.components.EditTransactionDialog
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.theme.DangerRed
@@ -76,8 +83,6 @@ import com.example.util.Formatters
 fun PendingOrdersScreen(viewModel: KasirViewModel) {
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
-    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
-    val isOwner = currentUser?.isOwner == true
 
     val pendingOrders = remember(transactions) {
         transactions.filter {
@@ -156,8 +161,8 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
                     }
                 }
 
-                // Owner-only Select All + Bulk Delete bar
-                if (isOwner && pendingOrders.isNotEmpty() && !isMergeMode) {
+                // Full access Select All + Bulk Delete bar (Owner & Karyawan)
+                if (pendingOrders.isNotEmpty() && !isMergeMode) {
                     HorizontalDivider(color = SlateBorder)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -229,7 +234,6 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
                     val isHutang = order.status.equals("Hutang", true)
                     val itemsList = order.parseItems()
                     val customer = order.parseCustomerName().ifBlank { "Pelanggan Umum" }
-                    val showCheckbox = isOwner || isMergeMode
 
                     Card(
                         shape = RoundedCornerShape(16.dp),
@@ -240,7 +244,7 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = showCheckbox) {
+                            .clickable {
                                 selectedIds = if (isSelected) selectedIds - order.idTransaksi
                                 else selectedIds + order.idTransaksi
                             }
@@ -255,16 +259,14 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    if (showCheckbox) {
-                                        Checkbox(
-                                            checked = isSelected,
-                                            onCheckedChange = {
-                                                selectedIds = if (it) selectedIds + order.idTransaksi
-                                                else selectedIds - order.idTransaksi
-                                            },
-                                            modifier = Modifier.testTag("pending_checkbox_${order.idTransaksi}")
-                                        )
-                                    }
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = {
+                                            selectedIds = if (it) selectedIds + order.idTransaksi
+                                            else selectedIds - order.idTransaksi
+                                        },
+                                        modifier = Modifier.testTag("pending_checkbox_${order.idTransaksi}")
+                                    )
                                     Column {
                                         Text(customer, style = MaterialTheme.typography.titleMedium, color = SlateTextPrimary)
                                         Text(
@@ -287,7 +289,7 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
-                                    if (isOwner && !isMergeMode) {
+                                    if (!isMergeMode) {
                                         IconButton(
                                             onClick = { editingOrder = order },
                                             modifier = Modifier.testTag("pending_edit_${order.idTransaksi}")
@@ -348,15 +350,29 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
                                     )
                                 }
                                 if (!isMergeMode) {
-                                    Button(
-                                        onClick = { settlingOrder = order },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                                        modifier = Modifier.height(48.dp).testTag("pending_pay_${order.idTransaksi}")
-                                    ) {
-                                        Icon(Icons.Default.Payments, contentDescription = null)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Bayar / Selesaikan")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { receiptToShow = order },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.2.dp, PrimaryBlue),
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
+                                            modifier = Modifier.height(48.dp).testTag("pending_receipt_${order.idTransaksi}")
+                                        ) {
+                                            Icon(Icons.Default.Print, contentDescription = "Cetak / Kirim Struk", tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Struk", color = PrimaryBlue, maxLines = 1)
+                                        }
+                                        Button(
+                                            onClick = { settlingOrder = order },
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                            contentPadding = PaddingValues(horizontal = 14.dp),
+                                            modifier = Modifier.height(48.dp).testTag("pending_pay_${order.idTransaksi}")
+                                        ) {
+                                            Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Bayar", maxLines = 1)
+                                        }
                                     }
                                 }
                             }
@@ -380,19 +396,19 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
         )
     }
 
-    if (editingOrder != null && isOwner) {
+    if (editingOrder != null) {
         EditTransactionDialog(
             transaction = editingOrder!!,
             onDismiss = { editingOrder = null },
             onSave = { updated ->
-                viewModel.updateTransactionOwnerOnly(updated) {
+                viewModel.updatePendingOrder(updated) {
                     editingOrder = null
                 }
             }
         )
     }
 
-    if (deletingSingleOrder != null && isOwner) {
+    if (deletingSingleOrder != null) {
         val target = deletingSingleOrder!!
         AlertDialog(
             onDismissRequest = { deletingSingleOrder = null },
@@ -401,7 +417,7 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteTransactionsOwnerOnly(setOf(target.idTransaksi)) {
+                        viewModel.deletePendingOrders(setOf(target.idTransaksi)) {
                             selectedIds = selectedIds - target.idTransaksi
                             deletingSingleOrder = null
                         }
@@ -415,17 +431,17 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
         )
     }
 
-    if (showBulkDeleteConfirm && isOwner) {
+    if (showBulkDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showBulkDeleteConfirm = false },
             title = { Text("Hapus ${selectedIds.size} Pesanan?") },
-            text = { Text("${selectedIds.size} pesanan yang dicentang akan dihapus permanen dari perangkat dan Google Sheets.") },
+            text = { Text("${selectedIds.size} pesanan yang dicentang akan dihapus permanen dari perangkat dan disinkronkan ke Supabase.") },
             confirmButton = {
                 Button(
                     onClick = {
                         val ids = selectedIds
                         showBulkDeleteConfirm = false
-                        viewModel.deleteTransactionsOwnerOnly(ids) {
+                        viewModel.deletePendingOrders(ids) {
                             selectedIds = emptySet()
                         }
                     },
@@ -449,6 +465,7 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettleOrderDialog(
     order: TransactionRecord,
@@ -464,22 +481,30 @@ private fun SettleOrderDialog(
         onDismissRequest = onDismiss,
         title = { Text("Selesaikan Pembayaran") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     "Total Tagihan: ${Formatters.rupiah(order.totalHarga)}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = PrimaryBlue
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Tunai", "Non-Tunai").forEach { method ->
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Tunai", "Non-Tunai").forEach { methodKey ->
                         FilterChip(
-                            selected = paymentMethod == method,
+                            selected = paymentMethod == methodKey,
                             onClick = {
-                                paymentMethod = method
-                                if (method == "Non-Tunai") paidText = order.totalHarga.toString()
+                                paymentMethod = methodKey
+                                if (methodKey == "Non-Tunai") paidText = order.totalHarga.toString()
                             },
-                            label = { Text(method) },
+                            label = { Text(methodKey) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = PrimaryBlueContainer,
                                 selectedLabelColor = PrimaryBlue
@@ -494,9 +519,26 @@ private fun SettleOrderDialog(
                     prefix = { Text("Rp ") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("pending_settle_paid_input"),
                     shape = RoundedCornerShape(12.dp)
                 )
+                if (paymentMethod == "Tunai") {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(onClick = { paidText = order.totalHarga.toString() }) {
+                            Text("Uang Pas")
+                        }
+                        QUICK_CASH_NOMINALS.forEach { nominal ->
+                            OutlinedButton(
+                                onClick = { paidText = addQuickCashNominal(paidText, nominal) }
+                            ) {
+                                Text("+${Formatters.rupiah(nominal)}")
+                            }
+                        }
+                    }
+                }
                 Text(
                     "Kembalian: ${Formatters.rupiah(change)}",
                     style = MaterialTheme.typography.titleSmall,
@@ -505,7 +547,11 @@ private fun SettleOrderDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(paymentMethod, paidAmount) }) {
+            Button(
+                onClick = {
+                    onConfirm(paymentMethod, paidAmount)
+                }
+            ) {
                 Text("Lunasi Sekarang")
             }
         },

@@ -376,7 +376,7 @@ fun CustomerManagementScreen(viewModel: KasirViewModel) {
         AlertDialog(
             onDismissRequest = { deletingSingle = null },
             title = { Text("Hapus Pelanggan?") },
-            text = { Text("Pelanggan '${target.nama}' akan dihapus dari perangkat dan Google Sheets.") },
+            text = { Text("Pelanggan '${target.nama}' akan dihapus dari perangkat dan Supabase.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -397,7 +397,7 @@ fun CustomerManagementScreen(viewModel: KasirViewModel) {
         AlertDialog(
             onDismissRequest = { showBulkDeleteConfirm = false },
             title = { Text("Hapus ${selectedIds.size} Pelanggan?") },
-            text = { Text("Data ${selectedIds.size} pelanggan yang dipilih akan dihapus permanen dan disinkronkan ke Google Sheets.") },
+            text = { Text("Data ${selectedIds.size} pelanggan yang dipilih akan dihapus permanen dan disinkronkan ke Supabase.") },
             confirmButton = {
                 Button(
                     onClick = {

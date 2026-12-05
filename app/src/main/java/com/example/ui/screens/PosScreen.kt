@@ -1,5 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,14 +32,20 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,27 +56,39 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.Product
+import com.example.domain.model.ProductDiscount
+import com.example.domain.model.TransactionRecord
 import com.example.ui.components.CameraBarcodeScannerDialog
 import com.example.ui.components.ProductThumbnail
+import com.example.ui.components.ReceiptPreviewDialog
+import com.example.ui.components.SplitBillOrderDialog
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueContainer
 import com.example.ui.theme.PureWhite
@@ -81,11 +108,21 @@ fun PosScreen(
 ) {
     val products by viewModel.products.collectAsStateWithLifecycle()
     val cart by viewModel.cart.collectAsStateWithLifecycle()
+    val discounts by viewModel.productDiscounts.collectAsStateWithLifecycle()
+    val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Semua") }
     var isGridMode by remember { mutableStateOf(true) }
     var showScannerDialog by remember { mutableStateOf(false) }
+    var showSplitItemDialog by remember { mutableStateOf(false) }
+    var showCustomProductDialog by remember { mutableStateOf(false) }
+    var completedSplitReceipt by remember { mutableStateOf<TransactionRecord?>(null) }
+
+    val activeDiscountMap = remember(discounts) {
+        discounts.filter { it.active }.associateBy { it.productId }
+    }
 
     val categories = remember(products) {
         listOf("Semua") + products.map { it.kategori }.filter { it.isNotBlank() }.distinct().sorted()
@@ -104,6 +141,7 @@ fun PosScreen(
     val cartQtyMap = remember(cart) { cart.associate { it.productId to it.qty } }
     val totalItems = remember(cart) { cart.sumOf { it.qty } }
     val totalPrice = remember(cart) { cart.sumOf { it.subtotal } }
+    val totalDiscountSaved = remember(cart) { cart.sumOf { it.diskonSubtotal } }
 
     Column(
         modifier = Modifier
@@ -177,17 +215,50 @@ fun PosScreen(
                     }
                 }
 
-                // Category filter chips
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(categories) { category ->
-                        FilterChip(
-                            selected = selectedCategory == category,
-                            onClick = { selectedCategory = category },
-                            label = { Text(category) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PrimaryBlue,
-                                selectedLabelColor = PureWhite
+                // Category filter chips + Produk Custom button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(categories) { category ->
+                            FilterChip(
+                                selected = selectedCategory == category,
+                                onClick = { selectedCategory = category },
+                                label = { Text(category) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryBlue,
+                                    selectedLabelColor = PureWhite
+                                )
                             )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showCustomProductDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, PrimaryBlue),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("pos_custom_product_button")
+                    ) {
+                        Icon(
+                            Icons.Default.AddCircleOutline,
+                            contentDescription = "Tambah Produk Custom",
+                            tint = PrimaryBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Custom",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryBlue,
+                            maxLines = 1
                         )
                     }
                 }
@@ -211,36 +282,52 @@ fun PosScreen(
                         color = SlateTextSecondary
                     )
                 }
-            } else if (isGridMode) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 156.dp),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filteredProducts, key = { it.id }) { product ->
-                        PosGridProductCard(
-                            product = product,
-                            qtyInCart = cartQtyMap[product.id] ?: 0,
-                            onAdd = { viewModel.addToCart(product) },
-                            onDecrement = { viewModel.decrementCartItem(product.id) }
-                        )
-                    }
-                }
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                AnimatedContent(
+                    targetState = isGridMode,
+                    transitionSpec = {
+                        val easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                        (fadeIn(tween(210, easing = easing)) +
+                            scaleIn(tween(210, easing = easing), initialScale = 0.985f))
+                            .togetherWith(fadeOut(tween(150, easing = easing)))
+                    },
+                    label = "pos_grid_list_transition",
                     modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filteredProducts, key = { it.id }) { product ->
-                        PosListProductRow(
-                            product = product,
-                            qtyInCart = cartQtyMap[product.id] ?: 0,
-                            onAdd = { viewModel.addToCart(product) },
-                            onDecrement = { viewModel.decrementCartItem(product.id) }
-                        )
+                ) { gridMode ->
+                    if (gridMode) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 156.dp),
+                            contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filteredProducts, key = { it.id }) { product ->
+                                PosGridProductCard(
+                                    product = product,
+                                    discount = activeDiscountMap[product.id],
+                                    qtyInCart = cartQtyMap[product.id] ?: 0,
+                                    onAdd = { viewModel.addToCart(product) },
+                                    onDecrement = { viewModel.decrementCartItem(product.id) }
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filteredProducts, key = { it.id }) { product ->
+                                PosListProductRow(
+                                    product = product,
+                                    discount = activeDiscountMap[product.id],
+                                    qtyInCart = cartQtyMap[product.id] ?: 0,
+                                    onAdd = { viewModel.addToCart(product) },
+                                    onDecrement = { viewModel.decrementCartItem(product.id) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -253,52 +340,84 @@ fun PosScreen(
             border = BorderStroke(1.dp, SlateBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
                     .navigationBarsPadding(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Surface(
-                        color = PrimaryBlueContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.ShoppingCart, contentDescription = null, tint = PrimaryBlue)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Surface(
+                            color = PrimaryBlueContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.ShoppingCart, contentDescription = null, tint = PrimaryBlue)
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = if (totalDiscountSaved > 0L) {
+                                    "$totalItems Item • Hemat ${Formatters.rupiah(totalDiscountSaved)}"
+                                } else {
+                                    "$totalItems Item dipilih"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (totalDiscountSaved > 0L) SuccessGreen else SlateTextSecondary,
+                                fontWeight = if (totalDiscountSaved > 0L) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = Formatters.rupiah(totalPrice),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue,
+                                modifier = Modifier.testTag("pos_total_price")
+                            )
                         }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "$totalItems Item dipilih",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextSecondary
-                        )
-                        Text(
-                            text = Formatters.rupiah(totalPrice),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = PrimaryBlue,
-                            modifier = Modifier.testTag("pos_total_price")
-                        )
-                    }
-                }
 
-                Button(
-                    onClick = onNavigateToCheckout,
-                    enabled = totalItems > 0,
-                    modifier = Modifier
-                        .height(50.dp)
-                        .testTag("pos_beli_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                    contentPadding = PaddingValues(horizontal = 24.dp)
-                ) {
-                    Text("Beli", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { showSplitItemDialog = true },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("pos_split_pay_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, PrimaryBlue),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Group,
+                                contentDescription = "Bayar Terpisah",
+                                tint = PrimaryBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Terpisah", color = PrimaryBlue, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onNavigateToCheckout,
+                            enabled = totalItems > 0,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("pos_beli_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                            contentPadding = PaddingValues(horizontal = 20.dp)
+                        ) {
+                            Text("Beli", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
@@ -313,22 +432,191 @@ fun PosScreen(
             }
         )
     }
+
+    if (showSplitItemDialog) {
+        SplitBillOrderDialog(
+            initialCartItems = cart,
+            products = products,
+            activeDiscountMap = activeDiscountMap,
+            storeSettings = storeSettings,
+            isBusy = isBusy,
+            onDismiss = { showSplitItemDialog = false },
+            onConfirm = { input, custName, custPhone ->
+                viewModel.checkoutRevampedSplitBill(
+                    input = input,
+                    customerName = custName,
+                    customerPhone = custPhone
+                ) { savedTrx ->
+                    showSplitItemDialog = false
+                    completedSplitReceipt = savedTrx
+                }
+            }
+        )
+    }
+
+    if (showCustomProductDialog) {
+        CustomPosProductDialog(
+            onDismiss = { showCustomProductDialog = false },
+            onAdd = { name, price, qty, unit ->
+                viewModel.addCustomProductToCart(name, price, qty, unit)
+                showCustomProductDialog = false
+            }
+        )
+    }
+
+    if (completedSplitReceipt != null) {
+        ReceiptPreviewDialog(
+            transaction = completedSplitReceipt!!,
+            settings = storeSettings,
+            onDismiss = { completedSplitReceipt = null },
+            onPrintClick = { viewModel.printTransactionReceipt(completedSplitReceipt!!) }
+        )
+    }
 }
+
+@Composable
+private fun CustomPosProductDialog(
+    onDismiss: () -> Unit,
+    onAdd: (name: String, price: Long, qty: Int, unit: String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var priceText by remember { mutableStateOf("") }
+    var qty by remember { mutableIntStateOf(1) }
+    var unit by remember { mutableStateOf("pcs") }
+
+    val parsedPrice = priceText.toLongOrNull() ?: 0L
+    val isValid = name.trim().isNotEmpty() && parsedPrice > 0L
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.AddCircleOutline, contentDescription = null, tint = PrimaryBlue) },
+        title = { Text("Tambah Produk Custom") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Masukkan item atau jasa khusus langsung ke keranjang tanpa perlu menambah ke katalog stok.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateTextSecondary
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nama Produk / Jasa Custom *") },
+                    placeholder = { Text("Misal: Tambah Keju / Ongkir / Jasa Bungkus") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pos_custom_name_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = { priceText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Harga Satuan (Rp) *") },
+                    prefix = { Text("Rp ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pos_custom_price_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = unit,
+                        onValueChange = { unit = it },
+                        label = { Text("Satuan") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = { if (qty > 1) qty -= 1 },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.Default.Remove, contentDescription = "Kurangi Qty")
+                        }
+                        Text(
+                            text = "$qty",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryBlue
+                        )
+                        IconButton(
+                            onClick = { qty += 1 },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Tambah Qty", tint = PrimaryBlue)
+                        }
+                    }
+                }
+                if (parsedPrice > 0L) {
+                    Text(
+                        text = "Subtotal: ${Formatters.rupiah(parsedPrice * qty)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryBlue
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onAdd(name, parsedPrice, qty, unit) },
+                enabled = isValid,
+                modifier = Modifier.testTag("pos_custom_confirm_button")
+            ) {
+                Text("Tambah ke Keranjang")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
+}
+
 
 @Composable
 private fun PosGridProductCard(
     product: Product,
+    discount: ProductDiscount?,
     qtyInCart: Int,
     onAdd: () -> Unit,
     onDecrement: () -> Unit
 ) {
+    val diskonUnit = discount?.computeDiscountPerUnit(product.hargaJual) ?: 0L
+    val finalPrice = (product.hargaJual - diskonUnit).coerceAtLeast(0L)
+
+    val isSelected = qtyInCart > 0
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) PrimaryBlue else SlateBorder,
+        animationSpec = tween(200),
+        label = "pos_grid_border_color"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelected) 2.dp else 1.dp,
+        animationSpec = tween(200),
+        label = "pos_grid_border_width"
+    )
+    val cardElevation by animateDpAsState(
+        targetValue = if (isSelected) 3.dp else 1.dp,
+        animationSpec = tween(200),
+        label = "pos_grid_elevation"
+    )
+
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = PureWhite),
-        border = BorderStroke(
-            width = if (qtyInCart > 0) 2.dp else 1.dp,
-            color = if (qtyInCart > 0) PrimaryBlue else SlateBorder
-        ),
+        border = BorderStroke(width = borderWidth, color = borderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = cardElevation),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -336,14 +624,66 @@ private fun PosGridProductCard(
             .testTag("pos_product_card_${product.id}")
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+            ) {
                 ProductThumbnail(
                     fotoUrl = product.fotoUrl,
                     name = product.namaProduk,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(104.dp)
+                        .height(118.dp)
                 )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.42f)
+                                )
+                            )
+                        )
+                )
+                if (product.kategori.isNotBlank()) {
+                    Surface(
+                        color = PureWhite.copy(alpha = 0.88f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = product.kategori,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SlateTextPrimary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                if (diskonUnit > 0L && discount != null) {
+                    Badge(
+                        containerColor = DangerRed,
+                        contentColor = PureWhite,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                    ) {
+                        val label = if (discount.discountType == ProductDiscount.TYPE_PERCENT) {
+                            "-${discount.discountValue}%"
+                        } else {
+                            "-${Formatters.rupiah(diskonUnit)}"
+                        }
+                        Text(label, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                }
                 if (qtyInCart > 0) {
                     Badge(
                         containerColor = PrimaryBlue,
@@ -365,11 +705,19 @@ private fun PosGridProductCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
+            if (diskonUnit > 0L) {
+                Text(
+                    text = Formatters.rupiah(product.hargaJual),
+                    style = MaterialTheme.typography.labelSmall,
+                    textDecoration = TextDecoration.LineThrough,
+                    color = SlateTextMuted
+                )
+            }
             Text(
-                text = Formatters.rupiah(product.hargaJual),
+                text = Formatters.rupiah(finalPrice),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = PrimaryBlue
+                color = if (diskonUnit > 0L) SuccessGreen else PrimaryBlue
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -377,9 +725,9 @@ private fun PosGridProductCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Stok: ${product.stok} ${product.satuan}",
+                    text = "Stok: ${product.displayStock()}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (product.stok <= 0) DangerRed else SlateTextMuted
+                    color = if (!product.isUnlimitedStock && product.stok <= 0) DangerRed else SlateTextMuted
                 )
                 if (qtyInCart > 0) {
                     IconButton(
@@ -402,17 +750,36 @@ private fun PosGridProductCard(
 @Composable
 private fun PosListProductRow(
     product: Product,
+    discount: ProductDiscount?,
     qtyInCart: Int,
     onAdd: () -> Unit,
     onDecrement: () -> Unit
 ) {
+    val diskonUnit = discount?.computeDiscountPerUnit(product.hargaJual) ?: 0L
+    val finalPrice = (product.hargaJual - diskonUnit).coerceAtLeast(0L)
+
+    val isSelected = qtyInCart > 0
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) PrimaryBlue else SlateBorder,
+        animationSpec = tween(200),
+        label = "pos_list_border_color"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelected) 2.dp else 1.dp,
+        animationSpec = tween(200),
+        label = "pos_list_border_width"
+    )
+    val cardElevation by animateDpAsState(
+        targetValue = if (isSelected) 3.dp else 1.dp,
+        animationSpec = tween(200),
+        label = "pos_list_elevation"
+    )
+
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = PureWhite),
-        border = BorderStroke(
-            width = if (qtyInCart > 0) 2.dp else 1.dp,
-            color = if (qtyInCart > 0) PrimaryBlue else SlateBorder
-        ),
+        border = BorderStroke(width = borderWidth, color = borderColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = cardElevation),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -425,7 +792,7 @@ private fun PosListProductRow(
             ProductThumbnail(
                 fotoUrl = product.fotoUrl,
                 name = product.namaProduk,
-                modifier = Modifier.size(60.dp)
+                modifier = Modifier.size(66.dp)
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -437,16 +804,48 @@ private fun PosListProductRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${product.kategori} • Stok: ${product.stok} ${product.satuan}",
+                    text = "${product.kategori} • Stok: ${product.displayStock()}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (product.stok <= 0) DangerRed else SlateTextMuted
+                    color = if (!product.isUnlimitedStock && product.stok <= 0) DangerRed else SlateTextMuted
                 )
-                Text(
-                    text = Formatters.rupiah(product.hargaJual),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = SuccessGreen
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = Formatters.rupiah(finalPrice),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SuccessGreen
+                    )
+                    if (diskonUnit > 0L && discount != null) {
+                        Text(
+                            text = Formatters.rupiah(product.hargaJual),
+                            style = MaterialTheme.typography.bodySmall,
+                            textDecoration = TextDecoration.LineThrough,
+                            color = SlateTextMuted
+                        )
+                        Surface(color = DangerRedContainer, shape = RoundedCornerShape(6.dp)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.LocalOffer, contentDescription = null, tint = DangerRed, modifier = Modifier.size(11.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    text = if (discount.discountType == ProductDiscount.TYPE_PERCENT) {
+                                        "-${discount.discountValue}%"
+                                    } else {
+                                        "Diskon"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DangerRed
+                                )
+                            }
+                        }
+                    }
+                }
             }
             if (qtyInCart > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

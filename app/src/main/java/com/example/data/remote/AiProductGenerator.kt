@@ -14,6 +14,7 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -25,6 +26,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -42,7 +44,7 @@ data class AiGeneratedProductDraft(
 )
 
 /**
- * Generates structured product metadata (via gemini-4-hydrogen + gemini-3.5-flash-lite failover)
+ * Generates structured single/multi product metadata (via gemini-4-hydrogen + gemini-3.5-flash-lite failover)
  * and commercial product photography (via gemini-nano-banana-2.1 + gemini-3.1-flash-lite-image failover)
  * through Firebase AI Logic.
  */
@@ -52,10 +54,10 @@ class AiProductGenerator(private val context: Context) {
         private const val TAG = "AiProductGenerator"
         private const val PRIMARY_TIMEOUT_MS = 35_000L
         private const val FALLBACK_TIMEOUT_MS = 45_000L
-        private const val PRIMARY_IMAGE_TIMEOUT_MS = 45_000L
-        private const val FALLBACK_IMAGE_TIMEOUT_MS = 45_000L
+        private const val PRIMARY_IMAGE_TIMEOUT_MS = 60_000L
+        private const val FALLBACK_IMAGE_TIMEOUT_MS = 60_000L
 
-        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:404|429|500|502|503|504)\\b")
         private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
         private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
             "unavailable",
@@ -66,8 +68,84 @@ class AiProductGenerator(private val context: Context) {
             "quota",
             "rate limit",
             "too many requests",
-            "deadline exceeded"
+            "deadline exceeded",
+            "not found",
+            "temporarily"
         )
+
+        internal fun extractJsonObject(raw: String): String {
+            val trimmed = raw.trim()
+            val start = trimmed.indexOf('{')
+            val end = trimmed.lastIndexOf('}')
+            return if (start >= 0 && end > start) {
+                trimmed.substring(start, end + 1)
+            } else {
+                trimmed
+            }
+        }
+
+        internal fun parseSingleProductJsonObj(
+            obj: JSONObject,
+            fallbackName: String,
+            indexOffset: Int = 0
+        ): AiGeneratedProductDraft {
+            val rawBarcode = obj.optString("kode_barcode", "").filter { it.isDigit() }
+            val fallbackBarcode = "899${(System.currentTimeMillis() + indexOffset).toString().takeLast(10)}"
+            val barcode = if (rawBarcode.length >= 8) rawBarcode.take(13) else fallbackBarcode
+            val hargaBeli = obj.optLong("harga_beli", 10_000L).coerceAtLeast(500L)
+            val hargaJual = obj.optLong("harga_jual", hargaBeli + 5_000L).coerceAtLeast(hargaBeli)
+            val nama = obj.optString("nama_produk", fallbackName.take(40)).ifBlank { fallbackName.take(40) }
+            return AiGeneratedProductDraft(
+                namaProduk = nama,
+                kategori = obj.optString("kategori", "Umum").ifBlank { "Umum" },
+                hargaBeli = hargaBeli,
+                hargaJual = hargaJual,
+                stok = obj.optInt("stok_awal", 20).coerceAtLeast(1),
+                satuan = obj.optString("satuan", "pcs").ifBlank { "pcs" },
+                kodeBarcode = barcode,
+                deskripsiSingkat = obj.optString("deskripsi_singkat", ""),
+                imagePrompt = obj.optString(
+                    "image_prompt",
+                    "Professional studio product photograph of $nama, centered, soft clean commercial lighting, neutral light gray studio background, sharp focus, no text overlay"
+                ).ifBlank {
+                    "Professional studio product photograph of $nama, centered, soft clean commercial lighting, neutral light gray studio background, sharp focus, no text overlay"
+                }
+            )
+        }
+
+        internal fun parseMultipleProductsJson(
+            rawText: String,
+            fallbackPrompt: String
+        ): List<AiGeneratedProductDraft> {
+            val trimmed = rawText.trim()
+            if (trimmed.isBlank()) {
+                throw IllegalStateException("Model AI mengembalikan respons kosong.")
+            }
+
+            // Support { "products": [...] }, bare JSON array [...], or single {...}
+            if (trimmed.startsWith("[")) {
+                val arr = JSONArray(trimmed)
+                return (0 until arr.length()).mapNotNull { idx ->
+                    arr.optJSONObject(idx)?.let { parseSingleProductJsonObj(it, fallbackPrompt, idx) }
+                }
+            }
+
+            val jsonText = extractJsonObject(trimmed)
+            val obj = JSONObject(jsonText)
+            val arr = obj.optJSONArray("products")
+            if (arr != null && arr.length() > 0) {
+                val items = (0 until arr.length()).mapNotNull { idx ->
+                    arr.optJSONObject(idx)?.let { parseSingleProductJsonObj(it, fallbackPrompt, idx) }
+                }
+                if (items.isNotEmpty()) return items
+            }
+
+            if (obj.has("nama_produk")) {
+                return listOf(parseSingleProductJsonObj(obj, fallbackPrompt, 0))
+            }
+
+            throw IllegalStateException("Daftar produk AI tidak ditemukan dalam respons JSON.")
+        }
     }
 
     private val productSchema = Schema.obj(
@@ -85,26 +163,50 @@ class AiProductGenerator(private val context: Context) {
         optionalProperties = listOf("deskripsi_singkat")
     )
 
-    private fun structuredConfig(level: ThinkingLevel) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = productSchema
-        maxOutputTokens = 4096
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+    private val multiProductSchema = Schema.obj(
+        properties = mapOf(
+            "products" to Schema.array(
+                items = productSchema,
+                description = "Daftar produk katalog POS lengkap sesuai permintaan pengguna"
+            )
+        )
+    )
+
+    private fun structuredConfig(level: ThinkingLevel, schema: Schema = productSchema, maxTokens: Int = 4096) =
+        generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = schema
+            maxOutputTokens = maxTokens
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
         }
-    }
 
     private val primaryTextModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = structuredConfig(ThinkingLevel.LOW)
+            generationConfig = structuredConfig(ThinkingLevel.LOW, productSchema, 4096)
         )
     }
 
     private val fallbackTextModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = structuredConfig(ThinkingLevel.MINIMAL)
+            generationConfig = structuredConfig(ThinkingLevel.MINIMAL, productSchema, 4096)
+        )
+    }
+
+    private val primaryMultiTextModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = structuredConfig(ThinkingLevel.LOW, multiProductSchema, 8192)
+        )
+    }
+
+    private val fallbackMultiTextModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = structuredConfig(ThinkingLevel.MINIMAL, multiProductSchema, 8192)
         )
     }
 
@@ -173,13 +275,13 @@ class AiProductGenerator(private val context: Context) {
         return when {
             err is TimeoutCancellationException || err is RequestTimeoutException || "timeout" in lower || "deadline exceeded" in lower -> {
                 if (isImageStep) {
-                    "Waktu pembuatan foto AI habis. Periksa koneksi internet Anda lalu tekan Buat Ulang Foto."
+                    "Waktu pembuatan foto AI habis. Periksa koneksi internet Anda lalu tekan Buat Foto / Buat Ulang."
                 } else {
                     "Waktu pembuatan detail produk AI habis. Periksa koneksi internet Anda lalu coba lagi."
                 }
             }
             "app check" in lower || "403" in lower || "attestation" in lower || "forbidden" in lower -> {
-                "Verifikasi keamanan Firebase App Check / izin AI ditolak (403). Pastikan layanan Firebase AI Logic aktif & perangkat terhubung."
+                "Verifikasi Firebase App Check / izin Firebase AI Logic ditolak (403). Pastikan layanan Firebase AI Logic aktif & perangkat terhubung."
             }
             err is QuotaExceededException || "quota" in lower || "billing" in lower || "blaze" in lower || "resource_exhausted" in lower || "429" in lower -> {
                 if (isImageStep) {
@@ -237,37 +339,62 @@ class AiProductGenerator(private val context: Context) {
         if (jsonText.isBlank()) {
             throw IllegalStateException("Model AI mengembalikan respons kosong.")
         }
-
-        val obj = JSONObject(jsonText)
-        val rawBarcode = obj.optString("kode_barcode", "").filter { it.isDigit() }
-        val barcode = if (rawBarcode.length >= 8) rawBarcode.take(13) else "899${System.currentTimeMillis().toString().takeLast(10)}"
-        val hargaBeli = obj.optLong("harga_beli", 10_000L).coerceAtLeast(500L)
-        val hargaJual = obj.optLong("harga_jual", hargaBeli + 5_000L).coerceAtLeast(hargaBeli)
-
-        AiGeneratedProductDraft(
-            namaProduk = obj.optString("nama_produk", userPrompt.take(40)).ifBlank { userPrompt.take(40) },
-            kategori = obj.optString("kategori", "Umum").ifBlank { "Umum" },
-            hargaBeli = hargaBeli,
-            hargaJual = hargaJual,
-            stok = obj.optInt("stok_awal", 20).coerceAtLeast(1),
-            satuan = obj.optString("satuan", "pcs").ifBlank { "pcs" },
-            kodeBarcode = barcode,
-            deskripsiSingkat = obj.optString("deskripsi_singkat", ""),
-            imagePrompt = obj.optString(
-                "image_prompt",
-                "Professional studio product photograph of $userPrompt, centered, soft clean commercial lighting, neutral light gray studio background, sharp focus, no text overlay"
-            )
-        )
+        parseSingleProductJsonObj(JSONObject(jsonText), userPrompt, 0)
     }
 
-    private fun extractJsonObject(raw: String): String {
-        val trimmed = raw.trim()
-        val start = trimmed.indexOf('{')
-        val end = trimmed.lastIndexOf('}')
-        return if (start >= 0 && end > start) {
-            trimmed.substring(start, end + 1)
+    suspend fun generateMultipleProductsMetadata(
+        userPrompt: String,
+        desiredCount: Int = 0, // 0 = otomatis dari deskripsi (3-5 produk)
+        referenceUri: Uri? = null
+    ): List<AiGeneratedProductDraft> = withContext(Dispatchers.IO) {
+        val refBitmap = referenceUri?.let { decodeScaledBitmap(it, 1024) }
+        val countInstruction = if (desiredCount > 0) {
+            "Buatkan TEPAT $desiredCount produk berbeda dalam array JSON 'products'."
         } else {
-            trimmed
+            "Deteksi semua produk yang disebutkan pengguna. Jika hanya 1 jenis umum atau daftar paket/menu, buatkan 1 sampai 5 varian produk terpisah yang relevan dalam array JSON 'products'."
+        }
+        val instruction = buildString {
+            appendLine("Kamu adalah asisten katalog POS UMKM Indonesia.")
+            appendLine(countInstruction)
+            appendLine("Permintaan pengguna: \"$userPrompt\".")
+            if (refBitmap != null) {
+                appendLine("Gunakan gambar referensi terlampir untuk mengenali produk/menu yang terlihat.")
+            }
+            appendLine("Untuk setiap item di array 'products':")
+            appendLine("- Pastikan nama_produk unik dan spesifik dalam Bahasa Indonesia.")
+            appendLine("- Pastikan harga_beli dan harga_jual realistis (harga_jual > harga_beli).")
+            appendLine("- Berikan kode_barcode numerik 13 digit unik dimulai dengan 899.")
+            appendLine("- Berikan image_prompt bahasa Inggris khusus untuk foto produk studio masing-masing item.")
+        }
+
+        val rawText = runWithFallback(
+            primary = primaryMultiTextModel,
+            fallback = fallbackMultiTextModel,
+            primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+        ) { model ->
+            val sb = StringBuilder()
+            val flow = if (refBitmap != null) {
+                model.generateContentStream(
+                    content {
+                        image(refBitmap)
+                        text(instruction)
+                    }
+                )
+            } else {
+                model.generateContentStream(instruction)
+            }
+            flow.collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+
+        val drafts = parseMultipleProductsJson(rawText, userPrompt)
+        if (desiredCount > 0 && drafts.size > desiredCount) {
+            drafts.take(desiredCount)
+        } else {
+            drafts
         }
     }
 
@@ -276,7 +403,12 @@ class AiProductGenerator(private val context: Context) {
         referenceUri: Uri? = null
     ): Pair<Bitmap, File> = withContext(Dispatchers.IO) {
         val refBitmap = referenceUri?.let { decodeScaledBitmap(it, 1024) }
-        val promptToUse = "Commercial e-commerce studio product photo: $imagePrompt. Clean neutral background, soft natural shadows, crisp product framing, no text watermark."
+        val cleanPrompt = imagePrompt.trim().ifBlank { "Indonesian retail store product" }
+        val promptToUse = if (refBitmap != null) {
+            "Create a clean, commercial e-commerce studio product photograph based on the attached reference image and description: $cleanPrompt. Soft neutral backdrop, natural studio lighting, centered framing, sharp focus, no watermark."
+        } else {
+            "Commercial e-commerce studio product photograph of: $cleanPrompt. Clean neutral light backdrop, soft natural shadows, crisp centered product framing, photorealistic, no text watermark."
+        }
 
         val bitmap = runWithFallback(
             primary = primaryImageModel,
@@ -294,11 +426,25 @@ class AiProductGenerator(private val context: Context) {
             } else {
                 model.generateContent(promptToUse)
             }
-            response.candidates.firstOrNull()
-                ?.content?.parts?.filterIsInstance<ImagePart>()
-                ?.firstOrNull()
-                ?.image
-                ?: throw IllegalStateException("Model gambar AI tidak menghasilkan foto produk.")
+            val candidate = response.candidates.firstOrNull()
+            val generated = candidate?.content?.parts?.filterIsInstance<ImagePart>()?.firstOrNull()?.image
+            if (generated != null) {
+                generated
+            } else {
+                val extraText = candidate?.content?.parts?.filterIsInstance<TextPart>()
+                    ?.joinToString(" ") { it.text }
+                    ?.take(140)
+                    .orEmpty()
+                val reason = candidate?.finishReason?.toString().orEmpty()
+                val detail = listOfNotNull(
+                    reason.takeIf { it.isNotBlank() }?.let { "status: $it" },
+                    extraText.takeIf { it.isNotBlank() }
+                ).joinToString(" - ")
+                throw IllegalStateException(
+                    if (detail.isNotBlank()) "Model gambar AI tidak menghasilkan foto ($detail)."
+                    else "Model gambar AI tidak menghasilkan foto produk."
+                )
+            }
         }
 
         val savedFile = saveBitmapToLocalImages(bitmap, "ai_prd")

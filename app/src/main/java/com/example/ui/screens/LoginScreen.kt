@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.UserAccount
+import com.example.ui.components.OfflineModeBanner
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PureWhite
@@ -81,10 +82,12 @@ import com.example.ui.viewmodel.KasirViewModel
 fun LoginScreen(
     viewModel: KasirViewModel,
     onLoginSuccess: (UserAccount) -> Unit,
-    onChangeDatabase: () -> Unit,
-    onExitDemoToSetup: () -> Unit = onChangeDatabase
+    onSelectRole: () -> Unit,
+    onExitDemoToSetup: () -> Unit = onSelectRole
 ) {
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -110,6 +113,13 @@ fun LoginScreen(
                 modifier = Modifier.widthIn(max = 440.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                OfflineModeBanner(
+                    isOnline = isOnline,
+                    pendingCount = pendingSyncCount,
+                    isDemoMode = session.isDemoMode,
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+
                 // Logo Mahika Tech at the top
                 Image(
                     painter = painterResource(id = R.drawable.logo_mahika_tech),
@@ -128,7 +138,7 @@ fun LoginScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Silakan masuk menggunakan akun Owner atau Kasir",
+                    text = "Silakan masuk menggunakan akun Owner atau Karyawan",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SlateTextSecondary,
                     textAlign = TextAlign.Center
@@ -222,14 +232,14 @@ fun LoginScreen(
                                 Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Mode Demo Full Akses (Data Terhapus Saat Keluar)",
+                                    text = "Mode Demo (Maks 10 Transaksi • Terhapus Saat Keluar)",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = WarningAmber
                                 )
                             }
                             Text(
-                                text = "Akun Demo: Owner (owner / owner123) • Kasir (kasir / kasir123)",
+                                text = "Akun Demo: Owner (owner / owner123) • Karyawan (karyawan / karyawan123)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SlateTextPrimary
                             )
@@ -271,10 +281,10 @@ fun LoginScreen(
                         )
                     }
                     TextButton(
-                        onClick = onChangeDatabase,
-                        modifier = Modifier.testTag("login_setup_database_link")
+                        onClick = onSelectRole,
+                        modifier = Modifier.testTag("login_select_role_button")
                     ) {
-                        Text("Pengaturan Koneksi Database Supabase", color = PrimaryBlue)
+                        Text("Pilih Role", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -286,7 +296,7 @@ fun LoginScreen(
             onDismissRequest = { showResetDemoConfirm = false },
             icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = DangerRed) },
             title = { Text("Reset Data Demo?") },
-            text = { Text("Semua produk, kategori, transaksi, dan kas demo akan dikembalikan ke 0 dengan akun default owner/kasir.") },
+            text = { Text("Semua produk, kategori, transaksi, dan kas demo akan dikembalikan ke 0 dengan akun default owner/karyawan.") },
             confirmButton = {
                 Button(
                     onClick = {

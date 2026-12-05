@@ -25,7 +25,6 @@ object SupabaseSyncClient {
         "https://supabase.com/dashboard/project/rbcpjgppwyohfnsawpxi/settings/api"
     const val SUPABASE_TOKENS_URL =
         "https://supabase.com/dashboard/account/tokens"
-    const val SQL_SCRIPT_TOKEN = "130592"
     const val STORAGE_BUCKET_IMAGES = "kasir-images"
 
     val ALL_REQUIRED_TABLES = listOf(
@@ -46,13 +45,13 @@ object SupabaseSyncClient {
         -- Tempel di: Supabase -> SQL Editor -> Run
         -- =====================================================
 
-        -- 1. Tabel Users (Owner & Kasir)
+        -- 1. Tabel Users (Owner & Karyawan)
         CREATE TABLE IF NOT EXISTS public.users (
             id TEXT PRIMARY KEY,
             nama TEXT NOT NULL DEFAULT '',
             username TEXT NOT NULL DEFAULT '',
             password TEXT NOT NULL DEFAULT '',
-            role TEXT NOT NULL DEFAULT 'Kasir',
+            role TEXT NOT NULL DEFAULT 'Karyawan',
             email TEXT NOT NULL DEFAULT '',
             foto_url TEXT NOT NULL DEFAULT ''
         );
@@ -113,7 +112,7 @@ object SupabaseSyncClient {
             input_oleh TEXT NOT NULL DEFAULT ''
         );
 
-        -- 6. Tabel Pengaturan Toko & Printer
+        -- 6. Tabel Pengaturan Toko & Printer + Layanan & Pajak
         CREATE TABLE IF NOT EXISTS public.store_settings (
             id INTEGER PRIMARY KEY DEFAULT 1,
             nama_warung TEXT NOT NULL DEFAULT 'Warung Kasir KU',
@@ -125,7 +124,14 @@ object SupabaseSyncClient {
             printer_tipe TEXT NOT NULL DEFAULT 'Bluetooth',
             kertas_ukuran TEXT NOT NULL DEFAULT '58mm',
             tampil_alamat BOOLEAN NOT NULL DEFAULT TRUE,
-            tampil_telp BOOLEAN NOT NULL DEFAULT TRUE
+            tampil_telp BOOLEAN NOT NULL DEFAULT TRUE,
+            service_fee_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            service_fee_name TEXT NOT NULL DEFAULT 'Biaya Layanan',
+            service_fee_type TEXT NOT NULL DEFAULT 'NOMINAL',
+            service_fee_value BIGINT NOT NULL DEFAULT 0,
+            tax_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            tax_name TEXT NOT NULL DEFAULT 'Pajak',
+            tax_percent DOUBLE PRECISION NOT NULL DEFAULT 0
         );
 
         -- 7. Tabel Supplier (Gudang)
@@ -175,6 +181,30 @@ object SupabaseSyncClient {
             petugas TEXT NOT NULL DEFAULT ''
         );
 
+        -- 10. Tabel Pengaturan Diskon Produk
+        CREATE TABLE IF NOT EXISTS public.product_discounts (
+            product_id TEXT PRIMARY KEY,
+            product_name TEXT NOT NULL DEFAULT '',
+            discount_type TEXT NOT NULL DEFAULT 'PERCENT',
+            discount_value BIGINT NOT NULL DEFAULT 0,
+            active BOOLEAN NOT NULL DEFAULT TRUE,
+            updated_at_ms BIGINT NOT NULL DEFAULT 0
+        );
+
+        -- 11. Tabel Log Aktivitas Karyawan
+        CREATE TABLE IF NOT EXISTS public.activity_logs (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL DEFAULT '',
+            user_name TEXT NOT NULL DEFAULT '',
+            user_role TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT '',
+            action_title TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            tanggal TEXT NOT NULL DEFAULT '',
+            waktu TEXT NOT NULL DEFAULT '',
+            created_at_ms BIGINT NOT NULL DEFAULT 0
+        );
+
         -- Aktifkan RLS & Buka Akses Anon Key Aplikasi POS
         ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
@@ -185,18 +215,36 @@ object SupabaseSyncClient {
         ALTER TABLE public.suppliers ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.stock_movements ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.stock_opname ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.product_discounts ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
 
         DO $$
         DECLARE tbl TEXT;
         BEGIN
             FOREACH tbl IN ARRAY ARRAY[
                 'users','customers','products','transactions','cash_flows',
-                'store_settings','suppliers','stock_movements','stock_opname'
+                'store_settings','suppliers','stock_movements','stock_opname',
+                'product_discounts','activity_logs'
             ] LOOP
                 EXECUTE format('DROP POLICY IF EXISTS "kasir_ku_allow_all" ON public.%I;', tbl);
                 EXECUTE format('CREATE POLICY "kasir_ku_allow_all" ON public.%I FOR ALL USING (true) WITH CHECK (true);', tbl);
             END LOOP;
         END $$;
+
+        -- Migrasi kolom tambahan jika tabel versi lama sudah ada
+        ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS customer_id TEXT;
+        ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE public.suppliers ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS service_fee_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS service_fee_name TEXT NOT NULL DEFAULT 'Biaya Layanan';
+        ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS service_fee_type TEXT NOT NULL DEFAULT 'NOMINAL';
+        ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS service_fee_value BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS tax_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS tax_name TEXT NOT NULL DEFAULT 'Pajak';
+        ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS tax_percent DOUBLE PRECISION NOT NULL DEFAULT 0;
 
         -- Seed akun Owner default & Pengaturan Toko awal
         INSERT INTO public.users (id, nama, username, password, role, email, foto_url)
@@ -285,7 +333,10 @@ object SupabaseSyncClient {
     fun normalizeAnonKey(rawKey: String?): String {
         val trimmed = rawKey?.trim().orEmpty()
         return if (trimmed.equals("PASTE_SUPABASE_ANON_KEY_HERE", ignoreCase = true) ||
-            trimmed.equals("null", ignoreCase = true)
+            trimmed.equals("null", ignoreCase = true) ||
+            trimmed.contains("••••") ||
+            trimmed.contains("...") ||
+            trimmed.contains("****")
         ) {
             ""
         } else {
@@ -447,6 +498,53 @@ object SupabaseSyncClient {
         }
     }
 
+    fun isMissingTableError(err: Throwable): Boolean {
+        val msg = err.message?.lowercase().orEmpty()
+        return msg.contains("pgrst205") ||
+            msg.contains("could not find the table") ||
+            msg.contains("does not exist") ||
+            msg.contains("http 404") ||
+            msg.contains("belum dibuat di supabase")
+    }
+
+    internal fun isJwtToken(key: String): Boolean {
+        val trimmed = key.trim()
+        return trimmed.startsWith("eyJ") && trimmed.count { it == '.' } == 2
+    }
+
+    private fun Request.Builder.addSupabaseAuthHeaders(anonKey: String): Request.Builder {
+        val clean = anonKey.trim()
+        addHeader("apikey", clean)
+        if (isJwtToken(clean)) {
+            addHeader("Authorization", "Bearer $clean")
+        }
+        return this
+    }
+
+    internal fun extractMissingColumnName(body: String): String? {
+        val patterns = listOf(
+            Regex("""Could not find the '([A-Za-z0-9_]+)' column""", RegexOption.IGNORE_CASE),
+            Regex("""column\s+"?([A-Za-z0-9_]+)"?\s+of relation""", RegexOption.IGNORE_CASE)
+        )
+        for (regex in patterns) {
+            val match = regex.find(body)?.groupValues?.getOrNull(1)?.trim()
+            if (!match.isNullOrBlank()) return match
+        }
+        return null
+    }
+
+    internal fun stripColumnsFromJsonArray(rows: JSONArray, columnsToRemove: Set<String>): JSONArray {
+        if (columnsToRemove.isEmpty()) return rows
+        return JSONArray().apply {
+            for (i in 0 until rows.length()) {
+                val obj = rows.optJSONObject(i) ?: continue
+                val copy = JSONObject(obj.toString())
+                columnsToRemove.forEach { copy.remove(it) }
+                put(copy)
+            }
+        }
+    }
+
     fun testConnection(baseUrl: String, anonKey: String) {
         val url = baseUrl.trim().trimEnd('/')
         if (!url.startsWith("https://")) {
@@ -455,12 +553,14 @@ object SupabaseSyncClient {
         if (anonKey.isBlank()) {
             throw IllegalStateException("Supabase Anon / Publishable Key wajib diisi atau konfig terlebih dahulu.")
         }
-        // Verify core tables exist & key works
-        listOf("users", "products", "suppliers", "stock_movements").forEach { table ->
+        if (isManagementToken(anonKey)) {
+            throw IllegalStateException("Kode 'sbp_...' adalah Access Token. Gunakan tombol 'Konfig & Hubungkan 1 Klik' untuk mengubahnya menjadi URL & Anon Key.")
+        }
+        // Verify core tables exist & API key is valid
+        listOf("users", "products").forEach { table ->
             val req = Request.Builder()
                 .url("$url/rest/v1/$table?select=*&limit=1")
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $anonKey")
+                .addSupabaseAuthHeaders(anonKey)
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -476,8 +576,7 @@ object SupabaseSyncClient {
         val url = baseUrl.trim().trimEnd('/')
         val req = Request.Builder()
             .url("$url/rest/v1/$table?select=*")
-            .addHeader("apikey", anonKey)
-            .addHeader("Authorization", "Bearer $anonKey")
+            .addSupabaseAuthHeaders(anonKey)
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -500,17 +599,31 @@ object SupabaseSyncClient {
         if (rows.length() == 0) return
         val url = baseUrl.trim().trimEnd('/')
         val encodedConflict = URLEncoder.encode(onConflictColumn, "UTF-8")
-        val req = Request.Builder()
-            .url("$url/rest/v1/$table?on_conflict=$encodedConflict")
-            .addHeader("apikey", anonKey)
-            .addHeader("Authorization", "Bearer $anonKey")
-            .addHeader("Content-Type", "application/json")
-            .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
-            .post(rows.toString().toRequestBody(jsonMediaType))
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) {
+        val strippedColumns = linkedSetOf<String>()
+        var currentPayload = rows
+
+        repeat(10) {
+            val req = Request.Builder()
+                .url("$url/rest/v1/$table?on_conflict=$encodedConflict")
+                .addSupabaseAuthHeaders(anonKey)
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(currentPayload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) return
                 val body = resp.body?.string().orEmpty()
+                if (resp.code == 400 || resp.code == 404) {
+                    val missingCol = extractMissingColumnName(body)
+                    if (missingCol != null &&
+                        missingCol !in strippedColumns &&
+                        !missingCol.equals(onConflictColumn, ignoreCase = true)
+                    ) {
+                        strippedColumns.add(missingCol)
+                        currentPayload = stripColumnsFromJsonArray(rows, strippedColumns)
+                        return@use
+                    }
+                }
                 throw buildReadableSupabaseError(resp.code, table, body)
             }
         }
@@ -536,8 +649,7 @@ object SupabaseSyncClient {
         val encodedIn = URLEncoder.encode("($joined)", "UTF-8")
         val req = Request.Builder()
             .url("$url/rest/v1/$table?$pkColumn=in.$encodedIn")
-            .addHeader("apikey", anonKey)
-            .addHeader("Authorization", "Bearer $anonKey")
+            .addSupabaseAuthHeaders(anonKey)
             .addHeader("Prefer", "return=minimal")
             .delete()
             .build()
@@ -558,8 +670,7 @@ object SupabaseSyncClient {
         val url = baseUrl.trim().trimEnd('/')
         val req = Request.Builder()
             .url("$url/rest/v1/$table?$pkColumn=neq.___never_match___")
-            .addHeader("apikey", anonKey)
-            .addHeader("Authorization", "Bearer $anonKey")
+            .addSupabaseAuthHeaders(anonKey)
             .addHeader("Prefer", "return=minimal")
             .delete()
             .build()
@@ -581,8 +692,7 @@ object SupabaseSyncClient {
         val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val req = Request.Builder()
             .url("$url/storage/v1/object/$STORAGE_BUCKET_IMAGES/$safeName")
-            .addHeader("apikey", anonKey)
-            .addHeader("Authorization", "Bearer $anonKey")
+            .addSupabaseAuthHeaders(anonKey)
             .addHeader("x-upsert", "true")
             .post(bytes.toRequestBody("image/jpeg".toMediaType()))
             .build()
@@ -604,7 +714,9 @@ object SupabaseSyncClient {
             code == 403 ->
                 IllegalStateException("Supabase HTTP 403 pada '$resource': Akses ditolak oleh RLS Policy. Jalankan ulang Script SQL di Supabase SQL Editor.")
             code == 404 || lower.contains("pgrst205") || lower.contains("could not find the table") ->
-                IllegalStateException("Tabel '$resource' belum dibuat di Supabase. Buka Install Database, salin Script SQL (token $SQL_SCRIPT_TOKEN), lalu jalankan di SQL Editor.")
+                IllegalStateException("Tabel '$resource' belum dibuat di Supabase. Buka Install Database dan pastikan skema tabel Kasir KU sudah dibuat di SQL Editor.")
+            code in 400..499 ->
+                IllegalStateException("Supabase HTTP $code ($resource): ${detail.take(220)}")
             else ->
                 IOException("Supabase HTTP $code ($resource): ${detail.take(220)}")
         }

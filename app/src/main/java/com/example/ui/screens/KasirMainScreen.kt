@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,20 +26,26 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCard
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material3.AlertDialog
@@ -73,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.CashFlowBottomSheet
+import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
@@ -91,11 +105,14 @@ import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.Formatters
 import kotlinx.coroutines.launch
 
-private enum class KasirPage(val label: String) {
-    POS("Kasir"),
+private enum class KasirPage(val label: String, val shortLabel: String = label) {
+    POS("Transaksi"),
     PRODUK("Produk"),
+    DISKON("Pengaturan Diskon", "Diskon"),
+    PESANAN("Daftar Pesanan", "Pesanan"),
     RIWAYAT("Riwayat"),
-    KAS("Arus Kas"),
+    KAS("Arus Kas", "Kas"),
+    AI_PRODUK("AI Produk"),
     GUDANG("Gudang"),
     PELANGGAN("Pelanggan"),
     GENERATE_BARCODE("Generate Barcode / QR")
@@ -113,6 +130,7 @@ fun KasirMainScreen(
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -134,23 +152,32 @@ fun KasirMainScreen(
         drawerContent = {
             ModalDrawerSheet(
                 drawerContainerColor = PureWhite,
-                modifier = Modifier.width(290.dp)
+                modifier = Modifier
+                    .width(290.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(PrimaryBlueContainer.copy(alpha = 0.45f))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    PrimaryBlueContainer.copy(alpha = 0.62f),
+                                    PrimaryBlueContainer.copy(alpha = 0.22f)
+                                )
+                            )
+                        )
                         .statusBarsPadding()
                         .padding(20.dp)
                 ) {
                     UserAvatar(
                         fotoUrl = currentUser?.fotoUrl.orEmpty(),
-                        name = currentUser?.nama ?: "Kasir",
+                        name = currentUser?.nama ?: "Karyawan",
                         sizeDp = 56
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = currentUser?.nama ?: "Kasir",
+                        text = currentUser?.nama ?: "Karyawan",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = SlateTextPrimary
@@ -168,8 +195,11 @@ fun KasirMainScreen(
                 val drawerItems = listOf(
                     Triple(KasirPage.POS, Icons.Default.PointOfSale, "kasir_drawer_pos"),
                     Triple(KasirPage.PRODUK, Icons.Default.Inventory2, "kasir_drawer_produk"),
+                    Triple(KasirPage.DISKON, Icons.Default.LocalOffer, "kasir_drawer_diskon"),
+                    Triple(KasirPage.PESANAN, Icons.Default.ReceiptLong, "kasir_drawer_pesanan"),
                     Triple(KasirPage.RIWAYAT, Icons.Default.History, "kasir_drawer_riwayat"),
                     Triple(KasirPage.KAS, Icons.Default.AccountBalanceWallet, "kasir_drawer_kas"),
+                    Triple(KasirPage.AI_PRODUK, Icons.Default.AutoAwesome, "kasir_drawer_ai_produk"),
                     Triple(KasirPage.GUDANG, Icons.Default.LocalShipping, "kasir_drawer_gudang"),
                     Triple(KasirPage.PELANGGAN, Icons.Default.People, "kasir_drawer_pelanggan"),
                     Triple(KasirPage.GENERATE_BARCODE, Icons.Default.QrCode2, "kasir_drawer_generate_barcode")
@@ -196,7 +226,7 @@ fun KasirMainScreen(
                     )
                 }
 
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(12.dp))
                 if (session.isDemoMode) {
                     HorizontalDivider(color = SlateBorder)
                     NavigationDrawerItem(
@@ -245,7 +275,7 @@ fun KasirMainScreen(
                     navigationIcon = {
                         if (isCheckoutOpen) {
                             IconButton(onClick = { isCheckoutOpen = false }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke Kasir")
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke Transaksi")
                             }
                         } else {
                             IconButton(
@@ -256,7 +286,7 @@ fun KasirMainScreen(
                                 },
                                 modifier = Modifier.testTag("kasir_hamburger_button")
                             ) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menu Kasir")
+                                Icon(Icons.Default.Menu, contentDescription = "Menu Karyawan")
                             }
                         }
                     },
@@ -267,7 +297,7 @@ fun KasirMainScreen(
                                 style = MaterialTheme.typography.titleLarge
                             )
                             Text(
-                                text = "Kasir: ${currentUser?.nama ?: "Kasir"}",
+                                text = "Karyawan: ${currentUser?.nama ?: "Karyawan"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SlateTextSecondary
                             )
@@ -318,26 +348,30 @@ fun KasirMainScreen(
             },
             bottomBar = {
                 if (!isCheckoutOpen) {
-                    NavigationBar(containerColor = PureWhite) {
-                        val items = listOf(
-                            Triple(KasirPage.POS, Icons.Default.PointOfSale, "kasir_tab_pos"),
-                            Triple(KasirPage.PRODUK, Icons.Default.Inventory2, "kasir_tab_produk"),
-                            Triple(KasirPage.RIWAYAT, Icons.Default.History, "kasir_tab_riwayat"),
-                            Triple(KasirPage.KAS, Icons.Default.AccountBalanceWallet, "kasir_tab_kas")
-                        )
-                        items.forEach { (tab, icon, tag) ->
-                            NavigationBarItem(
-                                selected = selectedPage == tab,
-                                onClick = { selectedPage = tab },
-                                icon = { Icon(icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = PrimaryBlue,
-                                    selectedTextColor = PrimaryBlue,
-                                    indicatorColor = PrimaryBlueContainer
-                                ),
-                                modifier = Modifier.testTag(tag)
+                    Column {
+                        HorizontalDivider(color = SlateBorder.copy(alpha = 0.7f))
+                        NavigationBar(containerColor = PureWhite, tonalElevation = 0.dp) {
+                            val items = listOf(
+                                Triple(KasirPage.POS, Icons.Default.PointOfSale, "kasir_tab_pos"),
+                                Triple(KasirPage.PRODUK, Icons.Default.Inventory2, "kasir_tab_produk"),
+                                Triple(KasirPage.PESANAN, Icons.Default.ReceiptLong, "kasir_tab_pesanan"),
+                                Triple(KasirPage.RIWAYAT, Icons.Default.History, "kasir_tab_riwayat"),
+                                Triple(KasirPage.KAS, Icons.Default.AccountBalanceWallet, "kasir_tab_kas")
                             )
+                            items.forEach { (tab, icon, tag) ->
+                                NavigationBarItem(
+                                    selected = selectedPage == tab,
+                                    onClick = { selectedPage = tab },
+                                    icon = { Icon(icon, contentDescription = tab.label) },
+                                    label = { Text(tab.shortLabel, maxLines = 1, softWrap = false) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = PrimaryBlue,
+                                        selectedTextColor = PrimaryBlue,
+                                        indicatorColor = PrimaryBlueContainer
+                                    ),
+                                    modifier = Modifier.testTag(tag)
+                                )
+                            }
                         }
                     }
                 }
@@ -382,25 +416,47 @@ fun KasirMainScreen(
                         }
                     }
                 }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (isCheckoutOpen) {
+                OfflineModeBanner(
+                    isOnline = isOnline,
+                    pendingCount = pendingSyncCount,
+                    isDemoMode = session.isDemoMode
+                )
+                HorizontalDivider(color = SlateBorder.copy(alpha = 0.65f))
+                AnimatedContent(
+                    targetState = isCheckoutOpen to selectedPage,
+                    transitionSpec = {
+                        val easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                        (fadeIn(tween(220, easing = easing)) +
+                            scaleIn(tween(220, easing = easing), initialScale = 0.988f))
+                            .togetherWith(fadeOut(tween(160, easing = easing)))
+                    },
+                    label = "kasir_page_transition",
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) { (checkoutOpen, page) ->
+                    if (checkoutOpen) {
                         CheckoutScreen(
                             viewModel = viewModel,
                             onBack = { isCheckoutOpen = false },
                             onOrderCompleted = { isCheckoutOpen = false }
                         )
                     } else {
-                        when (selectedPage) {
+                        when (page) {
                             KasirPage.POS -> PosScreen(
                                 viewModel = viewModel,
                                 onNavigateToCheckout = { isCheckoutOpen = true }
                             )
                             KasirPage.PRODUK -> ProductManagementScreen(
                                 viewModel = viewModel,
-                                readOnly = true
+                                readOnly = false
                             )
+                            KasirPage.DISKON -> DiscountManagementScreen(viewModel = viewModel)
+                            KasirPage.PESANAN -> PendingOrdersScreen(viewModel = viewModel)
                             KasirPage.RIWAYAT -> TransactionHistoryScreen(viewModel = viewModel)
                             KasirPage.KAS -> KasirCashFlowScreen(viewModel = viewModel)
+                            KasirPage.AI_PRODUK -> AiProductScreen(
+                                viewModel = viewModel,
+                                onProductAdded = { selectedPage = KasirPage.PRODUK }
+                            )
                             KasirPage.GUDANG -> WarehouseScreen(viewModel = viewModel)
                             KasirPage.PELANGGAN -> CustomerManagementScreen(viewModel = viewModel)
                             KasirPage.GENERATE_BARCODE -> BarcodeGeneratorScreen(viewModel = viewModel)
@@ -454,7 +510,7 @@ private fun KasirCashFlowScreen(viewModel: KasirViewModel) {
             ) {
                 Column {
                     Text("Kas Masuk & Keluar", style = MaterialTheme.typography.titleMedium)
-                    Text("Operasional harian kasir", style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
+                    Text("Operasional harian karyawan", style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
                 }
                 Button(
                     onClick = { showSheet = true },

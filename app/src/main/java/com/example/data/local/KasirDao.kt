@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -35,6 +36,12 @@ interface KasirDao {
     @Query("DELETE FROM users")
     suspend fun clearUsers()
 
+    @Transaction
+    suspend fun replaceAllUsers(users: List<UserEntity>) {
+        clearUsers()
+        if (users.isNotEmpty()) insertUsers(users)
+    }
+
     // Customers (Offline-First Local Persistence)
     @Query("SELECT * FROM customers ORDER BY nama ASC")
     fun observeCustomers(): Flow<List<CustomerEntity>>
@@ -62,10 +69,10 @@ interface KasirDao {
     @Query("SELECT * FROM customers WHERE LOWER(nama) = LOWER(:name) LIMIT 1")
     suspend fun getCustomerByName(name: String): CustomerEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertCustomer(customer: CustomerEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertCustomers(customers: List<CustomerEntity>)
 
     @Query("UPDATE customers SET pendingSync = 0 WHERE pendingSync = 1")
@@ -79,6 +86,18 @@ interface KasirDao {
 
     @Query("DELETE FROM customers")
     suspend fun clearCustomers()
+
+    @Transaction
+    suspend fun replaceAllCustomers(customers: List<CustomerEntity>) {
+        if (customers.isEmpty()) {
+            clearCustomers()
+            return
+        }
+        val keepIds = customers.mapTo(HashSet(customers.size)) { it.id }
+        val obsoleteIds = getCustomersOnce().map { it.id }.filterNot { it in keepIds }
+        obsoleteIds.chunked(500).forEach { deleteCustomersByIds(it) }
+        insertCustomers(customers)
+    }
 
     // Products
     @Query("SELECT * FROM products ORDER BY namaProduk ASC")
@@ -107,10 +126,10 @@ interface KasirDao {
     @Query("SELECT * FROM products WHERE kodeBarcode = :barcode LIMIT 1")
     suspend fun getProductByBarcode(barcode: String): ProductEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertProduct(product: ProductEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertProducts(products: List<ProductEntity>)
 
     @Query(
@@ -134,6 +153,18 @@ interface KasirDao {
 
     @Query("DELETE FROM products")
     suspend fun clearProducts()
+
+    @Transaction
+    suspend fun replaceAllProducts(products: List<ProductEntity>) {
+        if (products.isEmpty()) {
+            clearProducts()
+            return
+        }
+        val keepIds = products.mapTo(HashSet(products.size)) { it.id }
+        val obsoleteIds = getProductsOnce().map { it.id }.filterNot { it in keepIds }
+        obsoleteIds.chunked(500).forEach { deleteProductsByIds(it) }
+        insertProducts(products)
+    }
 
     // Transactions & Line Items
     @Query("SELECT * FROM transactions ORDER BY tanggal DESC, waktu DESC, idTransaksi DESC")
@@ -167,10 +198,10 @@ interface KasirDao {
     @Query("SELECT * FROM transactions WHERE idTransaksi = :id LIMIT 1")
     suspend fun getTransactionById(id: String): TransactionEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertTransaction(transaction: TransactionEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertTransactions(transactions: List<TransactionEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -203,6 +234,28 @@ interface KasirDao {
     @Query("DELETE FROM transactions")
     suspend fun clearTransactions()
 
+    @Query("DELETE FROM transaction_items")
+    suspend fun clearAllTransactionItems()
+
+    @Transaction
+    suspend fun replaceAllTransactionsWithItems(
+        transactions: List<TransactionEntity>,
+        items: List<TransactionItemEntity>
+    ) {
+        if (transactions.isEmpty()) {
+            clearTransactions()
+            return
+        }
+        val keepIds = transactions.mapTo(HashSet(transactions.size)) { it.idTransaksi }
+        val obsoleteIds = getTransactionsOnce().map { it.idTransaksi }.filterNot { it in keepIds }
+        obsoleteIds.chunked(500).forEach { deleteTransactionsByIds(it) }
+        insertTransactions(transactions)
+        clearAllTransactionItems()
+        if (items.isNotEmpty()) {
+            insertTransactionItems(items)
+        }
+    }
+
     // Cash Flows
     @Query("SELECT * FROM cash_flows ORDER BY tanggal DESC, waktu DESC, idKas DESC")
     fun observeCashFlows(): Flow<List<CashFlowEntity>>
@@ -230,6 +283,12 @@ interface KasirDao {
 
     @Query("DELETE FROM cash_flows")
     suspend fun clearCashFlows()
+
+    @Transaction
+    suspend fun replaceAllCashFlows(cashFlows: List<CashFlowEntity>) {
+        clearCashFlows()
+        if (cashFlows.isNotEmpty()) insertCashFlows(cashFlows)
+    }
 
     // Store Settings
     @Query("SELECT * FROM store_settings WHERE id = 1 LIMIT 1")
@@ -266,6 +325,12 @@ interface KasirDao {
     @Query("DELETE FROM suppliers")
     suspend fun clearSuppliers()
 
+    @Transaction
+    suspend fun replaceAllSuppliers(suppliers: List<SupplierEntity>) {
+        clearSuppliers()
+        if (suppliers.isNotEmpty()) insertSuppliers(suppliers)
+    }
+
     // Stock Movements (Kartu Stok Gudang)
     @Query("SELECT * FROM stock_movements ORDER BY tanggal DESC, waktu DESC, updatedAtMs DESC")
     fun observeStockMovements(): Flow<List<StockMovementEntity>>
@@ -285,6 +350,12 @@ interface KasirDao {
     @Query("DELETE FROM stock_movements")
     suspend fun clearStockMovements()
 
+    @Transaction
+    suspend fun replaceAllStockMovements(movements: List<StockMovementEntity>) {
+        clearStockMovements()
+        if (movements.isNotEmpty()) insertStockMovements(movements)
+    }
+
     // Stock Opname
     @Query("SELECT * FROM stock_opname ORDER BY tanggal DESC, waktu DESC")
     fun observeStockOpnames(): Flow<List<StockOpnameEntity>>
@@ -303,4 +374,63 @@ interface KasirDao {
 
     @Query("DELETE FROM stock_opname")
     suspend fun clearStockOpnames()
+
+    @Transaction
+    suspend fun replaceAllStockOpnames(opnames: List<StockOpnameEntity>) {
+        clearStockOpnames()
+        if (opnames.isNotEmpty()) insertStockOpnames(opnames)
+    }
+
+    // Product Discounts
+    @Query("SELECT * FROM product_discounts ORDER BY productName ASC")
+    fun observeProductDiscounts(): Flow<List<ProductDiscountEntity>>
+
+    @Query("SELECT * FROM product_discounts WHERE pendingSync = 1")
+    fun observePendingSyncProductDiscounts(): Flow<List<ProductDiscountEntity>>
+
+    @Query("SELECT * FROM product_discounts ORDER BY productName ASC")
+    suspend fun getProductDiscountsOnce(): List<ProductDiscountEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProductDiscount(discount: ProductDiscountEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProductDiscounts(discounts: List<ProductDiscountEntity>)
+
+    @Query("DELETE FROM product_discounts WHERE productId = :productId")
+    suspend fun deleteProductDiscountByProductId(productId: String)
+
+    @Query("DELETE FROM product_discounts")
+    suspend fun clearProductDiscounts()
+
+    @Transaction
+    suspend fun replaceAllProductDiscounts(discounts: List<ProductDiscountEntity>) {
+        clearProductDiscounts()
+        if (discounts.isNotEmpty()) insertProductDiscounts(discounts)
+    }
+
+    // Employee Activity Logs
+    @Query("SELECT * FROM activity_logs ORDER BY createdAtMs DESC")
+    fun observeActivityLogs(): Flow<List<ActivityLogEntity>>
+
+    @Query("SELECT * FROM activity_logs WHERE pendingSync = 1")
+    fun observePendingSyncActivityLogs(): Flow<List<ActivityLogEntity>>
+
+    @Query("SELECT * FROM activity_logs ORDER BY createdAtMs DESC LIMIT 500")
+    suspend fun getActivityLogsOnce(): List<ActivityLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertActivityLog(log: ActivityLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertActivityLogs(logs: List<ActivityLogEntity>)
+
+    @Query("DELETE FROM activity_logs")
+    suspend fun clearActivityLogs()
+
+    @Transaction
+    suspend fun replaceAllActivityLogs(logs: List<ActivityLogEntity>) {
+        clearActivityLogs()
+        if (logs.isNotEmpty()) insertActivityLogs(logs)
+    }
 }

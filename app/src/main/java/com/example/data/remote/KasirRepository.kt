@@ -6,9 +6,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import com.example.BuildConfig
 import com.example.KasirApplication
+import com.example.data.local.ActivityLogEntity
 import com.example.data.local.CashFlowEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.KasirDao
+import com.example.data.local.ProductDiscountEntity
 import com.example.data.local.ProductEntity
 import com.example.data.local.SessionPreferences
 import com.example.data.local.StockMovementEntity
@@ -18,9 +20,11 @@ import com.example.data.local.SupplierEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionItemEntity
 import com.example.data.local.UserEntity
+import com.example.domain.model.ActivityLog
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.Customer
 import com.example.domain.model.Product
+import com.example.domain.model.ProductDiscount
 import com.example.domain.model.SessionState
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StockOpnameRecord
@@ -35,6 +39,7 @@ import com.example.util.NetworkConnectivityMonitor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -47,6 +52,7 @@ import java.io.IOException
 enum class StartupDestination {
     WELCOME_ROLE,
     SETUP,
+    OWNER_KEY_SETUP,
     KASIR_SETUP,
     LOGIN,
     OWNER_MAIN,
@@ -78,7 +84,7 @@ class KasirRepository(
         const val DEMO_KASIR_ID = "USR-KASIR-DEMO"
         const val MAX_DEMO_PRODUCTS = Int.MAX_VALUE
         const val MAX_DEMO_CATEGORIES = Int.MAX_VALUE
-        const val MAX_DEMO_TRANSACTIONS = Int.MAX_VALUE
+        const val MAX_DEMO_TRANSACTIONS = 10
 
         fun countDistinctCategories(products: List<Product>): Int =
             products.map { it.kategori.trim().ifBlank { "Umum" }.lowercase() }.toSet().size
@@ -87,26 +93,31 @@ class KasirRepository(
             @Suppress("UNUSED_PARAMETER") existingProducts: List<Product>,
             @Suppress("UNUSED_PARAMETER") editingProductId: String?,
             @Suppress("UNUSED_PARAMETER") category: String
-        ): String? = null // Mode Demo memiliki akses penuh; data terhapus saat keluar aplikasi
+        ): String? = null // Mode Demo memiliki akses penuh untuk produk; data terhapus saat keluar aplikasi
 
         fun validateDemoBatchProducts(
             @Suppress("UNUSED_PARAMETER") existingProducts: List<Product>,
             @Suppress("UNUSED_PARAMETER") incomingProducts: List<Product>
         ): String? = null
 
-        fun validateDemoNewTransaction(
-            @Suppress("UNUSED_PARAMETER") existingTransactionsCount: Int
-        ): String? = null
+        fun validateDemoNewTransaction(existingTransactionsCount: Int): String? {
+            return if (existingTransactionsCount >= MAX_DEMO_TRANSACTIONS) {
+                "Mode Demo dibatasi maksimal $MAX_DEMO_TRANSACTIONS transaksi. Hubungkan database Supabase untuk transaksi tanpa batas."
+            } else {
+                null
+            }
+        }
 
         fun computeWarehouseSummary(
             products: List<Product>,
             lowStockThreshold: Int = 5
         ): WarehouseSummary {
-            val totalUnit = products.sumOf { it.stok.coerceAtLeast(0) }
-            val totalAssetModal = products.sumOf { it.hargaBeli * it.stok.coerceAtLeast(0) }
-            val totalAssetJual = products.sumOf { it.hargaJual * it.stok.coerceAtLeast(0) }
-            val outOfStock = products.count { it.stok <= 0 }
-            val lowStock = products.count { it.stok in 1..lowStockThreshold }
+            val trackedProducts = products.filter { !it.isUnlimitedStock }
+            val totalUnit = trackedProducts.sumOf { it.stok.coerceAtLeast(0) }
+            val totalAssetModal = trackedProducts.sumOf { it.hargaBeli * it.stok.coerceAtLeast(0) }
+            val totalAssetJual = trackedProducts.sumOf { it.hargaJual * it.stok.coerceAtLeast(0) }
+            val outOfStock = trackedProducts.count { it.stok <= 0 }
+            val lowStock = trackedProducts.count { it.stok in 1..lowStockThreshold }
             return WarehouseSummary(
                 totalSku = products.size,
                 totalUnit = totalUnit,
@@ -127,21 +138,31 @@ class KasirRepository(
     val suppliersFlow: Flow<List<Supplier>> = dao.observeSuppliers().map { list -> list.map { it.toDomain() } }
     val stockMovementsFlow: Flow<List<StockMovement>> = dao.observeStockMovements().map { list -> list.map { it.toDomain() } }
     val stockOpnamesFlow: Flow<List<StockOpnameRecord>> = dao.observeStockOpnames().map { list -> list.map { it.toDomain() } }
+    val productDiscountsFlow: Flow<List<ProductDiscount>> = dao.observeProductDiscounts().map { list -> list.map { it.toDomain() } }
+    val activityLogsFlow: Flow<List<ActivityLog>> = dao.observeActivityLogs().map { list -> list.map { it.toDomain() } }
 
     val pendingSyncCountFlow: Flow<Int> = combine(
         listOf(
-            dao.observePendingSyncProducts(),
-            dao.observePendingSyncTransactions(),
-            dao.observePendingSyncCustomers(),
-            dao.observePendingSyncCashFlows(),
-            dao.observePendingSyncUsers(),
-            dao.observePendingSyncSuppliers(),
-            dao.observePendingSyncStockMovements(),
-            dao.observePendingSyncStockOpnames()
+            dao.observePendingSyncProducts().map { "products" to it.size },
+            dao.observePendingSyncTransactions().map { "transactions" to it.size },
+            dao.observePendingSyncCustomers().map { "customers" to it.size },
+            dao.observePendingSyncCashFlows().map { "cash_flows" to it.size },
+            dao.observePendingSyncUsers().map { "users" to it.size },
+            dao.observePendingSyncSuppliers().map { "suppliers" to it.size },
+            dao.observePendingSyncStockMovements().map { "stock_movements" to it.size },
+            dao.observePendingSyncStockOpnames().map { "stock_opname" to it.size },
+            dao.observePendingSyncProductDiscounts().map { "product_discounts" to it.size },
+            dao.observePendingSyncActivityLogs().map { "activity_logs" to it.size }
         )
-    ) { lists ->
-        lists.sumOf { it.size }
-    }
+    ) { pairs ->
+        pairs.toList()
+    }.combine(SyncCoordinator.unavailableOptionalTables) { pairs, unavailable ->
+        pairs to unavailable
+    }.combine(networkMonitor.isOnline) { (pairs, unavailable), online ->
+        pairs.sumOf { (table, count) ->
+            if (online && table in unavailable) 0 else count
+        }
+    }.distinctUntilChanged()
 
     fun searchProductsFlow(query: String): Flow<List<Product>> =
         dao.searchProducts(query).map { list -> list.map { it.toDomain() } }
@@ -218,29 +239,35 @@ class KasirRepository(
             if (cleanKey.isBlank()) {
                 throw IllegalStateException("Token Akun Supabase (sbp_...) atau Anon Key belum diisi. Ambil token di Dashboard Supabase atau isi pada Pengaturan Manual.")
             }
-            if (!networkMonitor.isCurrentlyOnline()) {
-                throw IOException("Tidak ada koneksi internet untuk menghubungkan Supabase.")
-            }
 
             if (SupabaseSyncClient.isManagementToken(cleanKey)) {
                 onProgress("Mengambil Supabase URL & Anon Key otomatis dari akun Supabase...")
-                val preferredRef = Regex("https://([a-zA-Z0-9-]+)\\.supabase\\.co")
-                    .find(cleanUrl)
-                    ?.groupValues
-                    ?.getOrNull(1)
-                    ?.takeIf { it.isNotBlank() }
-                    ?: SupabaseSyncClient.PREFERRED_PROJECT_REF
+                val explicitCustomUrl = rawUrl.trim().trimEnd('/')
+                val preferredRef = if (explicitCustomUrl.isNotBlank() &&
+                    explicitCustomUrl != SupabaseSyncClient.DEFAULT_SUPABASE_URL
+                ) {
+                    Regex("https://([a-zA-Z0-9-]+)\\.supabase\\.co")
+                        .find(explicitCustomUrl)
+                        ?.groupValues
+                        ?.getOrNull(1)
+                        .orEmpty()
+                } else {
+                    ""
+                }
                 val (resolvedUrl, resolvedKey) = SupabaseSyncClient.fetchProjectCredentials(
                     managementToken = cleanKey,
                     preferredRef = preferredRef
                 )
                 cleanUrl = resolvedUrl
                 cleanKey = resolvedKey
-                // Save resolved URL & Key immediately even if schema tables aren't installed yet
+                // Save resolved URL & Key immediately even if connection check fails later
+                sessionPrefs.saveSupabaseConfig(cleanUrl, cleanKey)
+            } else if (cleanUrl.startsWith("https://")) {
+                // Keep URL & Anon Key persisted even if connection/validation fails or disconnects
                 sessionPrefs.saveSupabaseConfig(cleanUrl, cleanKey)
             }
 
-            onProgress("Menguji koneksi & verifikasi 9 tabel Supabase...")
+            onProgress("Menguji koneksi & verifikasi database Supabase...")
             SupabaseSyncClient.testConnection(cleanUrl, cleanKey)
 
             sessionPrefs.saveSupabaseConfig(cleanUrl, cleanKey)
@@ -255,11 +282,14 @@ class KasirRepository(
                 isDemoMode = false
             )
             KasirApplication.isActiveProcessDemoSession = false
+            ensureLocalOwnerUserIfEmpty("supabase@kasirku.app")
 
             onProgress("Menyinkronkan data Supabase dengan database lokal...")
-            syncMutex.withLock {
+            SyncCoordinator.clearUnavailableOptionalTablesCache()
+            val bridgeRes = syncMutex.withLock {
                 SupabaseSyncBridge.syncAllTables(dao, sessionPrefs, cleanUrl, cleanKey)
             }
+            SyncCoordinator.updateUnavailableOptionalTables(bridgeRes.missingOptionalTables)
             sessionPrefs.sessionFlow.first()
         }
     }
@@ -289,15 +319,33 @@ class KasirRepository(
         syncBidirectional()
     }
 
-    suspend fun hasPendingLocalChanges(): Boolean = withContext(Dispatchers.IO) {
-        val pendingCount = pendingSyncCountFlow.first()
-        pendingCount > 0 ||
+    suspend fun hasPendingLocalChanges(): Boolean =
+        hasRetryablePendingLocalChanges(emptySet())
+
+    suspend fun hasRetryablePendingLocalChanges(
+        ignoredOptionalTables: Set<String> = emptySet()
+    ): Boolean = withContext(Dispatchers.IO) {
+        val coreCount = dao.observePendingSyncProducts().first().size +
+            dao.observePendingSyncTransactions().first().size +
+            dao.observePendingSyncCustomers().first().size +
+            dao.observePendingSyncCashFlows().first().size +
+            dao.observePendingSyncUsers().first().size
+        val optionalCount =
+            (if ("suppliers" in ignoredOptionalTables) 0 else dao.observePendingSyncSuppliers().first().size) +
+            (if ("stock_movements" in ignoredOptionalTables) 0 else dao.observePendingSyncStockMovements().first().size) +
+            (if ("stock_opname" in ignoredOptionalTables) 0 else dao.observePendingSyncStockOpnames().first().size) +
+            (if ("product_discounts" in ignoredOptionalTables) 0 else dao.observePendingSyncProductDiscounts().first().size) +
+            (if ("activity_logs" in ignoredOptionalTables) 0 else dao.observePendingSyncActivityLogs().first().size)
+
+        coreCount > 0 ||
+            optionalCount > 0 ||
             sessionPrefs.getPendingDeletedProducts().isNotEmpty() ||
             sessionPrefs.getPendingDeletedUsers().isNotEmpty() ||
             sessionPrefs.getPendingDeletedTransactions().isNotEmpty() ||
             sessionPrefs.getPendingDeletedCustomers().isNotEmpty() ||
             sessionPrefs.getPendingDeletedCashFlows().isNotEmpty() ||
-            sessionPrefs.getPendingDeletedSuppliers().isNotEmpty() ||
+            ("suppliers" !in ignoredOptionalTables && sessionPrefs.getPendingDeletedSuppliers().isNotEmpty()) ||
+            ("product_discounts" !in ignoredOptionalTables && sessionPrefs.getPendingDeletedDiscounts().isNotEmpty()) ||
             sessionPrefs.isPendingResetSaldo()
     }
 
@@ -306,12 +354,15 @@ class KasirRepository(
      * Local offline changes (pendingSync = true, pending deletions, pending reset) are merged
      * cleanly so neither local offline work nor remote updates are lost.
      */
-    suspend fun syncBidirectional(): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun syncBidirectional(): Result<Int> =
+        syncBidirectionalDetailed().map { it.syncedChanges }
+
+    suspend fun syncBidirectionalDetailed(): Result<SyncBridgeResult> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             runCatching {
                 val session = sessionPrefs.sessionFlow.first()
                 if (session.isDemoMode || session.databaseId == DEMO_DB_ID) {
-                    return@runCatching 0
+                    return@runCatching SyncBridgeResult(0)
                 }
                 if (!session.isDatabaseConnected || session.databaseId.isBlank()) {
                     throw IllegalStateException("Database Supabase belum terhubung.")
@@ -341,13 +392,12 @@ class KasirRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val session = sessionPrefs.sessionFlow.first()
-                if (!session.isDatabaseConnected || session.databaseId.isBlank()) {
-                    throw IllegalStateException("Database belum terhubung.")
-                }
                 val bytes = compressUriToJpeg(uri)
                 val fileName = "${prefix}_${System.currentTimeMillis()}.jpg"
 
-                if (session.isDemoMode ||
+                if (!session.isDatabaseConnected ||
+                    session.databaseId.isBlank() ||
+                    session.isDemoMode ||
                     session.databaseId == DEMO_DB_ID ||
                     !networkMonitor.isCurrentlyOnline()
                 ) {
@@ -382,9 +432,19 @@ class KasirRepository(
     private fun compressUriToJpeg(uri: Uri): ByteArray {
         val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Gagal membaca gambar yang dipilih.")
-        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
-            ?: return rawBytes
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+            return rawBytes
+        }
         val maxSide = 800
+        var sampleSize = 1
+        while (boundsOpts.outWidth / sampleSize > maxSide * 2 || boundsOpts.outHeight / sampleSize > maxSide * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+            ?: return rawBytes
         val scale = minOf(1f, maxSide.toFloat() / maxOf(decoded.width, decoded.height))
         val target = if (scale < 1f) {
             Bitmap.createScaledBitmap(
@@ -393,9 +453,15 @@ class KasirRepository(
                 (decoded.height * scale).toInt().coerceAtLeast(1),
                 true
             )
-        } else decoded
+        } else {
+            decoded
+        }
         val out = ByteArrayOutputStream()
         target.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        if (target !== decoded) {
+            target.recycle()
+        }
+        decoded.recycle()
         return out.toByteArray()
     }
 
@@ -555,6 +621,16 @@ class KasirRepository(
         saveNewCustomer: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val session = sessionPrefs.sessionFlow.first()
+            if (session.isDemoMode || session.databaseId == DEMO_DB_ID) {
+                val existing = dao.getTransactionById(transaction.idTransaksi)
+                if (existing == null) {
+                    val count = dao.getTransactionsOnce().size
+                    validateDemoNewTransaction(count)?.let { errMsg ->
+                        throw IllegalStateException(errMsg)
+                    }
+                }
+            }
             val isCloud = isCloudSyncEnabled()
             val resolvedCustomer = resolveOrUpsertCustomerFromTransaction(
                 existingCustomerId = transaction.customerId,
@@ -578,7 +654,7 @@ class KasirRepository(
                 val currentProducts = dao.getProductsOnce().associateBy { it.id }
                 items.forEach { item ->
                     val existing = currentProducts[item.productId]
-                    if (existing != null) {
+                    if (existing != null && existing.stok >= 0) {
                         val newStock = (existing.stok - item.qty).coerceAtLeast(0)
                         dao.updateProductStock(
                             productId = existing.id,
@@ -647,6 +723,9 @@ class KasirRepository(
             if (qtyMasuk <= 0) throw IllegalArgumentException("Jumlah barang masuk harus > 0.")
             val isCloud = isCloudSyncEnabled()
             val current = dao.getProductById(product.id) ?: ProductEntity.fromDomain(product, pendingSync = isCloud)
+            if (current.stok < 0) {
+                throw IllegalStateException("Produk '${current.namaProduk}' menggunakan Stok Tak Terbatas.")
+            }
             val newStock = current.stok + qtyMasuk
             val effectiveBuyPrice = hargaBeliBaru?.takeIf { it > 0L } ?: current.hargaBeli
             val nowDate = Formatters.todayDate()
@@ -711,6 +790,9 @@ class KasirRepository(
             if (qtyKeluar <= 0) throw IllegalArgumentException("Jumlah stok keluar harus > 0.")
             val isCloud = isCloudSyncEnabled()
             val current = dao.getProductById(product.id) ?: ProductEntity.fromDomain(product, pendingSync = isCloud)
+            if (current.stok < 0) {
+                throw IllegalStateException("Produk '${current.namaProduk}' menggunakan Stok Tak Terbatas.")
+            }
             val newStock = (current.stok - qtyKeluar).coerceAtLeast(0)
             val actualDelta = newStock - current.stok
             val nowDate = Formatters.todayDate()
@@ -759,6 +841,7 @@ class KasirRepository(
 
             entries.forEach { entry ->
                 val current = dao.getProductById(entry.product.id) ?: return@forEach
+                if (current.stok < 0) return@forEach
                 val sistem = current.stok
                 val fisik = entry.stokFisik.coerceAtLeast(0)
                 val selisih = fisik - sistem
@@ -899,6 +982,43 @@ class KasirRepository(
         }
     }
 
+    suspend fun upsertProductDiscount(discount: ProductDiscount): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val isCloud = isCloudSyncEnabled()
+            dao.upsertProductDiscount(ProductDiscountEntity.fromDomain(discount, pendingSync = isCloud))
+            triggerAutomaticSyncIfCloudEnabled()
+        }
+    }
+
+    suspend fun deleteProductDiscount(productId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            dao.deleteProductDiscountByProductId(productId)
+            if (isCloudSyncEnabled()) {
+                sessionPrefs.addPendingDeletedDiscount(productId)
+            }
+            triggerAutomaticSyncIfCloudEnabled()
+        }
+    }
+
+    suspend fun recordActivityLog(log: ActivityLog): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val isCloud = isCloudSyncEnabled()
+            dao.upsertActivityLog(ActivityLogEntity.fromDomain(log, pendingSync = isCloud))
+            triggerAutomaticSyncIfCloudEnabled()
+        }
+    }
+
+    suspend fun verifySavedSupabaseReachable(): Boolean = withContext(Dispatchers.IO) {
+        val url = sessionPrefs.getSupabaseUrl().trim().trimEnd('/')
+        val key = SupabaseSyncClient.normalizeAnonKey(sessionPrefs.getSupabaseAnonKey())
+        if (url.isBlank() || key.isBlank()) return@withContext false
+        if (!networkMonitor.isCurrentlyOnline()) return@withContext false
+        runCatching {
+            SupabaseSyncClient.testConnection(url, key)
+            true
+        }.getOrDefault(false)
+    }
+
     suspend fun resetSaldo(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             dao.clearTransactions()
@@ -961,10 +1081,10 @@ class KasirRepository(
         if (!sessionPrefs.isRoleOnboardingCompleted()) {
             return StartupDestination.WELCOME_ROLE
         }
-        return if (sessionPrefs.getOnboardedDeviceRole().equals("KASIR", ignoreCase = true)) {
-            StartupDestination.KASIR_SETUP
-        } else {
-            StartupDestination.SETUP
+        return when (sessionPrefs.getOnboardedDeviceRole().uppercase()) {
+            "KASIR" -> StartupDestination.KASIR_SETUP
+            "OWNER" -> StartupDestination.OWNER_KEY_SETUP
+            else -> StartupDestination.SETUP
         }
     }
 
@@ -980,7 +1100,7 @@ class KasirRepository(
                 if (!alreadyInDemo) {
                     resetDemoInternal()
                     if (!sessionPrefs.isRoleOnboardingCompleted()) {
-                        sessionPrefs.completeRoleOnboarding("OWNER")
+                        sessionPrefs.completeRoleOnboarding("SETUP")
                     }
                     sessionPrefs.saveDatabaseConnection(
                         connectionLabel = "demo@kasirku.local",
@@ -997,8 +1117,9 @@ class KasirRepository(
                         sessionPrefs.setLoggedInUserId(DEMO_OWNER_ID, "Owner")
                         StartupDestination.OWNER_MAIN
                     }
-                    autoLoginRole.equals("Kasir", ignoreCase = true) -> {
-                        sessionPrefs.setLoggedInUserId(DEMO_KASIR_ID, "Kasir")
+                    autoLoginRole.equals("Karyawan", ignoreCase = true) ||
+                        autoLoginRole.equals("Kasir", ignoreCase = true) -> {
+                        sessionPrefs.setLoggedInUserId(DEMO_KASIR_ID, "Karyawan")
                         StartupDestination.KASIR_MAIN
                     }
                     else -> {
@@ -1027,7 +1148,7 @@ class KasirRepository(
                 if (keepAsOwner) {
                     sessionPrefs.setLoggedInUserId(DEMO_OWNER_ID, "Owner")
                 } else {
-                    sessionPrefs.setLoggedInUserId(DEMO_KASIR_ID, "Kasir")
+                    sessionPrefs.setLoggedInUserId(DEMO_KASIR_ID, "Karyawan")
                 }
             } else {
                 sessionPrefs.clearUserSession()
@@ -1060,6 +1181,7 @@ class KasirRepository(
         sessionPrefs.clearPendingDeletedCustomers()
         sessionPrefs.clearPendingDeletedCashFlows()
         sessionPrefs.clearPendingDeletedSuppliers()
+        sessionPrefs.clearPendingDeletedDiscounts()
         sessionPrefs.setPendingResetSaldo(false)
     }
 
@@ -1075,6 +1197,8 @@ class KasirRepository(
         dao.clearStockMovements()
         dao.clearStockOpnames()
         dao.clearSuppliers()
+        dao.clearProductDiscounts()
+        dao.clearActivityLogs()
         dao.clearProducts()
         dao.clearCustomers()
         dao.clearUsers()
@@ -1095,10 +1219,10 @@ class KasirRepository(
                 ),
                 UserEntity(
                     id = DEMO_KASIR_ID,
-                    nama = "Kasir Demo",
-                    username = "kasir",
-                    password = "kasir123",
-                    role = "Kasir",
+                    nama = "Karyawan Demo",
+                    username = "karyawan",
+                    password = "karyawan123",
+                    role = "Karyawan",
                     email = "demo@kasirku.local",
                     fotoUrl = "",
                     pendingSync = false

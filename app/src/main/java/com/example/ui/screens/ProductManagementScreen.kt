@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -7,7 +10,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,7 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,10 +32,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Refresh
@@ -44,12 +52,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,15 +80,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.remote.KasirRepository
 import com.example.domain.model.BusinessCategoryTemplate
 import com.example.domain.model.BusinessTemplates
 import com.example.domain.model.Product
+import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.ProductThumbnail
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
-import com.example.ui.theme.PrimaryBlueContainer
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SlateBackground
 import com.example.ui.theme.SlateBorder
@@ -85,9 +101,11 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
+import com.example.ui.viewmodel.ManualAiPhotoState
 import com.example.util.ExcelManager
 import com.example.util.Formatters
 import com.example.util.PdfExporter
+import java.io.File
 
 @Composable
 fun ProductManagementScreen(
@@ -99,6 +117,7 @@ fun ProductManagementScreen(
     val products by viewModel.products.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("Semua") }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var deletingSingle by remember { mutableStateOf<Product?>(null) }
@@ -106,14 +125,24 @@ fun ProductManagementScreen(
     var showManualForm by remember { mutableStateOf(false) }
     var showTemplatePicker by remember { mutableStateOf(false) }
     var selectedTemplate by remember { mutableStateOf<BusinessCategoryTemplate?>(null) }
-    val categoryCount = remember(products) {
-        KasirRepository.countDistinctCategories(products)
+
+    val existingCategories = remember(products) {
+        products.map { it.kategori.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+    }
+    val filterCategories = remember(existingCategories) {
+        listOf("Semua") + existingCategories
     }
 
-    LaunchedEffect(products) {
+    LaunchedEffect(products, filterCategories) {
         val existingIds = products.map { it.id }.toSet()
         if (selectedIds.any { it !in existingIds }) {
             selectedIds = selectedIds.intersect(existingIds)
+        }
+        if (selectedCategory != "Semua" && selectedCategory !in existingCategories) {
+            selectedCategory = "Semua"
         }
     }
 
@@ -125,12 +154,14 @@ fun ProductManagementScreen(
         }
     }
 
-    val filteredProducts = remember(products, searchQuery) {
-        if (searchQuery.isBlank()) products
-        else products.filter {
-            it.namaProduk.contains(searchQuery, true) ||
-                it.kategori.contains(searchQuery, true) ||
-                it.kodeBarcode.contains(searchQuery, true)
+    val filteredProducts = remember(products, searchQuery, selectedCategory) {
+        products.filter { p ->
+            val matchCat = selectedCategory == "Semua" || p.kategori.trim().equals(selectedCategory, ignoreCase = true)
+            val matchQuery = searchQuery.isBlank() ||
+                p.namaProduk.contains(searchQuery, true) ||
+                p.kategori.contains(searchQuery, true) ||
+                p.kodeBarcode.contains(searchQuery, true)
+            matchCat && matchQuery
         }
     }
 
@@ -170,7 +201,7 @@ fun ProductManagementScreen(
                                 Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Mode Demo Full Akses • Produk tanpa batas (terhapus saat keluar)",
+                                    text = "Mode Demo Full Akses • Transaksi dibatasi 10x",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = SlateTextPrimary
@@ -252,6 +283,24 @@ fun ProductManagementScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
 
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("product_category_filter_row")
+                ) {
+                    items(filterCategories, key = { it }) { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat) },
+                            modifier = Modifier.testTag("product_filter_cat_$cat"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PrimaryBlue,
+                                selectedLabelColor = PureWhite
+                            )
+                        )
+                    }
+                }
+
                 if (!readOnly) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -329,7 +378,7 @@ fun ProductManagementScreen(
                     ) {
                         Text(
                             text = if (readOnly) "Belum ada data produk di database."
-                            else "Belum ada produk. Gunakan 'Template Produk' atau 'Tambah Produk Manual' di bawah.",
+                            else "Belum ada produk. Gunakan 'Template Produk' atau 'Tambah Manual' di bawah.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SlateTextSecondary,
                             modifier = Modifier.padding(20.dp)
@@ -337,7 +386,7 @@ fun ProductManagementScreen(
                     }
                 }
             } else {
-                items(filteredProducts, key = { it.id }) { product ->
+                itemsIndexed(filteredProducts, key = { _, p -> p.id }) { index, product ->
                     val isSelected = !readOnly && product.id in selectedIds
                     Card(
                         shape = RoundedCornerShape(14.dp),
@@ -407,9 +456,9 @@ fun ProductManagementScreen(
                                         color = PrimaryBlue
                                     )
                                     Text(
-                                        text = "Stok: ${product.stok} ${product.satuan}",
+                                        text = "Stok: ${product.displayStock()}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (product.stok <= 0) DangerRed else SuccessGreen
+                                        color = if (!product.isUnlimitedStock && product.stok <= 0) DangerRed else SuccessGreen
                                     )
                                 }
                             }
@@ -432,11 +481,18 @@ fun ProductManagementScreen(
                             }
                         }
                     }
+                    if (index < filteredProducts.lastIndex) {
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = SlateBorder.copy(alpha = 0.75f),
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Freeze Footer (Owner only)
+        // Freeze Footer (Owner & Karyawan full access)
         if (!readOnly) {
             Surface(
                 color = PureWhite,
@@ -489,8 +545,12 @@ fun ProductManagementScreen(
     if (showManualForm) {
         ManualProductDialog(
             initial = editingProduct,
+            existingCategories = existingCategories,
             viewModel = viewModel,
-            onDismiss = { showManualForm = false },
+            onDismiss = {
+                viewModel.clearManualAiPhotoState()
+                showManualForm = false
+            },
             onSave = { barcode, nama, kategori, beli, jual, stok, satuan, foto ->
                 viewModel.saveProduct(
                     existingId = editingProduct?.id,
@@ -503,6 +563,7 @@ fun ProductManagementScreen(
                     satuan = satuan,
                     fotoUrl = foto
                 ) {
+                    viewModel.clearManualAiPhotoState()
                     showManualForm = false
                 }
             }
@@ -514,7 +575,7 @@ fun ProductManagementScreen(
         AlertDialog(
             onDismissRequest = { deletingSingle = null },
             title = { Text("Hapus Produk?") },
-            text = { Text("Produk '${target.namaProduk}' akan dihapus dari perangkat dan Google Sheets.") },
+            text = { Text("Produk '${target.namaProduk}' akan dihapus dari perangkat dan disinkronkan ke Supabase.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -536,7 +597,7 @@ fun ProductManagementScreen(
         AlertDialog(
             onDismissRequest = { showBulkDeleteConfirm = false },
             title = { Text("Hapus ${selectedIds.size} Produk?") },
-            text = { Text("Sebanyak ${selectedIds.size} produk terpilih akan dihapus permanen dari perangkat dan disinkronkan ke Google Sheets.") },
+            text = { Text("Sebanyak ${selectedIds.size} produk terpilih akan dihapus permanen dari perangkat dan disinkronkan ke Supabase.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -698,6 +759,7 @@ private fun TemplateProductSelectionDialog(
 @Composable
 private fun ManualProductDialog(
     initial: Product?,
+    existingCategories: List<String>,
     viewModel: KasirViewModel,
     onDismiss: () -> Unit,
     onSave: (String, String, String, Long, Long, Int, String, String) -> Unit
@@ -707,17 +769,66 @@ private fun ManualProductDialog(
     var kategori by remember { mutableStateOf(initial?.kategori ?: "") }
     var hargaBeli by remember { mutableStateOf(initial?.hargaBeli?.toString() ?: "") }
     var hargaJual by remember { mutableStateOf(initial?.hargaJual?.toString() ?: "") }
-    var stok by remember { mutableStateOf(initial?.stok?.toString() ?: "10") }
+    var isUnlimitedStock by remember { mutableStateOf(initial?.isUnlimitedStock == true) }
+    var stok by remember {
+        mutableStateOf(
+            if (initial?.isUnlimitedStock == true) "" else (initial?.stok?.toString() ?: "10")
+        )
+    }
     var satuan by remember { mutableStateOf(initial?.satuan ?: "pcs") }
     var fotoUrl by remember { mutableStateOf(initial?.fotoUrl ?: "") }
+
+    val context = LocalContext.current
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var showAiPhotoPromptDialog by remember { mutableStateOf(false) }
+
+    val aiPhotoState by viewModel.manualAiPhotoState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(initial?.id) {
+        viewModel.clearManualAiPhotoState()
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            viewModel.uploadImage(uri, "produk") { uploadedUrl ->
-                fotoUrl = uploadedUrl
-            }
+            pendingCropUri = uri
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val uri = pendingCameraUri
+        if (captured && uri != null) {
+            pendingCropUri = uri
+        }
+    }
+
+    fun launchCameraCapture() {
+        runCatching {
+            val dir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
+            val photoFile = File(dir, "prd_cam_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                photoFile
+            )
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure { err ->
+            viewModel.emitMessage("Gagal membuka kamera: ${err.message}")
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            viewModel.emitMessage("Izin kamera ditolak. Anda tetap bisa memilih foto dari Galeri atau AI.")
         }
     }
 
@@ -731,19 +842,166 @@ private fun ManualProductDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ProductThumbnail(fotoUrl = fotoUrl, name = nama, modifier = Modifier.size(64.dp))
-                    OutlinedButton(
-                        onClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        modifier = Modifier.weight(1f).height(48.dp)
+                Surface(
+                    color = SlateBackground,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Upload Foto ke Drive")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ProductThumbnail(
+                                fotoUrl = fotoUrl,
+                                name = nama.ifBlank { "Produk" },
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            photoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("manual_product_gallery_button")
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Galeri", maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.CAMERA
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) {
+                                                launchCameraCapture()
+                                            } else {
+                                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("manual_product_camera_button")
+                                    ) {
+                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Kamera", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val isAiLoading = aiPhotoState is ManualAiPhotoState.Loading
+                            OutlinedButton(
+                                onClick = {
+                                    if (nama.isNotBlank()) {
+                                        viewModel.generateManualProductPhoto(nama, kategori) { generatedUrl ->
+                                            fotoUrl = generatedUrl
+                                        }
+                                    } else {
+                                        showAiPhotoPromptDialog = true
+                                    }
+                                },
+                                enabled = !isAiLoading,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("manual_product_ai_photo_button")
+                            ) {
+                                if (isAiLoading) {
+                                    CircularProgressIndicator(
+                                        color = PrimaryBlue,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("AI Membuat Foto...", color = PrimaryBlue, maxLines = 1)
+                                } else {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Foto Produk AI", color = PrimaryBlue, maxLines = 1)
+                                }
+                            }
+
+                            if (fotoUrl.startsWith("file://") || fotoUrl.startsWith("content://")) {
+                                IconButton(
+                                    onClick = { pendingCropUri = Uri.parse(fotoUrl) },
+                                    modifier = Modifier.testTag("manual_product_crop_photo_button")
+                                ) {
+                                    Icon(Icons.Default.Crop, contentDescription = "Sesuaikan Area Foto", tint = PrimaryBlue)
+                                }
+                            }
+
+                            if (fotoUrl.isNotBlank()) {
+                                IconButton(
+                                    onClick = { fotoUrl = "" },
+                                    modifier = Modifier.testTag("manual_product_clear_photo_button")
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Hapus Foto Produk", tint = DangerRed)
+                                }
+                            }
+                        }
+
+                        if (aiPhotoState is ManualAiPhotoState.Error) {
+                            val errMsg = (aiPhotoState as ManualAiPhotoState.Error).message
+                            Surface(
+                                color = DangerRedContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = errMsg,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = DangerRed
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            if (nama.isNotBlank()) {
+                                                viewModel.generateManualProductPhoto(nama, kategori) { generatedUrl ->
+                                                    fotoUrl = generatedUrl
+                                                }
+                                            } else {
+                                                showAiPhotoPromptDialog = true
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("Coba Lagi Foto AI", color = DangerRed, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+
+                HorizontalDivider(thickness = 0.75.dp, color = SlateBorder.copy(alpha = 0.75f))
 
                 OutlinedTextField(
                     value = nama,
@@ -760,9 +1018,35 @@ private fun ManualProductDialog(
                     label = { Text("Kategori") },
                     placeholder = { Text("Misal: Makanan, Minuman") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("manual_product_category"),
                     shape = RoundedCornerShape(12.dp)
                 )
+
+                val catSuggestions = remember(kategori, existingCategories) {
+                    val q = kategori.trim()
+                    if (q.isEmpty()) {
+                        existingCategories.take(6)
+                    } else {
+                        existingCategories.filter {
+                            it.contains(q, ignoreCase = true) && !it.equals(q, ignoreCase = true)
+                        }.take(6)
+                    }
+                }
+                if (catSuggestions.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("manual_category_suggestions")
+                    ) {
+                        items(catSuggestions, key = { it }) { suggestion ->
+                            SuggestionChip(
+                                onClick = { kategori = suggestion },
+                                label = { Text(suggestion, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.75.dp, color = SlateBorder.copy(alpha = 0.75f))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -785,14 +1069,37 @@ private fun ManualProductDialog(
                     )
                 }
 
+                HorizontalDivider(thickness = 0.75.dp, color = SlateBorder.copy(alpha = 0.75f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Stok Tak Terbatas", style = MaterialTheme.typography.titleSmall, color = SlateTextPrimary)
+                        Text(
+                            text = "Cocok untuk produk jasa, digital, atau dibuat langsung",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateTextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = isUnlimitedStock,
+                        onCheckedChange = { isUnlimitedStock = it },
+                        modifier = Modifier.testTag("manual_product_unlimited_switch")
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = stok,
-                        onValueChange = { stok = it.filter { ch -> ch.isDigit() } },
+                        value = if (isUnlimitedStock) "Tak Terbatas" else stok,
+                        onValueChange = { if (!isUnlimitedStock) stok = it.filter { ch -> ch.isDigit() } },
+                        enabled = !isUnlimitedStock,
                         label = { Text("Stok") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("manual_product_stock_input"),
                         shape = RoundedCornerShape(12.dp)
                     )
                     OutlinedTextField(
@@ -829,7 +1136,7 @@ private fun ManualProductDialog(
                         kategori,
                         hargaBeli.toLongOrNull() ?: 0L,
                         hargaJual.toLongOrNull() ?: 0L,
-                        stok.toIntOrNull() ?: 0,
+                        if (isUnlimitedStock) Product.UNLIMITED_STOCK else (stok.toIntOrNull() ?: 0),
                         satuan,
                         fotoUrl
                     )
@@ -843,4 +1150,69 @@ private fun ManualProductDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+
+    if (pendingCropUri != null) {
+        ImageCropDialog(
+            imageUri = pendingCropUri!!,
+            title = "Sesuaikan Area Foto Produk",
+            onDismiss = { pendingCropUri = null },
+            onCropped = { croppedUri ->
+                pendingCropUri = null
+                viewModel.uploadImage(croppedUri, "produk") { uploadedUrl ->
+                    fotoUrl = uploadedUrl
+                }
+            }
+        )
+    }
+
+    if (showAiPhotoPromptDialog) {
+        var customPrompt by remember { mutableStateOf(nama) }
+        AlertDialog(
+            onDismissRequest = { showAiPhotoPromptDialog = false },
+            icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = PrimaryBlue) },
+            title = { Text("Buat Foto Produk AI") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Masukkan nama atau deskripsi produk untuk dibuatkan foto studio otomatis oleh AI.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateTextSecondary
+                    )
+                    OutlinedTextField(
+                        value = customPrompt,
+                        onValueChange = { customPrompt = it },
+                        label = { Text("Deskripsi / Nama Produk") },
+                        placeholder = { Text("Misal: Es Kopi Susu Gula Aren Cup") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manual_ai_photo_prompt_input"),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = customPrompt.trim()
+                        if (trimmed.isBlank()) {
+                            viewModel.emitMessage("Masukkan nama atau deskripsi produk.")
+                        } else {
+                            if (nama.isBlank()) nama = trimmed
+                            showAiPhotoPromptDialog = false
+                            viewModel.generateManualProductPhoto(trimmed, kategori) { generatedUrl ->
+                                fotoUrl = generatedUrl
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("manual_ai_photo_generate_confirm")
+                ) {
+                    Text("Buat Foto AI")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAiPhotoPromptDialog = false }) { Text("Batal") }
+            }
+        )
+    }
 }
