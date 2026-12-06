@@ -64,6 +64,7 @@ import com.example.domain.model.TransactionRecord
 import com.example.ui.components.EditCashFlowDialog
 import com.example.ui.components.EditTransactionDialog
 import com.example.ui.components.ReceiptPreviewDialog
+import com.example.ui.components.ReportExcelActionBar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
@@ -78,6 +79,8 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.Formatters
+import com.example.util.ReportExcelCodec
+import com.example.util.ReportExcelType
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -89,6 +92,12 @@ enum class HistoryTypeFilter(val label: String) {
     PENJUALAN("Penjualan"),
     KAS_MASUK("Kas Masuk"),
     KAS_KELUAR("Kas Keluar")
+}
+
+enum class SalesStatusFilter(val label: String) {
+    SEMUA("Semua Status"),
+    LUNAS("Lunas"),
+    BELUM_LUNAS("Belum Lunas")
 }
 
 sealed interface HistoryEntry {
@@ -121,6 +130,26 @@ object TransactionHistoryHelper {
         specificDate: String,
         startDate: String,
         endDate: String
+    ): List<HistoryEntry> = buildCombinedHistoryWithStatus(
+        transactions = transactions,
+        cashFlows = cashFlows,
+        filterMode = filterMode,
+        typeFilter = typeFilter,
+        statusFilter = SalesStatusFilter.LUNAS,
+        specificDate = specificDate,
+        startDate = startDate,
+        endDate = endDate
+    )
+
+    fun buildCombinedHistoryWithStatus(
+        transactions: List<TransactionRecord>,
+        cashFlows: List<CashFlowRecord>,
+        filterMode: HistoryFilterMode,
+        typeFilter: HistoryTypeFilter,
+        statusFilter: SalesStatusFilter,
+        specificDate: String,
+        startDate: String,
+        endDate: String
     ): List<HistoryEntry> {
         fun matchesDate(tanggal: String): Boolean = when (filterMode) {
             HistoryFilterMode.SEMUA -> true
@@ -129,9 +158,15 @@ object TransactionHistoryHelper {
         }
 
         val sales = if (typeFilter == HistoryTypeFilter.SEMUA || typeFilter == HistoryTypeFilter.PENJUALAN) {
-            transactions.filter {
-                val isCompleted = it.status.equals("Selesai", true) || it.status.equals("Lunas", true)
-                isCompleted && matchesDate(it.tanggal)
+            transactions.filter { trx ->
+                if (trx.status.equals("Digabung", true)) return@filter false
+                val isCompleted = trx.status.equals("Selesai", true) || trx.status.equals("Lunas", true)
+                val statusOk = when (statusFilter) {
+                    SalesStatusFilter.SEMUA -> true
+                    SalesStatusFilter.LUNAS -> isCompleted
+                    SalesStatusFilter.BELUM_LUNAS -> !isCompleted
+                }
+                statusOk && matchesDate(trx.tanggal)
             }.map { HistoryEntry.Sale(it) }
         } else {
             emptyList()
@@ -167,6 +202,7 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
 
     var filterMode by remember { mutableStateOf(HistoryFilterMode.SEMUA) }
     var typeFilter by remember { mutableStateOf(HistoryTypeFilter.SEMUA) }
+    var statusFilter by remember { mutableStateOf(SalesStatusFilter.SEMUA) }
     var specificDate by remember { mutableStateOf(Formatters.todayDate()) }
     var startDate by remember { mutableStateOf(Formatters.todayDate()) }
     var endDate by remember { mutableStateOf(Formatters.todayDate()) }
@@ -180,33 +216,48 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
     var deletingSingleEntry by remember { mutableStateOf<HistoryEntry?>(null) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
 
-    // Entries filtered by date (for summary totals) and by date+type (for list)
-    val periodEntries = remember(transactions, cashFlows, filterMode, specificDate, startDate, endDate) {
-        TransactionHistoryHelper.buildCombinedHistory(
+    // Entries filtered by date + status (for summary totals) and by date+type+status (for list)
+    val periodEntries = remember(transactions, cashFlows, filterMode, statusFilter, specificDate, startDate, endDate) {
+        TransactionHistoryHelper.buildCombinedHistoryWithStatus(
             transactions = transactions,
             cashFlows = cashFlows,
             filterMode = filterMode,
             typeFilter = HistoryTypeFilter.SEMUA,
+            statusFilter = statusFilter,
             specificDate = specificDate,
             startDate = startDate,
             endDate = endDate
         )
     }
 
-    val filteredEntries = remember(transactions, cashFlows, filterMode, typeFilter, specificDate, startDate, endDate) {
-        TransactionHistoryHelper.buildCombinedHistory(
+    val filteredEntries = remember(transactions, cashFlows, filterMode, typeFilter, statusFilter, specificDate, startDate, endDate) {
+        TransactionHistoryHelper.buildCombinedHistoryWithStatus(
             transactions = transactions,
             cashFlows = cashFlows,
             filterMode = filterMode,
             typeFilter = typeFilter,
+            statusFilter = statusFilter,
             specificDate = specificDate,
             startDate = startDate,
             endDate = endDate
         )
     }
 
-    val totalPenjualan = remember(periodEntries) {
-        periodEntries.filterIsInstance<HistoryEntry.Sale>().sumOf { it.transaction.totalHarga }
+    val periodSales = remember(periodEntries) {
+        periodEntries.filterIsInstance<HistoryEntry.Sale>().map { it.transaction }
+    }
+    val jumlahTransaksi = periodSales.size
+    val totalPenjualan = remember(periodSales) {
+        periodSales.sumOf { it.totalHarga }
+    }
+    val totalProdukTerjual = remember(periodSales) {
+        periodSales.sumOf { trx -> trx.parseItems().sumOf { it.qty } }
+    }
+    val totalTerbayar = remember(periodSales) {
+        periodSales.sumOf { trx ->
+            val isPaidDone = trx.status.equals("Selesai", true) || trx.status.equals("Lunas", true)
+            if (isPaidDone) trx.totalHarga else trx.bayar.coerceIn(0L, trx.totalHarga)
+        }
     }
     val totalKasMasuk = remember(periodEntries) {
         periodEntries.filterIsInstance<HistoryEntry.CashFlow>()
@@ -294,6 +345,32 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                     }
                 }
 
+                // Status Filter: Semua / Lunas / Belum Lunas
+                if (typeFilter == HistoryTypeFilter.SEMUA || typeFilter == HistoryTypeFilter.PENJUALAN) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SalesStatusFilter.entries.forEach { st ->
+                            val stColor = when (st) {
+                                SalesStatusFilter.LUNAS -> SuccessGreen
+                                SalesStatusFilter.BELUM_LUNAS -> DangerRed
+                                SalesStatusFilter.SEMUA -> PrimaryBlue
+                            }
+                            FilterChip(
+                                selected = statusFilter == st,
+                                onClick = { statusFilter = st },
+                                label = { Text(st.label) },
+                                modifier = Modifier.testTag("history_status_${st.name.lowercase()}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = stColor.copy(alpha = 0.14f),
+                                    selectedLabelColor = stColor
+                                )
+                            )
+                        }
+                    }
+                }
+
                 when (filterMode) {
                     HistoryFilterMode.TANGGAL_SPESIFIK -> {
                         OutlinedButton(
@@ -330,9 +407,9 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                     HistoryFilterMode.SEMUA -> Unit
                 }
 
-                // Summary Card (Penjualan + Kas Masuk + Kas Keluar)
+                // Rekapitulasi Card (Jumlah Transaksi, Omzet, Produk Terjual, Total Terbayar + Arus Kas)
                 Surface(
-                    color = PrimaryBlueContainer.copy(alpha = 0.55f),
+                    color = PrimaryBlueContainer.copy(alpha = 0.52f),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -345,26 +422,72 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text("Total Penjualan Periode", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
-                                Text(
-                                    text = Formatters.rupiah(totalPenjualan),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PrimaryBlue,
-                                    modifier = Modifier.testTag("history_total_omzet")
-                                )
-                            }
+                            Text(
+                                text = "Rekapitulasi Penjualan",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue
+                            )
                             Surface(
                                 color = PureWhite,
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text(
                                     text = "${filteredEntries.size} Riwayat",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = SlateTextPrimary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Jumlah Transaksi", style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
+                                Text(
+                                    text = "$jumlahTransaksi Transaksi",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary,
+                                    modifier = Modifier.testTag("history_total_transaksi")
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text("Omzet", style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
+                                Text(
+                                    text = Formatters.rupiah(totalPenjualan),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PrimaryBlue,
+                                    modifier = Modifier.testTag("history_total_omzet")
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Produk Terjual", style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
+                                Text(
+                                    text = "$totalProdukTerjual item",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary,
+                                    modifier = Modifier.testTag("history_total_qty_sold")
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text("Total Terbayar", style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
+                                Text(
+                                    text = Formatters.rupiah(totalTerbayar),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SuccessGreen,
+                                    modifier = Modifier.testTag("history_total_terbayar")
                                 )
                             }
                         }
@@ -396,6 +519,14 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                         }
                     }
                 }
+
+                ReportExcelActionBar(
+                    reportType = ReportExcelType.TRANSAKSI_PENJUALAN,
+                    viewModel = viewModel,
+                    onBuildExportRows = {
+                        ReportExcelCodec.buildTransactionsExportRows(periodSales)
+                    }
+                )
 
                 // Owner-only Select All + Bulk Delete Bar
                 if (isOwner && filteredEntries.isNotEmpty()) {
@@ -469,6 +600,10 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                     when (entry) {
                         is HistoryEntry.Sale -> {
                             val trx = entry.transaction
+                            val isPaidDone = trx.status.equals("Selesai", true) || trx.status.equals("Lunas", true)
+                            val statusColor = if (isPaidDone) SuccessGreen else DangerRed
+                            val statusBg = if (isPaidDone) SuccessGreenContainer else DangerRedContainer
+                            val statusLabel = if (isPaidDone) "Lunas" else trx.status.ifBlank { "Belum Lunas" }
                             Card(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = PureWhite),
@@ -499,14 +634,14 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                         )
                                     } else {
                                         Surface(
-                                            color = SuccessGreenContainer,
+                                            color = statusBg,
                                             shape = RoundedCornerShape(10.dp),
                                             modifier = Modifier.size(44.dp)
                                         ) {
                                             Icon(
                                                 Icons.Default.Receipt,
                                                 contentDescription = "Penjualan",
-                                                tint = SuccessGreen,
+                                                tint = statusColor,
                                                 modifier = Modifier.padding(10.dp)
                                             )
                                         }
@@ -515,13 +650,28 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
 
                                     Column(modifier = Modifier.weight(1f)) {
                                         val customerLabel = trx.parseCustomerName()
-                                        Text(
-                                            text = if (customerLabel.isNotBlank()) "$customerLabel • ${trx.idTransaksi.takeLast(8)}" else trx.idTransaksi,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = SlateTextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (customerLabel.isNotBlank()) "$customerLabel • ${trx.idTransaksi.takeLast(8)}" else trx.idTransaksi,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = SlateTextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(color = statusBg, shape = RoundedCornerShape(6.dp)) {
+                                                Text(
+                                                    text = statusLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = statusColor,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                         val splits = trx.parseSplitPayments()
                                         Text(
                                             text = "${trx.tanggal} ${trx.waktu} • Karyawan: ${trx.kasir}",
@@ -533,6 +683,16 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SlateTextMuted
                                         )
+                                        val customerNote = trx.parseCustomerNote()
+                                        if (customerNote.isNotBlank()) {
+                                            Text(
+                                                text = "Ket: $customerNote",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = PrimaryBlue,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         if (splits.isNotEmpty()) {
                                             Text(
                                                 text = "Bayar terpisah: " + splits.joinToString(", ") {
@@ -551,7 +711,7 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                             text = Formatters.rupiah(trx.totalHarga),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = SuccessGreen
+                                            color = statusColor
                                         )
                                         if (isOwner) {
                                             Row {

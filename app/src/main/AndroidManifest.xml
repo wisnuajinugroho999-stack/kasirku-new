@@ -9,8 +9,9 @@
     <!-- Notifications for repeated background sync alerts (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Camera for QR/Barcode Scanner -->
+    <!-- Camera & Haptic Vibration for QR/Barcode Scanner -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- Bluetooth ESC/POS Thermal Printer -->

@@ -433,4 +433,91 @@ interface KasirDao {
         clearActivityLogs()
         if (logs.isNotEmpty()) insertActivityLogs(logs)
     }
+
+    // Tutup Kasir (Shift Closing History)
+    @Query("SELECT * FROM tutup_kasir ORDER BY createdAtMs DESC")
+    fun observeTutupKasir(): Flow<List<TutupKasirEntity>>
+
+    @Query("SELECT * FROM tutup_kasir WHERE pendingSync = 1")
+    fun observePendingSyncTutupKasir(): Flow<List<TutupKasirEntity>>
+
+    @Query("SELECT * FROM tutup_kasir ORDER BY createdAtMs DESC LIMIT 300")
+    suspend fun getTutupKasirOnce(): List<TutupKasirEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTutupKasir(record: TutupKasirEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTutupKasirList(records: List<TutupKasirEntity>)
+
+    @Query("DELETE FROM tutup_kasir")
+    suspend fun clearTutupKasir()
+
+    @Transaction
+    suspend fun replaceAllTutupKasir(records: List<TutupKasirEntity>) {
+        clearTutupKasir()
+        if (records.isNotEmpty()) insertTutupKasirList(records)
+    }
+
+    // Promo Vouchers (Loyalty & Kupon)
+    @Query("SELECT * FROM promo_vouchers ORDER BY active DESC, updatedAtMs DESC, code ASC")
+    fun observePromoVouchers(): Flow<List<PromoVoucherEntity>>
+
+    @Query("SELECT * FROM promo_vouchers WHERE pendingSync = 1")
+    fun observePendingSyncPromoVouchers(): Flow<List<PromoVoucherEntity>>
+
+    @Query("SELECT * FROM promo_vouchers ORDER BY code ASC")
+    suspend fun getPromoVouchersOnce(): List<PromoVoucherEntity>
+
+    @Query("SELECT * FROM promo_vouchers WHERE UPPER(code) = UPPER(:code) LIMIT 1")
+    suspend fun getPromoVoucherByCode(code: String): PromoVoucherEntity?
+
+    @Upsert
+    suspend fun upsertPromoVoucher(voucher: PromoVoucherEntity)
+
+    @Upsert
+    suspend fun insertPromoVouchers(vouchers: List<PromoVoucherEntity>)
+
+    @Query("DELETE FROM promo_vouchers WHERE id = :id")
+    suspend fun deletePromoVoucherById(id: String)
+
+    @Query("DELETE FROM promo_vouchers")
+    suspend fun clearPromoVouchers()
+
+    @Transaction
+    suspend fun replaceAllPromoVouchers(vouchers: List<PromoVoucherEntity>) {
+        clearPromoVouchers()
+        if (vouchers.isNotEmpty()) insertPromoVouchers(vouchers)
+    }
+
+    // Sales Returns (Retur Penjualan)
+    @Query("SELECT * FROM sales_returns ORDER BY createdAtMs DESC, tanggal DESC, waktu DESC")
+    fun observeSalesReturns(): Flow<List<SalesReturnEntity>>
+
+    @Query("SELECT * FROM sales_returns WHERE pendingSync = 1")
+    fun observePendingSyncSalesReturns(): Flow<List<SalesReturnEntity>>
+
+    @Query("SELECT * FROM sales_returns ORDER BY createdAtMs DESC")
+    suspend fun getSalesReturnsOnce(): List<SalesReturnEntity>
+
+    @Query("SELECT * FROM sales_returns WHERE transactionId = :transactionId")
+    suspend fun getSalesReturnsByTransactionId(transactionId: String): List<SalesReturnEntity>
+
+    @Upsert
+    suspend fun upsertSalesReturn(record: SalesReturnEntity)
+
+    @Upsert
+    suspend fun insertSalesReturns(records: List<SalesReturnEntity>)
+
+    @Query("DELETE FROM sales_returns WHERE id = :id")
+    suspend fun deleteSalesReturnById(id: String)
+
+    @Query("DELETE FROM sales_returns")
+    suspend fun clearSalesReturns()
+
+    @Transaction
+    suspend fun replaceAllSalesReturns(records: List<SalesReturnEntity>) {
+        clearSalesReturns()
+        if (records.isNotEmpty()) insertSalesReturns(records)
+    }
 }

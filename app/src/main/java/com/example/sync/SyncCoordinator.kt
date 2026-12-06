@@ -54,6 +54,7 @@ object SyncCoordinator {
     private const val AUTO_RETRY_INTERVAL_MS = 8_000L
     private const val WORK_UNIQUE_NAME = "kasir_ku_supabase_sync"
     private const val PERIODIC_WORK_NAME = "kasir_ku_supabase_periodic_sync"
+    private const val KEEPALIVE_WORK_NAME = "kasir_ku_supabase_keepalive_24h"
     const val NETWORK_WARNING_INTERVAL_MS = 5L * 60L * 1000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -91,6 +92,7 @@ object SyncCoordinator {
     fun onAppForeground(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
         ensurePeriodicBackgroundSync(appContext)
+        ensureDailyKeepAlivePing(appContext)
         val now = System.currentTimeMillis()
         if (!force && (now - lastForegroundSyncMs) < FOREGROUND_DEBOUNCE_MS) {
             return
@@ -196,6 +198,60 @@ object SyncCoordinator {
                 ExistingPeriodicWorkPolicy.KEEP,
                 periodicRequest
             )
+        }
+    }
+
+    fun ensureDailyKeepAlivePing(context: Context) {
+        val appContext = context.applicationContext
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val keepAliveRequest = PeriodicWorkRequestBuilder<SupabaseKeepAliveWorker>(
+            24,
+            TimeUnit.HOURS
+        )
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
+            .addTag(KEEPALIVE_WORK_NAME)
+            .build()
+
+        runCatching {
+            WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
+                KEEPALIVE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                keepAliveRequest
+            )
+        }
+    }
+
+    suspend fun pingSupabaseNow(context: Context): Result<String> {
+        val appContext = context.applicationContext
+        val sessionPrefs = SessionPreferences(appContext)
+        val session = sessionPrefs.sessionFlow.first()
+        val url = sessionPrefs.getSupabaseUrl()
+            .ifBlank { session.supabaseUrl }
+            .ifBlank { session.databaseId.removePrefix("SUPABASE:") }
+            .trim()
+            .trimEnd('/')
+        val key = SupabaseSyncClient.normalizeAnonKey(sessionPrefs.getSupabaseAnonKey())
+            .ifBlank { SupabaseSyncClient.normalizeAnonKey(com.example.BuildConfig.SUPABASE_ANON_KEY) }
+        if (url.isBlank() || !url.startsWith("https://") || key.isBlank() || SupabaseSyncClient.isManagementToken(key)) {
+            return Result.failure(IllegalStateException("URL atau Anon Key Supabase belum dikonfigurasi."))
+        }
+        if (!NetworkConnectivityMonitor.isNetworkAvailable(appContext)) {
+            return Result.failure(IOException("Tidak ada koneksi internet untuk melakukan ping."))
+        }
+        val nowMs = System.currentTimeMillis()
+        return runCatching {
+            val latencyMs = SupabaseSyncClient.pingProject(url, key)
+            val msg = "Ping aktif (${Formatters.currentTime()}, ${latencyMs}ms)"
+            sessionPrefs.recordKeepAlivePing(nowMs, true, msg)
+            ensureDailyKeepAlivePing(appContext)
+            msg
+        }.onFailure { err ->
+            val readable = SupabaseSyncClient.extractReadableError(err)
+            sessionPrefs.recordKeepAlivePing(nowMs, false, "Ping gagal: ${readable.take(100)}")
         }
     }
 

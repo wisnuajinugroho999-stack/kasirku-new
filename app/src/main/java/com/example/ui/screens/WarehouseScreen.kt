@@ -83,6 +83,7 @@ import com.example.domain.model.Supplier
 import com.example.domain.model.WarehouseSummary
 import com.example.ui.components.CameraBarcodeScannerDialog
 import com.example.ui.components.ProductThumbnail
+import com.example.ui.components.ReportExcelActionBar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
@@ -102,6 +103,8 @@ import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.ExcelManager
 import com.example.util.Formatters
 import com.example.util.PdfExporter
+import com.example.util.ReportExcelCodec
+import com.example.util.ReportExcelType
 
 private enum class WarehouseTab(val label: String) {
     RINGKASAN("Ringkasan"),
@@ -167,6 +170,7 @@ fun WarehouseScreen(viewModel: KasirViewModel) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (activeTab) {
                 WarehouseTab.RINGKASAN -> WarehouseOverviewTab(
+                    viewModel = viewModel,
                     summary = summary,
                     products = products,
                     onQuickRestock = { prod ->
@@ -183,21 +187,6 @@ fun WarehouseScreen(viewModel: KasirViewModel) {
                         )
                         PdfExporter.shareOrOpenFile(
                             context, file, "application/pdf", "Laporan Gudang PDF"
-                        )
-                    },
-                    onExportExcel = {
-                        val file = ExcelManager.exportWarehouseReportXlsx(
-                            context = context,
-                            storeName = storeSettings.namaWarung,
-                            summary = summary,
-                            products = products,
-                            movements = movements
-                        )
-                        PdfExporter.shareOrOpenFile(
-                            context,
-                            file,
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            "Laporan Gudang Excel"
                         )
                     }
                 )
@@ -259,11 +248,11 @@ fun WarehouseScreen(viewModel: KasirViewModel) {
 
 @Composable
 private fun WarehouseOverviewTab(
+    viewModel: KasirViewModel,
     summary: WarehouseSummary,
     products: List<Product>,
     onQuickRestock: (Product) -> Unit,
-    onExportPdf: () -> Unit,
-    onExportExcel: () -> Unit
+    onExportPdf: () -> Unit
 ) {
     val alertProducts = remember(products) {
         products.filter { !it.isUnlimitedStock && it.stok <= 5 }.sortedBy { it.stok }
@@ -331,14 +320,11 @@ private fun WarehouseOverviewTab(
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = onExportPdf,
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .height(48.dp)
                         .testTag("warehouse_export_pdf_button"),
                     shape = RoundedCornerShape(12.dp),
@@ -346,21 +332,15 @@ private fun WarehouseOverviewTab(
                 ) {
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Export PDF", maxLines = 1)
+                    Text("Export PDF Gudang", maxLines = 1)
                 }
-                Button(
-                    onClick = onExportExcel,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("warehouse_export_excel_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
-                ) {
-                    Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Export Excel", maxLines = 1)
-                }
+                ReportExcelActionBar(
+                    reportType = ReportExcelType.GUDANG,
+                    viewModel = viewModel,
+                    onBuildExportRows = {
+                        ReportExcelCodec.buildWarehouseProductsExportRows(products)
+                    }
+                )
             }
         }
 

@@ -6,6 +6,9 @@ import android.util.Xml
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.FinancialSummary
 import com.example.domain.model.Product
+import com.example.domain.model.ShiftClosingRecord
+import com.example.domain.model.StockMovement
+import com.example.domain.model.StockOpnameRecord
 import com.example.domain.model.TransactionRecord
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedReader
@@ -21,22 +24,27 @@ import java.util.zip.ZipOutputStream
  */
 object ExcelManager {
 
-    fun createProductImportTemplateXlsx(context: Context): File {
-        val headers = listOf(
-            "kode_barcode", "nama_produk", "kategori",
-            "harga_beli", "harga_jual", "stok", "satuan"
-        )
-        val samples = listOf(
-            listOf("8991001001", "Contoh Produk 1", "Makanan", "5000", "8000", "25", "pcs"),
-            listOf("8991001002", "Contoh Produk 2", "Minuman", "3000", "5000", "40", "btl")
-        )
-        return writeSimpleXlsx(
+    fun createProductImportTemplateXlsx(context: Context): File =
+        createReportTemplateXlsx(context, ReportExcelType.GUDANG)
+
+    fun createReportTemplateXlsx(context: Context, type: ReportExcelType): File =
+        writeSimpleXlsx(
             context = context,
-            fileName = "Template_Import_Produk_KasirKU.xlsx",
-            sheetName = "Produk",
-            rows = listOf(headers) + samples
+            fileName = type.templateFileName,
+            sheetName = type.sheetName,
+            rows = ReportExcelCodec.buildTemplateRows(type)
         )
-    }
+
+    fun exportReportRowsXlsx(
+        context: Context,
+        type: ReportExcelType,
+        rows: List<List<String>>
+    ): File = writeSimpleXlsx(
+        context = context,
+        fileName = "${type.exportPrefix}_${System.currentTimeMillis()}.xlsx",
+        sheetName = type.sheetName,
+        rows = rows
+    )
 
     fun exportFinancialReportXlsx(
         context: Context,
@@ -45,79 +53,11 @@ object ExcelManager {
         summary: FinancialSummary,
         transactions: List<TransactionRecord>,
         cashFlows: List<CashFlowRecord>
-    ): File {
-        val rows = mutableListOf<List<String>>()
-        rows.add(listOf("LAPORAN KEUANGAN STANDAR AKUNTANSI - $storeName"))
-        rows.add(listOf("Periode", periodLabel, "Satuan", "Rupiah (IDR)"))
-        rows.add(listOf(""))
-        rows.add(listOf("I. IKHTISAR PENDAPATAN, PENGELUARAN & SALDO", "NOMINAL (Rp)"))
-        rows.add(listOf("Pendapatan Penjualan (${summary.totalTransaksiSelesai} trx)", summary.pemasukanPenjualan.toString()))
-        rows.add(listOf("Pendapatan / Kas Masuk Lain", summary.kasMasukLain.toString()))
-        rows.add(listOf("Total Pendapatan", (summary.pemasukanPenjualan + summary.kasMasukLain).toString()))
-        rows.add(listOf("Pengeluaran / Kas Keluar", (-summary.kasKeluar).toString()))
-        rows.add(listOf("Laba Bersih / Saldo Bersih", summary.labaBersih.toString()))
-        rows.add(listOf("Posisi Saldo Tunai", summary.saldoTunai.toString()))
-        rows.add(listOf("Posisi Saldo Non-Tunai", summary.saldoNonTunai.toString()))
-        rows.add(listOf("TOTAL SALDO KAS", summary.totalSaldo.toString()))
-        rows.add(listOf(""))
-        rows.add(listOf("II. RINCIAN PENJUALAN & BARANG TERJUAL"))
-        rows.add(
-            listOf(
-                "ID Transaksi", "Tanggal", "Waktu", "Karyawan",
-                "Nama Barang", "Qty", "Satuan", "Harga Satuan (Rp)", "Subtotal Barang (Rp)",
-                "Metode Bayar", "Status"
-            )
-        )
-        var totalQty = 0
-        var totalOmzetItems = 0L
-        transactions.forEach { t ->
-            val items = t.parseItems()
-            if (items.isEmpty()) {
-                rows.add(
-                    listOf(
-                        t.idTransaksi, t.tanggal, t.waktu, t.kasir,
-                        t.metodePesanan, "1", "trx", t.totalHarga.toString(), t.totalHarga.toString(),
-                        t.metodeBayar, t.status
-                    )
-                )
-                totalQty += 1
-                totalOmzetItems += t.totalHarga
-            } else {
-                items.forEach { item ->
-                    rows.add(
-                        listOf(
-                            t.idTransaksi, t.tanggal, t.waktu, t.kasir,
-                            item.namaProduk, item.qty.toString(), item.satuan,
-                            item.hargaJual.toString(), item.subtotal.toString(),
-                            t.metodeBayar, t.status
-                        )
-                    )
-                    totalQty += item.qty
-                    totalOmzetItems += item.subtotal
-                }
-            }
-        }
-        rows.add(listOf("TOTAL PENJUALAN BARANG", "", "", "", "", totalQty.toString(), "unit", "", totalOmzetItems.toString(), "", ""))
-        rows.add(listOf(""))
-        rows.add(listOf("III. RINCIAN ARUS KAS LAIN"))
-        rows.add(listOf("ID Kas", "Tanggal", "Waktu", "Jenis", "Metode", "Nominal (Rp)", "Keterangan", "Input Oleh"))
-        cashFlows.forEach { c ->
-            val signed = if (c.jenisTransaksi.equals("Masuk", true)) c.nominal else -c.nominal
-            rows.add(
-                listOf(
-                    c.idKas, c.tanggal, c.waktu, c.jenisTransaksi,
-                    c.metode, signed.toString(), c.keterangan, c.inputOleh
-                )
-            )
-        }
-
-        return writeSimpleXlsx(
-            context = context,
-            fileName = "Laporan_Keuangan_KasirKU_${System.currentTimeMillis()}.xlsx",
-            sheetName = "Laporan_Keuangan",
-            rows = rows
-        )
-    }
+    ): File = exportReportRowsXlsx(
+        context = context,
+        type = ReportExcelType.LAPORAN_TOTAL,
+        rows = ReportExcelCodec.buildFinancialTotalExportRows(transactions, cashFlows)
+    )
 
     fun exportBarcodeCatalogXlsx(
         context: Context,
@@ -125,8 +65,7 @@ object ExcelManager {
         codeType: String
     ): File {
         val rows = mutableListOf<List<String>>()
-        rows.add(listOf("DAFTAR LABEL $codeType PRODUK - KASIR KU"))
-        rows.add(listOf("ID Produk", "Kode Barcode/QR", "Nama Produk", "Kategori", "Harga Jual", "Stok", "Satuan"))
+        rows.add(listOf("id_produk", "kode_barcode", "nama_produk", "kategori", "harga_jual", "stok", "satuan"))
         products.forEach { p ->
             rows.add(
                 listOf(
@@ -153,119 +92,149 @@ object ExcelManager {
         storeName: String,
         summary: com.example.domain.model.WarehouseSummary,
         products: List<Product>,
-        movements: List<com.example.domain.model.StockMovement>
-    ): File {
-        val rows = mutableListOf<List<String>>()
-        rows.add(listOf("LAPORAN INVENTORI & GUDANG - $storeName"))
-        rows.add(listOf("Tanggal Cetak", "${Formatters.todayDate()} ${Formatters.currentTime()}"))
-        rows.add(listOf(""))
-        rows.add(listOf("I. RINGKASAN ASET GUDANG", "NILAI"))
-        rows.add(listOf("Total SKU Produk", summary.totalSku.toString()))
-        rows.add(listOf("Total Unit Stok", summary.totalUnit.toString()))
-        rows.add(listOf("Total Nilai Modal (HPP)", summary.totalAssetModal.toString()))
-        rows.add(listOf("Potensi Nilai Jual", summary.totalAssetJual.toString()))
-        rows.add(listOf("Estimasi Potensi Laba", summary.potentialProfit.toString()))
-        rows.add(listOf("SKU Stok Habis / Menipis", "${summary.outOfStockCount} habis / ${summary.lowStockCount} menipis"))
-        rows.add(listOf(""))
-        rows.add(listOf("II. DAFTAR STOK & VALUASI PRODUK"))
-        rows.add(listOf("ID", "Barcode", "Nama Produk", "Kategori", "Stok", "Satuan", "Harga Beli", "Harga Jual", "Nilai Modal"))
-        products.forEach { p ->
-            rows.add(
-                listOf(
-                    p.id,
-                    p.kodeBarcode,
-                    p.namaProduk,
-                    p.kategori,
-                    p.displayStock(includeUnit = false),
-                    p.satuan,
-                    p.hargaBeli.toString(),
-                    p.hargaJual.toString(),
-                    (p.hargaBeli * p.stok.coerceAtLeast(0)).toString()
-                )
-            )
-        }
-        rows.add(listOf(""))
-        rows.add(listOf("III. RIWAYAT MUTASI STOK GUDANG"))
-        rows.add(listOf("Tanggal", "Waktu", "Jenis", "Nama Produk", "Perubahan", "Sebelum", "Sesudah", "Supplier / Ref", "Catatan", "Petugas"))
-        movements.forEach { m ->
-            rows.add(
-                listOf(
-                    m.tanggal,
-                    m.waktu,
-                    m.jenis,
-                    m.namaProduk,
-                    m.qtyPerubahan.toString(),
-                    m.stokSebelum.toString(),
-                    m.stokSesudah.toString(),
-                    listOf(m.supplierNama, m.noReferensi).filter { it.isNotBlank() }.joinToString(" • "),
-                    m.catatan,
-                    m.petugas
-                )
-            )
-        }
-        return writeSimpleXlsx(
-            context = context,
-            fileName = "Laporan_Gudang_KasirKU_${System.currentTimeMillis()}.xlsx",
-            sheetName = "Laporan_Gudang",
-            rows = rows
-        )
-    }
+        movements: List<StockMovement>
+    ): File = exportReportRowsXlsx(
+        context = context,
+        type = ReportExcelType.GUDANG,
+        rows = ReportExcelCodec.buildWarehouseProductsExportRows(products)
+    )
 
     fun importProductsFromUri(context: Context, uri: Uri): Result<List<Product>> = runCatching {
-        val mime = context.contentResolver.getType(uri).orEmpty()
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        val parsed = ReportExcelCodec.parseProducts(rawRows)
+        if (parsed.isEmpty()) throw IllegalStateException("Tidak ada baris produk valid yang ditemukan.")
+        parsed
+    }
+
+    fun importTransactionsFromUri(context: Context, uri: Uri): Result<List<TransactionRecord>> = runCatching {
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        val parsed = ReportExcelCodec.parseTransactions(rawRows)
+        if (parsed.isEmpty()) throw IllegalStateException("Tidak ada baris transaksi valid yang ditemukan.")
+        parsed
+    }
+
+    fun importMonthlyOmzetFromUri(context: Context, uri: Uri): Result<List<TransactionRecord>> = runCatching {
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        val parsed = ReportExcelCodec.parseMonthlyOmzetAsTransactions(rawRows)
+        if (parsed.isEmpty()) throw IllegalStateException("Tidak ada baris omzet bulanan valid (format bulan: yyyy-MM).")
+        parsed
+    }
+
+    fun importSoldProductsFromUri(
+        context: Context,
+        uri: Uri,
+        existingProducts: List<Product>
+    ): Result<TransactionRecord> = runCatching {
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        ReportExcelCodec.parseSoldProductsAsTransaction(rawRows, existingProducts)
+            ?: throw IllegalStateException("Tidak ada baris produk terjual valid yang ditemukan.")
+    }
+
+    fun importStockMovementsFromUri(
+        context: Context,
+        uri: Uri,
+        existingProducts: List<Product>
+    ): Result<List<StockMovement>> = runCatching {
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        val parsed = ReportExcelCodec.parseStockMovements(rawRows, existingProducts)
+        if (parsed.isEmpty()) throw IllegalStateException("Tidak ada baris riwayat stok valid yang ditemukan.")
+        parsed
+    }
+
+    fun importProductExpiryFromUri(
+        context: Context,
+        uri: Uri,
+        existingProducts: List<Product>
+    ): Result<List<Product>> = runCatching {
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        val parsed = ReportExcelCodec.parseProductExpiryUpdates(rawRows, existingProducts)
+        if (parsed.isEmpty()) throw IllegalStateException("Tidak ada baris masa berlaku produk valid yang ditemukan.")
+        parsed
+    }
+
+    fun importCashFlowsFromUri(context: Context, uri: Uri): Result<List<CashFlowRecord>> = runCatching {
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        val parsed = ReportExcelCodec.parseCashFlows(rawRows)
+        if (parsed.isEmpty()) throw IllegalStateException("Tidak ada baris arus kas valid yang ditemukan.")
+        parsed
+    }
+
+    fun importShiftClosingsFromUri(context: Context, uri: Uri): Result<List<ShiftClosingRecord>> = runCatching {
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        val parsed = ReportExcelCodec.parseShiftClosings(rawRows)
+        if (parsed.isEmpty()) throw IllegalStateException("Tidak ada baris tutup kasir valid yang ditemukan.")
+        parsed
+    }
+
+    fun importFinancialTotalFromUri(context: Context, uri: Uri): Result<FinancialTotalImportBundle> = runCatching {
+        val rawRows = readTabularRowsFromUri(context, uri).getOrThrow()
+        val parsed = ReportExcelCodec.parseFinancialTotalBundle(rawRows)
+        if (parsed.transactions.isEmpty() && parsed.cashFlows.isEmpty()) {
+            throw IllegalStateException("Tidak ada baris Penjualan atau Arus Kas valid yang ditemukan.")
+        }
+        parsed
+    }
+
+    fun readTabularRowsFromUri(context: Context, uri: Uri): Result<List<List<String>>> = runCatching {
+        val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
         val fileName = uri.lastPathSegment.orEmpty().lowercase()
         val rawRows = if (mime.contains("csv") || mime.contains("text") || fileName.endsWith(".csv")) {
             readCsvRows(context, uri)
         } else {
-            readXlsxRows(context, uri)
-        }
-
-        if (rawRows.isEmpty()) throw IllegalStateException("File kosong atau format tidak terbaca.")
-
-        val startIdx = if (rawRows.first().any {
-                it.contains("nama", ignoreCase = true) || it.contains("produk", ignoreCase = true)
+            try {
+                readXlsxRows(context, uri)
+            } catch (xlsxErr: Exception) {
+                // Fallback to CSV if user renamed a CSV file or picked generic document mime
+                val fallback = runCatching { readCsvRows(context, uri) }.getOrDefault(emptyList())
+                if (fallback.isNotEmpty()) fallback else throw xlsxErr
             }
-        ) 1 else 0
-
-        val parsed = rawRows.drop(startIdx).mapNotNull { row ->
-            val nama = row.getOrNull(1)?.trim().orEmpty()
-            if (nama.isBlank()) return@mapNotNull null
-            val barcode = row.getOrNull(0)?.trim().orEmpty().ifBlank { Formatters.generateBarcodeNumber() }
-            val kategori = row.getOrNull(2)?.trim().orEmpty().ifBlank { "Umum" }
-            val hargaBeli = row.getOrNull(3)?.filter { it.isDigit() }?.toLongOrNull() ?: 0L
-            val hargaJual = row.getOrNull(4)?.filter { it.isDigit() }?.toLongOrNull() ?: 0L
-            val stok = row.getOrNull(5)?.filter { it.isDigit() }?.toIntOrNull() ?: 0
-            val satuan = row.getOrNull(6)?.trim().orEmpty().ifBlank { "pcs" }
-            Product(
-                id = Formatters.generateId("PRD"),
-                kodeBarcode = barcode,
-                namaProduk = nama,
-                kategori = kategori,
-                hargaBeli = hargaBeli,
-                hargaJual = hargaJual,
-                stok = stok,
-                satuan = satuan,
-                fotoUrl = ""
-            )
         }
-
-        if (parsed.isEmpty()) throw IllegalStateException("Tidak ada baris produk valid yang ditemukan.")
-        parsed
+        if (rawRows.isEmpty()) throw IllegalStateException("File kosong atau format tidak terbaca.")
+        rawRows
     }
 
     private fun readCsvRows(context: Context, uri: Uri): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         context.contentResolver.openInputStream(uri)?.use { stream ->
-            BufferedReader(InputStreamReader(stream)).useLines { lines ->
-                lines.forEach { line ->
+            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
+                lines.forEachIndexed { idx, rawLine ->
+                    val line = if (idx == 0) rawLine.removePrefix("\uFEFF") else rawLine
                     if (line.isNotBlank()) {
-                        val delimiter = if (line.contains(';')) ';' else ','
-                        rows.add(line.split(delimiter).map { it.trim().removeSurrounding("\"") })
+                        val delimiter = if (line.count { it == ';' } > line.count { it == ',' }) ';' else ','
+                        rows.add(parseDelimitedCsvLine(line, delimiter))
                     }
                 }
             }
         }
         return rows
+    }
+
+    private fun parseDelimitedCsvLine(line: String, delimiter: Char): List<String> {
+        val cells = mutableListOf<String>()
+        val sb = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            when {
+                ch == '"' -> {
+                    if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                        sb.append('"')
+                        i++
+                    } else {
+                        inQuotes = !inQuotes
+                    }
+                }
+                ch == delimiter && !inQuotes -> {
+                    cells.add(sb.toString().trim())
+                    sb.clear()
+                }
+                else -> sb.append(ch)
+            }
+            i++
+        }
+        cells.add(sb.toString().trim())
+        return cells
     }
 
     private fun readXlsxRows(context: Context, uri: Uri): List<List<String>> {

@@ -1,9 +1,11 @@
 package com.example.data.remote
 
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -66,6 +68,9 @@ object SupabaseSyncClient {
             total_transaksi INTEGER NOT NULL DEFAULT 0,
             total_belanja BIGINT NOT NULL DEFAULT 0,
             total_hutang BIGINT NOT NULL DEFAULT 0,
+            loyalty_points INTEGER NOT NULL DEFAULT 0,
+            credit_balance BIGINT NOT NULL DEFAULT 0,
+            tier_override TEXT NOT NULL DEFAULT '',
             updated_at_ms BIGINT NOT NULL DEFAULT 0
         );
 
@@ -80,6 +85,7 @@ object SupabaseSyncClient {
             stok INTEGER NOT NULL DEFAULT 0,
             satuan TEXT NOT NULL DEFAULT 'pcs',
             foto_url TEXT NOT NULL DEFAULT '',
+            expired_date TEXT NOT NULL DEFAULT '',
             updated_at_ms BIGINT NOT NULL DEFAULT 0
         );
 
@@ -205,6 +211,66 @@ object SupabaseSyncClient {
             created_at_ms BIGINT NOT NULL DEFAULT 0
         );
 
+        -- 12. Tabel Tutup Kasir (Rekap Shift)
+        CREATE TABLE IF NOT EXISTS public.tutup_kasir (
+            id TEXT PRIMARY KEY,
+            tanggal TEXT NOT NULL DEFAULT '',
+            waktu TEXT NOT NULL DEFAULT '',
+            kasir TEXT NOT NULL DEFAULT '',
+            modal_awal BIGINT NOT NULL DEFAULT 0,
+            penjualan_tunai BIGINT NOT NULL DEFAULT 0,
+            penjualan_non_tunai BIGINT NOT NULL DEFAULT 0,
+            kas_masuk_tunai BIGINT NOT NULL DEFAULT 0,
+            kas_keluar_tunai BIGINT NOT NULL DEFAULT 0,
+            kas_seharusnya BIGINT NOT NULL DEFAULT 0,
+            kas_fisik BIGINT NOT NULL DEFAULT 0,
+            selisih BIGINT NOT NULL DEFAULT 0,
+            total_transaksi INTEGER NOT NULL DEFAULT 0,
+            catatan TEXT NOT NULL DEFAULT '',
+            created_at_ms BIGINT NOT NULL DEFAULT 0
+        );
+
+        -- 13. Tabel Voucher & Promo Loyalty
+        CREATE TABLE IF NOT EXISTS public.promo_vouchers (
+            id TEXT PRIMARY KEY,
+            code TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL DEFAULT '',
+            discount_type TEXT NOT NULL DEFAULT 'PERCENT',
+            discount_value BIGINT NOT NULL DEFAULT 0,
+            min_purchase BIGINT NOT NULL DEFAULT 0,
+            max_discount BIGINT NOT NULL DEFAULT 0,
+            quota INTEGER NOT NULL DEFAULT 0,
+            used_count INTEGER NOT NULL DEFAULT 0,
+            expiry_date TEXT NOT NULL DEFAULT '',
+            min_tier TEXT NOT NULL DEFAULT 'REGULER',
+            active BOOLEAN NOT NULL DEFAULT TRUE,
+            updated_at_ms BIGINT NOT NULL DEFAULT 0
+        );
+
+        -- 14. Tabel Retur Penjualan & Penyesuaian Nota
+        CREATE TABLE IF NOT EXISTS public.sales_returns (
+            id TEXT PRIMARY KEY,
+            transaction_id TEXT NOT NULL DEFAULT '',
+            customer_id TEXT,
+            customer_name TEXT NOT NULL DEFAULT '',
+            customer_phone TEXT NOT NULL DEFAULT '',
+            tanggal TEXT NOT NULL DEFAULT '',
+            waktu TEXT NOT NULL DEFAULT '',
+            kasir TEXT NOT NULL DEFAULT '',
+            resolution_mode TEXT NOT NULL DEFAULT 'REFUND_CASH',
+            payment_method TEXT NOT NULL DEFAULT 'Tunai',
+            alasan TEXT NOT NULL DEFAULT '',
+            catatan TEXT NOT NULL DEFAULT '',
+            returned_items_json TEXT NOT NULL DEFAULT '[]',
+            exchange_items_json TEXT NOT NULL DEFAULT '[]',
+            total_return_value BIGINT NOT NULL DEFAULT 0,
+            total_exchange_value BIGINT NOT NULL DEFAULT 0,
+            net_adjustment_amount BIGINT NOT NULL DEFAULT 0,
+            stock_restored_count INTEGER NOT NULL DEFAULT 0,
+            created_at_ms BIGINT NOT NULL DEFAULT 0,
+            updated_at_ms BIGINT NOT NULL DEFAULT 0
+        );
+
         -- Aktifkan RLS & Buka Akses Anon Key Aplikasi POS
         ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
@@ -217,6 +283,9 @@ object SupabaseSyncClient {
         ALTER TABLE public.stock_opname ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.product_discounts ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.tutup_kasir ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.promo_vouchers ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.sales_returns ENABLE ROW LEVEL SECURITY;
 
         DO $$
         DECLARE tbl TEXT;
@@ -224,7 +293,8 @@ object SupabaseSyncClient {
             FOREACH tbl IN ARRAY ARRAY[
                 'users','customers','products','transactions','cash_flows',
                 'store_settings','suppliers','stock_movements','stock_opname',
-                'product_discounts','activity_logs'
+                'product_discounts','activity_logs','tutup_kasir',
+                'promo_vouchers','sales_returns'
             ] LOOP
                 EXECUTE format('DROP POLICY IF EXISTS "kasir_ku_allow_all" ON public.%I;', tbl);
                 EXECUTE format('CREATE POLICY "kasir_ku_allow_all" ON public.%I FOR ALL USING (true) WITH CHECK (true);', tbl);
@@ -232,7 +302,11 @@ object SupabaseSyncClient {
         END $$;
 
         -- Migrasi kolom tambahan jika tabel versi lama sudah ada
+        ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS loyalty_points INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS credit_balance BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS tier_override TEXT NOT NULL DEFAULT '';
         ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE public.products ADD COLUMN IF NOT EXISTS expired_date TEXT NOT NULL DEFAULT '';
         ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS customer_id TEXT;
         ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS updated_at_ms BIGINT NOT NULL DEFAULT 0;
@@ -275,10 +349,59 @@ object SupabaseSyncClient {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(25, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
+    }
+
+    private fun executeWithRetry(request: Request, maxRetries: Int = 2): Response {
+        var attempt = 0
+        var lastErr: IOException? = null
+        while (attempt <= maxRetries) {
+            try {
+                val resp = client.newCall(request).execute()
+                if ((resp.code in 500..504 || resp.code == 429) && attempt < maxRetries) {
+                    resp.close()
+                    Thread.sleep(if (attempt == 0) 250L else 650L)
+                    attempt++
+                    continue
+                }
+                return resp
+            } catch (e: IOException) {
+                lastErr = e
+                if (attempt >= maxRetries) throw e
+                runCatching { Thread.sleep(if (attempt == 0) 250L else 650L) }
+                attempt++
+            }
+        }
+        throw lastErr ?: IOException("Koneksi gagal setelah percobaan ulang.")
+    }
+
+    fun pingProject(baseUrl: String, anonKey: String): Long {
+        val url = baseUrl.trim().trimEnd('/')
+        if (!url.startsWith("https://")) {
+            throw IllegalStateException("URL Supabase harus diawali https://")
+        }
+        val cleanKey = normalizeAnonKey(anonKey)
+        if (cleanKey.isBlank() || isManagementToken(cleanKey)) {
+            throw IllegalStateException("Anon Key Supabase belum dikonfigurasi.")
+        }
+        val startMs = System.currentTimeMillis()
+        val req = Request.Builder()
+            .url("$url/rest/v1/store_settings?select=id&limit=1")
+            .addSupabaseAuthHeaders(cleanKey)
+            .get()
+            .build()
+        executeWithRetry(req, maxRetries = 1).use { resp ->
+            if (!resp.isSuccessful) {
+                val body = resp.body?.string().orEmpty()
+                throw buildReadableSupabaseError(resp.code, "store_settings", body)
+            }
+        }
+        return (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -563,7 +686,7 @@ object SupabaseSyncClient {
                 .addSupabaseAuthHeaders(anonKey)
                 .get()
                 .build()
-            client.newCall(req).execute().use { resp ->
+            executeWithRetry(req).use { resp ->
                 if (!resp.isSuccessful) {
                     val body = resp.body?.string().orEmpty()
                     throw buildReadableSupabaseError(resp.code, table, body)
@@ -579,7 +702,7 @@ object SupabaseSyncClient {
             .addSupabaseAuthHeaders(anonKey)
             .get()
             .build()
-        client.newCall(req).execute().use { resp ->
+        executeWithRetry(req).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 throw buildReadableSupabaseError(resp.code, table, body)
@@ -610,7 +733,7 @@ object SupabaseSyncClient {
                 .addHeader("Prefer", "resolution=merge-duplicates,return=minimal")
                 .post(currentPayload.toString().toRequestBody(jsonMediaType))
                 .build()
-            client.newCall(req).execute().use { resp ->
+            executeWithRetry(req).use { resp ->
                 if (resp.isSuccessful) return
                 val body = resp.body?.string().orEmpty()
                 if (resp.code == 400 || resp.code == 404) {
@@ -653,7 +776,7 @@ object SupabaseSyncClient {
             .addHeader("Prefer", "return=minimal")
             .delete()
             .build()
-        client.newCall(req).execute().use { resp ->
+        executeWithRetry(req).use { resp ->
             if (!resp.isSuccessful) {
                 val body = resp.body?.string().orEmpty()
                 throw buildReadableSupabaseError(resp.code, table, body)
@@ -674,7 +797,7 @@ object SupabaseSyncClient {
             .addHeader("Prefer", "return=minimal")
             .delete()
             .build()
-        client.newCall(req).execute().use { resp ->
+        executeWithRetry(req).use { resp ->
             if (!resp.isSuccessful) {
                 val body = resp.body?.string().orEmpty()
                 throw buildReadableSupabaseError(resp.code, table, body)

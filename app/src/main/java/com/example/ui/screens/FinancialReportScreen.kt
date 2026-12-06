@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.components.ReportExcelActionBar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueContainer
@@ -66,9 +67,10 @@ import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.viewmodel.KasirViewModel
-import com.example.util.ExcelManager
 import com.example.util.Formatters
 import com.example.util.PdfExporter
+import com.example.util.ReportExcelCodec
+import com.example.util.ReportExcelType
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -233,62 +235,40 @@ fun FinancialReportScreen(viewModel: KasirViewModel) {
                     }
                 }
 
-                // Export Buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // Export PDF & Excel (Template / Ekspor / Impor)
+                Button(
+                    onClick = {
+                        val pdf = PdfExporter.exportFinancialReportPdf(
+                            context = context,
+                            storeName = storeSettings.namaWarung,
+                            periodLabel = periodLabel,
+                            summary = summary,
+                            transactions = filteredTransactions,
+                            cashFlows = filteredCashFlows
+                        )
+                        PdfExporter.shareOrOpenFile(
+                            context,
+                            pdf,
+                            "application/pdf",
+                            "Export Laporan Keuangan PDF"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("report_export_pdf_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
                 ) {
-                    Button(
-                        onClick = {
-                            val pdf = PdfExporter.exportFinancialReportPdf(
-                                context = context,
-                                storeName = storeSettings.namaWarung,
-                                periodLabel = periodLabel,
-                                summary = summary,
-                                transactions = filteredTransactions,
-                                cashFlows = filteredCashFlows
-                            )
-                            PdfExporter.shareOrOpenFile(
-                                context,
-                                pdf,
-                                "application/pdf",
-                                "Export Laporan Keuangan PDF"
-                            )
-                        },
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("report_export_pdf_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                    ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export PDF")
-                    }
-                    Button(
-                        onClick = {
-                            val xlsx = ExcelManager.exportFinancialReportXlsx(
-                                context = context,
-                                storeName = storeSettings.namaWarung,
-                                periodLabel = periodLabel,
-                                summary = summary,
-                                transactions = filteredTransactions,
-                                cashFlows = filteredCashFlows
-                            )
-                            PdfExporter.shareOrOpenFile(
-                                context,
-                                xlsx,
-                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                "Export Laporan Keuangan Excel"
-                            )
-                        },
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("report_export_excel_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
-                    ) {
-                        Icon(Icons.Default.TableView, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export Excel")
-                    }
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export PDF Laporan Total")
                 }
+
+                ReportExcelActionBar(
+                    reportType = ReportExcelType.LAPORAN_TOTAL,
+                    viewModel = viewModel,
+                    onBuildExportRows = {
+                        ReportExcelCodec.buildFinancialTotalExportRows(filteredTransactions, filteredCashFlows)
+                    }
+                )
             }
         }
 

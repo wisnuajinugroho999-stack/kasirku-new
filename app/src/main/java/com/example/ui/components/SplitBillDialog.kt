@@ -120,7 +120,7 @@ fun SplitBillOrderDialog(
     isBusy: Boolean,
     storeSettings: StoreSettings = StoreSettings(),
     onDismiss: () -> Unit,
-    onConfirm: (input: SplitBillCalculationInput, customerName: String, customerPhone: String) -> Unit
+    onConfirm: (input: SplitBillCalculationInput, customerName: String, customerPhone: String, customerNote: String) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Pesanan, 1: Ringkasan, 2: Bayar
     var participantSeq by remember { mutableIntStateOf(2) }
@@ -163,30 +163,6 @@ fun SplitBillOrderDialog(
         )
     }
 
-    var orderDiscountText by remember { mutableStateOf("") }
-    var serviceFeeManuallyEdited by remember { mutableStateOf(false) }
-    var serviceFeeText by remember { mutableStateOf("") }
-    var taxPercentText by remember(storeSettings) {
-        mutableStateOf(
-            if (storeSettings.taxEnabled && storeSettings.taxPercent > 0.0) {
-                String.format(Locale.US, "%.2f", storeSettings.taxPercent).trimEnd('0').trimEnd('.')
-                    .ifBlank { "0" }
-            } else {
-                ""
-            }
-        )
-    }
-
-    LaunchedEffect(lines, orderDiscountText, storeSettings) {
-        if (!serviceFeeManuallyEdited) {
-            val sub = lines.sumOf { it.unitPrice * it.totalUnits.coerceAtLeast(0) }
-            val disc = (orderDiscountText.toLongOrNull() ?: 0L).coerceIn(0L, sub)
-            val net = (sub - disc).coerceAtLeast(0L)
-            val fee = storeSettings.computeServiceFee(net)
-            serviceFeeText = if (fee > 0L) fee.toString() else ""
-        }
-    }
-
     var paymentMode by remember { mutableStateOf(SplitPaymentMode.SINGLE) }
     var singlePaymentMethod by remember { mutableStateOf("Tunai") }
     var singlePaidText by remember { mutableStateOf("") }
@@ -194,6 +170,7 @@ fun SplitBillOrderDialog(
 
     var customerName by remember { mutableStateOf("") }
     var customerPhone by remember { mutableStateOf("") }
+    var customerNote by remember { mutableStateOf("") }
 
     var showProductPicker by remember { mutableStateOf(false) }
     var sharingTargetLine by remember { mutableStateOf<SplitOrderLine?>(null) }
@@ -214,9 +191,6 @@ fun SplitBillOrderDialog(
         paymentMode,
         singlePaymentMethod,
         singlePaidText,
-        orderDiscountText,
-        serviceFeeText,
-        taxPercentText,
         stockById
     ) {
         SplitBillCalculationInput(
@@ -225,9 +199,9 @@ fun SplitBillOrderDialog(
             paymentMode = paymentMode,
             singlePaymentMethod = singlePaymentMethod,
             singlePaidAmount = singlePaidText.toLongOrNull() ?: 0L,
-            orderDiscount = orderDiscountText.toLongOrNull() ?: 0L,
-            serviceFee = serviceFeeText.toLongOrNull() ?: 0L,
-            taxPercent = taxPercentText.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0,
+            orderDiscount = 0L,
+            serviceFee = 0L,
+            taxPercent = 0.0,
             productStockById = stockById
         )
     }
@@ -867,60 +841,6 @@ fun SplitBillOrderDialog(
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                // Order-level proportional Tax / Service / Discount
-                                Card(
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                                    border = BorderStroke(1.dp, SlateBorder)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Penyesuaian Proporsional (Opsional)",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = SlateTextPrimary
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedTextField(
-                                                value = orderDiscountText,
-                                                onValueChange = { raw -> orderDiscountText = raw.filter { it.isDigit() } },
-                                                label = { Text("Diskon Nota (Rp)") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f).testTag("split_order_discount_input"),
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
-                                            OutlinedTextField(
-                                                value = serviceFeeText,
-                                                onValueChange = { raw ->
-                                                    serviceFeeManuallyEdited = true
-                                                    serviceFeeText = raw.filter { it.isDigit() }
-                                                },
-                                                label = { Text("${storeSettings.serviceFeeName.ifBlank { "Layanan" }} (Rp)") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f).testTag("split_service_fee_input"),
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
-                                            OutlinedTextField(
-                                                value = taxPercentText,
-                                                onValueChange = { raw ->
-                                                    val filtered = raw.filter { it.isDigit() || it == '.' || it == ',' }
-                                                    taxPercentText = filtered
-                                                },
-                                                label = { Text("${storeSettings.taxName.ifBlank { "Pajak" }} (%)") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(0.75f).testTag("split_tax_percent_input"),
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
                                 // Per-Person Allocation Breakdown
                                 previewResult.allocations.forEach { alloc ->
                                     Card(
@@ -1054,6 +974,15 @@ fun SplitBillOrderDialog(
                                         shape = RoundedCornerShape(10.dp)
                                     )
                                 }
+                                OutlinedTextField(
+                                    value = customerNote,
+                                    onValueChange = { customerNote = it },
+                                    label = { Text("Keterangan (Opsional)") },
+                                    placeholder = { Text("Misal: Meja 4 / Bungkus terpisah") },
+                                    maxLines = 2,
+                                    modifier = Modifier.fillMaxWidth().testTag("split_customer_note_input"),
+                                    shape = RoundedCornerShape(10.dp)
+                                )
 
                                 // Payment Mode Selector
                                 Card(
@@ -1167,16 +1096,34 @@ fun SplitBillOrderDialog(
                                                 }
                                                 val paidVal = singlePaidText.toLongOrNull() ?: 0L
                                                 val isShort = paidVal < previewResult.grandTotal
-                                                Text(
-                                                    text = if (isShort) {
-                                                        "Kurang bayar: ${Formatters.rupiah(previewResult.grandTotal - paidVal)}"
-                                                    } else {
-                                                        "Kembalian: ${Formatters.rupiah((paidVal - previewResult.grandTotal).coerceAtLeast(0L))}"
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (isShort) DangerRed else SuccessGreen
-                                                )
+                                                val changeAmt = (paidVal - previewResult.grandTotal).coerceAtLeast(0L)
+                                                Surface(
+                                                    color = if (isShort) DangerRedContainer else SuccessGreenContainer,
+                                                    border = BorderStroke(1.5.dp, if (isShort) DangerRed else SuccessGreen),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    modifier = Modifier.fillMaxWidth().testTag("split_single_change_card")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = if (isShort) "KURANG BAYAR" else "KEMBALIAN",
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isShort) DangerRed else SuccessGreen
+                                                        )
+                                                        Text(
+                                                            text = Formatters.rupiah(if (isShort) (previewResult.grandTotal - paidVal) else changeAmt),
+                                                            style = MaterialTheme.typography.headlineSmall,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = if (isShort) DangerRed else SuccessGreen
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1267,16 +1214,33 @@ fun SplitBillOrderDialog(
                                                             }
                                                         }
                                                     }
-                                                    Text(
-                                                        text = if (isShort) {
-                                                            "Kurang: ${Formatters.rupiah(alloc.finalTotal - paidVal)}"
-                                                        } else {
-                                                            "Kembalian: ${Formatters.rupiah((paidVal - alloc.finalTotal).coerceAtLeast(0L))}"
-                                                        },
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (isShort) DangerRed else SuccessGreen
-                                                    )
+                                                    Surface(
+                                                        color = if (isShort) DangerRedContainer else SuccessGreenContainer,
+                                                        border = BorderStroke(1.2.dp, if (isShort) DangerRed else SuccessGreen),
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text(
+                                                                text = if (isShort) "KURANG BAYAR" else "KEMBALIAN",
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (isShort) DangerRed else SuccessGreen
+                                                            )
+                                                            Text(
+                                                                text = Formatters.rupiah(if (isShort) (alloc.finalTotal - paidVal) else (paidVal - alloc.finalTotal).coerceAtLeast(0L)),
+                                                                style = MaterialTheme.typography.titleLarge,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                color = if (isShort) DangerRed else SuccessGreen
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1337,7 +1301,7 @@ fun SplitBillOrderDialog(
                         } else {
                             Button(
                                 onClick = {
-                                    onConfirm(calculationInput, customerName.trim(), customerPhone.trim())
+                                    onConfirm(calculationInput, customerName.trim(), customerPhone.trim(), customerNote.trim())
                                 },
                                 enabled = fullValidationError == null && !isBusy,
                                 modifier = Modifier.weight(0.64f).height(48.dp).testTag("pos_split_confirm_button"),

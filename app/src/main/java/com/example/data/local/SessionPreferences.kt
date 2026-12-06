@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -12,7 +13,11 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.DashboardQuickMenu
 import com.example.domain.model.DevCodeConfig
+import com.example.domain.model.LoyaltyConfig
+import com.example.domain.model.ScannerMode
+import com.example.domain.model.ScannerSettings
 import com.example.domain.model.SessionState
+import com.example.domain.model.SupabaseKeepAliveStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -57,6 +62,36 @@ class SessionPreferences(private val context: Context) {
         val WEB_APP_URL = stringPreferencesKey("web_app_url")
         val PENDING_DELETED_DISCOUNTS = stringSetPreferencesKey("pending_deleted_discounts")
         val QUICK_ACCESS_MENU_IDS = stringPreferencesKey("quick_access_menu_ids")
+        val SAVED_OWNER_NAME = stringPreferencesKey("saved_owner_name")
+        val SAVED_OWNER_PHOTO = stringPreferencesKey("saved_owner_photo")
+        val SAVED_STORE_NAME = stringPreferencesKey("saved_store_name")
+        val SAVED_STORE_ADDRESS = stringPreferencesKey("saved_store_address")
+        val SAVED_STORE_PHONE = stringPreferencesKey("saved_store_phone")
+        val SAVED_STORE_NOTE = stringPreferencesKey("saved_store_note")
+        val PROFILE_SETUP_COMPLETED = booleanPreferencesKey("profile_setup_completed")
+        val LAST_KEEPALIVE_PING_MS = longPreferencesKey("last_keepalive_ping_ms")
+        val LAST_KEEPALIVE_SUCCESS = booleanPreferencesKey("last_keepalive_success")
+        val LAST_KEEPALIVE_MESSAGE = stringPreferencesKey("last_keepalive_message")
+        val SCANNER_MODE = stringPreferencesKey("scanner_mode")
+        val SCANNER_BEEP = booleanPreferencesKey("scanner_beep")
+        val SCANNER_VIBRATE = booleanPreferencesKey("scanner_vibrate")
+        val SCANNER_CONTINUOUS = booleanPreferencesKey("scanner_continuous")
+        val SCANNER_AUTO_HID = booleanPreferencesKey("scanner_auto_hid")
+        val PENDING_DELETED_VOUCHERS = stringSetPreferencesKey("pending_deleted_vouchers")
+        val PENDING_DELETED_RETURNS = stringSetPreferencesKey("pending_deleted_returns")
+        val LOYALTY_ENABLED = booleanPreferencesKey("loyalty_enabled")
+        val LOYALTY_EARN_STEP_RP = longPreferencesKey("loyalty_earn_step_rp")
+        val LOYALTY_POINTS_PER_STEP = intPreferencesKey("loyalty_points_per_step")
+        val LOYALTY_REDEEM_VALUE_RP = longPreferencesKey("loyalty_redeem_value_rp")
+        val LOYALTY_SILVER_MIN = longPreferencesKey("loyalty_silver_min")
+        val LOYALTY_GOLD_MIN = longPreferencesKey("loyalty_gold_min")
+        val LOYALTY_PLATINUM_MIN = longPreferencesKey("loyalty_platinum_min")
+        val LOYALTY_SILVER_MULT = doublePreferencesKey("loyalty_silver_mult")
+        val LOYALTY_GOLD_MULT = doublePreferencesKey("loyalty_gold_mult")
+        val LOYALTY_PLATINUM_MULT = doublePreferencesKey("loyalty_platinum_mult")
+        val LOYALTY_SILVER_DISC = intPreferencesKey("loyalty_silver_disc")
+        val LOYALTY_GOLD_DISC = intPreferencesKey("loyalty_gold_disc")
+        val LOYALTY_PLATINUM_DISC = intPreferencesKey("loyalty_platinum_disc")
     }
 
     companion object {
@@ -136,6 +171,52 @@ class SessionPreferences(private val context: Context) {
             generatedAtMs = generatedAt,
             expiresAtMs = expiresAt,
             setupYoutubeUrl = prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
+        )
+    }.distinctUntilChanged()
+
+    val profileSetupCompletedFlow: Flow<Boolean> = context.kasirDataStore.data.map { prefs ->
+        prefs[Keys.PROFILE_SETUP_COMPLETED] ?: false
+    }.distinctUntilChanged()
+
+    val savedOwnerProfileFlow: Flow<Pair<String, String>> = context.kasirDataStore.data.map { prefs ->
+        (prefs[Keys.SAVED_OWNER_NAME] ?: "") to (prefs[Keys.SAVED_OWNER_PHOTO] ?: "")
+    }.distinctUntilChanged()
+
+    val keepAliveStatusFlow: Flow<SupabaseKeepAliveStatus> = context.kasirDataStore.data.map { prefs ->
+        SupabaseKeepAliveStatus(
+            lastPingMs = prefs[Keys.LAST_KEEPALIVE_PING_MS] ?: 0L,
+            lastSuccess = prefs[Keys.LAST_KEEPALIVE_SUCCESS],
+            lastMessage = prefs[Keys.LAST_KEEPALIVE_MESSAGE] ?: ""
+        )
+    }.distinctUntilChanged()
+
+    val scannerSettingsFlow: Flow<ScannerSettings> = context.kasirDataStore.data.map { prefs ->
+        val rawMode = prefs[Keys.SCANNER_MODE].orEmpty()
+        val parsedMode = ScannerMode.entries.firstOrNull { it.name == rawMode } ?: ScannerMode.ALL
+        ScannerSettings(
+            mode = parsedMode,
+            beepSound = prefs[Keys.SCANNER_BEEP] ?: true,
+            vibrateFeedback = prefs[Keys.SCANNER_VIBRATE] ?: true,
+            continuousScan = prefs[Keys.SCANNER_CONTINUOUS] ?: false,
+            autoSubmitHid = prefs[Keys.SCANNER_AUTO_HID] ?: true
+        )
+    }.distinctUntilChanged()
+
+    val loyaltyConfigFlow: Flow<LoyaltyConfig> = context.kasirDataStore.data.map { prefs ->
+        LoyaltyConfig(
+            enabled = prefs[Keys.LOYALTY_ENABLED] ?: true,
+            earnStepRp = (prefs[Keys.LOYALTY_EARN_STEP_RP] ?: 10_000L).coerceAtLeast(100L),
+            pointsPerStep = (prefs[Keys.LOYALTY_POINTS_PER_STEP] ?: 1).coerceAtLeast(1),
+            redeemValuePerPointRp = (prefs[Keys.LOYALTY_REDEEM_VALUE_RP] ?: 100L).coerceAtLeast(1L),
+            silverMinSpendRp = (prefs[Keys.LOYALTY_SILVER_MIN] ?: 500_000L).coerceAtLeast(1L),
+            goldMinSpendRp = (prefs[Keys.LOYALTY_GOLD_MIN] ?: 2_000_000L).coerceAtLeast(1L),
+            platinumMinSpendRp = (prefs[Keys.LOYALTY_PLATINUM_MIN] ?: 5_000_000L).coerceAtLeast(1L),
+            silverMultiplier = (prefs[Keys.LOYALTY_SILVER_MULT] ?: 1.25).coerceAtLeast(1.0),
+            goldMultiplier = (prefs[Keys.LOYALTY_GOLD_MULT] ?: 1.5).coerceAtLeast(1.0),
+            platinumMultiplier = (prefs[Keys.LOYALTY_PLATINUM_MULT] ?: 2.0).coerceAtLeast(1.0),
+            silverDiscountPercent = (prefs[Keys.LOYALTY_SILVER_DISC] ?: 2).coerceIn(0, 50),
+            goldDiscountPercent = (prefs[Keys.LOYALTY_GOLD_DISC] ?: 5).coerceIn(0, 50),
+            platinumDiscountPercent = (prefs[Keys.LOYALTY_PLATINUM_DISC] ?: 10).coerceIn(0, 50)
         )
     }.distinctUntilChanged()
 
@@ -588,6 +669,144 @@ class SessionPreferences(private val context: Context) {
             prefs[Keys.PENDING_DELETED_CASH_FLOWS].orEmpty().size +
             prefs[Keys.PENDING_DELETED_SUPPLIERS].orEmpty().size +
             prefs[Keys.PENDING_DELETED_DISCOUNTS].orEmpty().size +
+            prefs[Keys.PENDING_DELETED_VOUCHERS].orEmpty().size +
+            prefs[Keys.PENDING_DELETED_RETURNS].orEmpty().size +
             (if (prefs[Keys.PENDING_RESET_SALDO] == true) 1 else 0)
     }
+
+    suspend fun saveOwnerProfileBackup(name: String, photoUrl: String = "") {
+        val cleanName = name.trim()
+        context.kasirDataStore.edit { prefs ->
+            if (cleanName.isNotBlank() && !cleanName.equals("Owner", ignoreCase = true) && !cleanName.equals("Owner Demo", ignoreCase = true)) {
+                prefs[Keys.SAVED_OWNER_NAME] = cleanName
+            }
+            if (photoUrl.isNotBlank()) {
+                prefs[Keys.SAVED_OWNER_PHOTO] = photoUrl.trim()
+            }
+        }
+    }
+
+    suspend fun getSavedOwnerProfileBackup(): Pair<String, String> {
+        val prefs = context.kasirDataStore.data.first()
+        return (prefs[Keys.SAVED_OWNER_NAME] ?: "") to (prefs[Keys.SAVED_OWNER_PHOTO] ?: "")
+    }
+
+    suspend fun saveStoreProfileBackup(namaWarung: String, alamat: String, noTelepon: String, catatanStruk: String) {
+        context.kasirDataStore.edit { prefs ->
+            if (namaWarung.isNotBlank()) prefs[Keys.SAVED_STORE_NAME] = namaWarung.trim()
+            prefs[Keys.SAVED_STORE_ADDRESS] = alamat.trim()
+            prefs[Keys.SAVED_STORE_PHONE] = noTelepon.trim()
+            if (catatanStruk.isNotBlank()) prefs[Keys.SAVED_STORE_NOTE] = catatanStruk.trim()
+        }
+    }
+
+    suspend fun getSavedStoreProfileBackup(): StoreProfileBackup {
+        val prefs = context.kasirDataStore.data.first()
+        return StoreProfileBackup(
+            namaWarung = prefs[Keys.SAVED_STORE_NAME] ?: "",
+            alamat = prefs[Keys.SAVED_STORE_ADDRESS] ?: "",
+            noTelepon = prefs[Keys.SAVED_STORE_PHONE] ?: "",
+            catatanStruk = prefs[Keys.SAVED_STORE_NOTE] ?: ""
+        )
+    }
+
+    suspend fun setProfileSetupCompleted(completed: Boolean) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.PROFILE_SETUP_COMPLETED] = completed
+        }
+    }
+
+    suspend fun isProfileSetupCompleted(): Boolean =
+        context.kasirDataStore.data.first()[Keys.PROFILE_SETUP_COMPLETED] ?: false
+
+    suspend fun recordKeepAlivePing(timestampMs: Long, success: Boolean, message: String) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.LAST_KEEPALIVE_PING_MS] = timestampMs
+            prefs[Keys.LAST_KEEPALIVE_SUCCESS] = success
+            prefs[Keys.LAST_KEEPALIVE_MESSAGE] = message
+        }
+    }
+
+    suspend fun saveScannerSettings(settings: ScannerSettings) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.SCANNER_MODE] = settings.mode.name
+            prefs[Keys.SCANNER_BEEP] = settings.beepSound
+            prefs[Keys.SCANNER_VIBRATE] = settings.vibrateFeedback
+            prefs[Keys.SCANNER_CONTINUOUS] = settings.continuousScan
+            prefs[Keys.SCANNER_AUTO_HID] = settings.autoSubmitHid
+        }
+    }
+
+    suspend fun saveLoyaltyConfig(config: LoyaltyConfig) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.LOYALTY_ENABLED] = config.enabled
+            prefs[Keys.LOYALTY_EARN_STEP_RP] = config.earnStepRp.coerceAtLeast(100L)
+            prefs[Keys.LOYALTY_POINTS_PER_STEP] = config.pointsPerStep.coerceAtLeast(1)
+            prefs[Keys.LOYALTY_REDEEM_VALUE_RP] = config.redeemValuePerPointRp.coerceAtLeast(1L)
+            prefs[Keys.LOYALTY_SILVER_MIN] = config.silverMinSpendRp.coerceAtLeast(1L)
+            prefs[Keys.LOYALTY_GOLD_MIN] = config.goldMinSpendRp.coerceAtLeast(config.silverMinSpendRp + 1L)
+            prefs[Keys.LOYALTY_PLATINUM_MIN] = config.platinumMinSpendRp.coerceAtLeast(config.goldMinSpendRp + 1L)
+            prefs[Keys.LOYALTY_SILVER_MULT] = config.silverMultiplier.coerceAtLeast(1.0)
+            prefs[Keys.LOYALTY_GOLD_MULT] = config.goldMultiplier.coerceAtLeast(1.0)
+            prefs[Keys.LOYALTY_PLATINUM_MULT] = config.platinumMultiplier.coerceAtLeast(1.0)
+            prefs[Keys.LOYALTY_SILVER_DISC] = config.silverDiscountPercent.coerceIn(0, 50)
+            prefs[Keys.LOYALTY_GOLD_DISC] = config.goldDiscountPercent.coerceIn(0, 50)
+            prefs[Keys.LOYALTY_PLATINUM_DISC] = config.platinumDiscountPercent.coerceIn(0, 50)
+        }
+    }
+
+    suspend fun addPendingDeletedVoucher(id: String) {
+        context.kasirDataStore.edit { prefs ->
+            val current = prefs[Keys.PENDING_DELETED_VOUCHERS].orEmpty().toMutableSet()
+            current.add(id)
+            prefs[Keys.PENDING_DELETED_VOUCHERS] = current
+        }
+    }
+
+    suspend fun getPendingDeletedVouchers(): Set<String> =
+        context.kasirDataStore.data.first()[Keys.PENDING_DELETED_VOUCHERS].orEmpty()
+
+    suspend fun clearPendingDeletedVouchers() {
+        context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_VOUCHERS) }
+    }
+
+    suspend fun removePendingDeletedVouchers(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_VOUCHERS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_VOUCHERS)
+            else prefs[Keys.PENDING_DELETED_VOUCHERS] = remaining
+        }
+    }
+
+    suspend fun addPendingDeletedReturn(id: String) {
+        context.kasirDataStore.edit { prefs ->
+            val current = prefs[Keys.PENDING_DELETED_RETURNS].orEmpty().toMutableSet()
+            current.add(id)
+            prefs[Keys.PENDING_DELETED_RETURNS] = current
+        }
+    }
+
+    suspend fun getPendingDeletedReturns(): Set<String> =
+        context.kasirDataStore.data.first()[Keys.PENDING_DELETED_RETURNS].orEmpty()
+
+    suspend fun clearPendingDeletedReturns() {
+        context.kasirDataStore.edit { prefs -> prefs.remove(Keys.PENDING_DELETED_RETURNS) }
+    }
+
+    suspend fun removePendingDeletedReturns(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.kasirDataStore.edit { prefs ->
+            val remaining = prefs[Keys.PENDING_DELETED_RETURNS].orEmpty() - ids.toSet()
+            if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_RETURNS)
+            else prefs[Keys.PENDING_DELETED_RETURNS] = remaining
+        }
+    }
 }
+
+data class StoreProfileBackup(
+    val namaWarung: String = "",
+    val alamat: String = "",
+    val noTelepon: String = "",
+    val catatanStruk: String = ""
+)

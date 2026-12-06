@@ -12,6 +12,10 @@ import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.Customer
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
+import com.example.domain.model.PromoVoucher
+import com.example.domain.model.ReturnResolutionMode
+import com.example.domain.model.SalesReturnRecord
+import com.example.domain.model.ShiftClosingRecord
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StockOpnameRecord
 import com.example.domain.model.StoreSettings
@@ -55,6 +59,9 @@ data class CustomerEntity(
     val totalTransaksi: Int = 0,
     val totalBelanja: Long = 0L,
     val totalHutang: Long = 0L,
+    val loyaltyPoints: Int = 0,
+    val creditBalance: Long = 0L,
+    val tierOverride: String = "",
     val updatedAtMs: Long = System.currentTimeMillis(),
     val pendingSync: Boolean = false
 ) {
@@ -67,6 +74,9 @@ data class CustomerEntity(
         totalTransaksi = totalTransaksi,
         totalBelanja = totalBelanja,
         totalHutang = totalHutang,
+        loyaltyPoints = loyaltyPoints,
+        creditBalance = creditBalance,
+        tierOverride = tierOverride,
         updatedAtMs = updatedAtMs,
         pendingSync = pendingSync
     )
@@ -81,6 +91,9 @@ data class CustomerEntity(
             totalTransaksi = c.totalTransaksi,
             totalBelanja = c.totalBelanja,
             totalHutang = c.totalHutang,
+            loyaltyPoints = c.loyaltyPoints,
+            creditBalance = c.creditBalance,
+            tierOverride = c.tierOverride,
             updatedAtMs = System.currentTimeMillis(),
             pendingSync = pendingSync
         )
@@ -104,11 +117,12 @@ data class ProductEntity(
     val stok: Int,
     val satuan: String,
     val fotoUrl: String,
+    val expiredDate: String = "",
     val updatedAtMs: Long = System.currentTimeMillis(),
     val pendingSync: Boolean = false
 ) {
     fun toDomain() = Product(
-        id, kodeBarcode, namaProduk, kategori, hargaBeli, hargaJual, stok, satuan, fotoUrl
+        id, kodeBarcode, namaProduk, kategori, hargaBeli, hargaJual, stok, satuan, fotoUrl, expiredDate
     )
 
     companion object {
@@ -122,6 +136,7 @@ data class ProductEntity(
             stok = p.stok,
             satuan = p.satuan,
             fotoUrl = p.fotoUrl,
+            expiredDate = p.expiredDate,
             updatedAtMs = System.currentTimeMillis(),
             pendingSync = pendingSync
         )
@@ -592,4 +607,201 @@ data class ActivityLogEntity(
     }
 }
 
+@Entity(
+    tableName = "tutup_kasir",
+    indices = [Index(value = ["tanggal"])]
+)
+data class TutupKasirEntity(
+    @PrimaryKey val id: String,
+    val tanggal: String,
+    val waktu: String,
+    val kasir: String,
+    val modalAwal: Long = 0L,
+    val penjualanTunai: Long = 0L,
+    val penjualanNonTunai: Long = 0L,
+    val kasMasukTunai: Long = 0L,
+    val kasKeluarTunai: Long = 0L,
+    val kasSeharusnya: Long = 0L,
+    val kasFisik: Long = 0L,
+    val selisih: Long = 0L,
+    val totalTransaksi: Int = 0,
+    val catatan: String = "",
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val pendingSync: Boolean = false
+) {
+    fun toDomain() = ShiftClosingRecord(
+        id = id,
+        tanggal = tanggal,
+        waktu = waktu,
+        kasir = kasir,
+        modalAwal = modalAwal,
+        penjualanTunai = penjualanTunai,
+        penjualanNonTunai = penjualanNonTunai,
+        kasMasukTunai = kasMasukTunai,
+        kasKeluarTunai = kasKeluarTunai,
+        kasSeharusnya = kasSeharusnya,
+        kasFisik = kasFisik,
+        selisih = selisih,
+        totalTransaksi = totalTransaksi,
+        catatan = catatan,
+        createdAtMs = createdAtMs
+    )
+
+    companion object {
+        fun fromDomain(r: ShiftClosingRecord, pendingSync: Boolean = false) = TutupKasirEntity(
+            id = r.id,
+            tanggal = r.tanggal,
+            waktu = r.waktu,
+            kasir = r.kasir,
+            modalAwal = r.modalAwal,
+            penjualanTunai = r.penjualanTunai,
+            penjualanNonTunai = r.penjualanNonTunai,
+            kasMasukTunai = r.kasMasukTunai,
+            kasKeluarTunai = r.kasKeluarTunai,
+            kasSeharusnya = r.kasSeharusnya,
+            kasFisik = r.kasFisik,
+            selisih = r.selisih,
+            totalTransaksi = r.totalTransaksi,
+            catatan = r.catatan,
+            createdAtMs = r.createdAtMs,
+            pendingSync = pendingSync
+        )
+    }
+}
+
+@Entity(
+    tableName = "promo_vouchers",
+    indices = [Index(value = ["code"])]
+)
+data class PromoVoucherEntity(
+    @PrimaryKey val id: String,
+    val code: String,
+    val name: String,
+    val discountType: String = PromoVoucher.TYPE_PERCENT,
+    val discountValue: Long = 0L,
+    val minPurchase: Long = 0L,
+    val maxDiscount: Long = 0L,
+    val quota: Int = 0,
+    val usedCount: Int = 0,
+    val expiryDate: String = "",
+    val minTier: String = "REGULER",
+    val active: Boolean = true,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val pendingSync: Boolean = false
+) {
+    fun toDomain() = PromoVoucher(
+        id = id,
+        code = code,
+        name = name,
+        discountType = discountType,
+        discountValue = discountValue,
+        minPurchase = minPurchase,
+        maxDiscount = maxDiscount,
+        quota = quota,
+        usedCount = usedCount,
+        expiryDate = expiryDate,
+        minTier = minTier,
+        active = active,
+        updatedAtMs = updatedAtMs
+    )
+
+    companion object {
+        fun fromDomain(v: PromoVoucher, pendingSync: Boolean = false) = PromoVoucherEntity(
+            id = v.id,
+            code = v.normalizedCode,
+            name = v.name,
+            discountType = v.discountType,
+            discountValue = v.discountValue,
+            minPurchase = v.minPurchase,
+            maxDiscount = v.maxDiscount,
+            quota = v.quota,
+            usedCount = v.usedCount,
+            expiryDate = v.expiryDate,
+            minTier = v.minTier,
+            active = v.active,
+            updatedAtMs = v.updatedAtMs,
+            pendingSync = pendingSync
+        )
+    }
+}
+
+@Entity(
+    tableName = "sales_returns",
+    indices = [
+        Index(value = ["transactionId"]),
+        Index(value = ["tanggal"])
+    ]
+)
+data class SalesReturnEntity(
+    @PrimaryKey val id: String,
+    val transactionId: String,
+    val customerId: String? = null,
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val tanggal: String,
+    val waktu: String,
+    val kasir: String,
+    val resolutionMode: String = ReturnResolutionMode.REFUND_CASH.name,
+    val paymentMethod: String = "Tunai",
+    val alasan: String = "",
+    val catatan: String = "",
+    val returnedItemsJson: String = "[]",
+    val exchangeItemsJson: String = "[]",
+    val totalReturnValue: Long = 0L,
+    val totalExchangeValue: Long = 0L,
+    val netAdjustmentAmount: Long = 0L,
+    val stockRestoredCount: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val pendingSync: Boolean = false
+) {
+    fun toDomain() = SalesReturnRecord(
+        id = id,
+        transactionId = transactionId,
+        customerId = customerId,
+        customerName = customerName,
+        customerPhone = customerPhone,
+        tanggal = tanggal,
+        waktu = waktu,
+        kasir = kasir,
+        resolutionMode = resolutionMode,
+        paymentMethod = paymentMethod,
+        alasan = alasan,
+        catatan = catatan,
+        returnedItemsJson = returnedItemsJson,
+        exchangeItemsJson = exchangeItemsJson,
+        totalReturnValue = totalReturnValue,
+        totalExchangeValue = totalExchangeValue,
+        netAdjustmentAmount = netAdjustmentAmount,
+        stockRestoredCount = stockRestoredCount,
+        createdAtMs = createdAtMs,
+        updatedAtMs = updatedAtMs
+    )
+
+    companion object {
+        fun fromDomain(r: SalesReturnRecord, pendingSync: Boolean = false) = SalesReturnEntity(
+            id = r.id,
+            transactionId = r.transactionId,
+            customerId = r.customerId,
+            customerName = r.customerName,
+            customerPhone = r.customerPhone,
+            tanggal = r.tanggal,
+            waktu = r.waktu,
+            kasir = r.kasir,
+            resolutionMode = r.resolutionMode,
+            paymentMethod = r.paymentMethod,
+            alasan = r.alasan,
+            catatan = r.catatan,
+            returnedItemsJson = r.returnedItemsJson,
+            exchangeItemsJson = r.exchangeItemsJson,
+            totalReturnValue = r.totalReturnValue,
+            totalExchangeValue = r.totalExchangeValue,
+            netAdjustmentAmount = r.netAdjustmentAmount,
+            stockRestoredCount = r.stockRestoredCount,
+            createdAtMs = r.createdAtMs,
+            updatedAtMs = r.updatedAtMs,
+            pendingSync = pendingSync
+        )
+    }
+}
 

@@ -67,9 +67,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.LoyaltyCalculator
+import com.example.domain.model.MemberTier
 import com.example.domain.model.PaymentOrderMode
+import com.example.domain.model.PromoVoucher
 import com.example.domain.model.QUICK_CASH_NOMINALS
 import com.example.domain.model.TransactionRecord
+import com.example.domain.model.VoucherValidationResult
 import com.example.domain.model.addQuickCashNominal
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.theme.DangerRed
@@ -83,6 +87,8 @@ import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
+import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.Formatters
 
@@ -101,17 +107,28 @@ fun CheckoutScreen(
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val promoVouchers by viewModel.promoVouchers.collectAsStateWithLifecycle()
+    val loyaltyConfig by viewModel.loyaltyConfig.collectAsStateWithLifecycle()
 
     var selectedMode by remember { mutableStateOf(PaymentOrderMode.BAYAR_LANGSUNG) }
     var paymentMethod by remember { mutableStateOf("Tunai") }
     var paidAmountText by remember { mutableStateOf("") }
     var customerName by remember { mutableStateOf("") }
     var customerPhone by remember { mutableStateOf("") }
+    var customerNote by remember { mutableStateOf("") }
     var saveNewCustomer by remember { mutableStateOf(true) }
     var customerDropdownExpanded by remember { mutableStateOf(false) }
     var autoPrintReceipt by remember { mutableStateOf(false) }
     var selectedMergeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var completedReceipt by remember { mutableStateOf<TransactionRecord?>(null) }
+
+    // Promo Voucher, Member Loyalty & Store Credit state
+    var voucherInput by remember { mutableStateOf("") }
+    var appliedVoucherCode by remember { mutableStateOf("") }
+    var voucherFeedback by remember { mutableStateOf("") }
+    var useMemberTierDiscount by remember { mutableStateOf(true) }
+    var pointsToRedeemText by remember { mutableStateOf("") }
+    var useCreditBalance by remember { mutableStateOf(false) }
 
     // Harga Khusus state (misal Keluarga / Sahabat)
     var specialPriceLabel by remember { mutableStateOf("Keluarga") }
@@ -142,9 +159,14 @@ fun CheckoutScreen(
         val cleanName = customerName.trim()
         val cleanPhone = customerPhone.trim()
         customers.firstOrNull { c ->
-            (cleanName.isNotEmpty() && c.nama.equals(cleanName, ignoreCase = true)) ||
-                (cleanPhone.isNotEmpty() && c.noTelepon.equals(cleanPhone, ignoreCase = true))
+            (cleanPhone.isNotEmpty() && c.noTelepon.equals(cleanPhone, ignoreCase = true)) ||
+                (cleanName.isNotEmpty() && c.nama.equals(cleanName, ignoreCase = true))
         }
+    }
+
+    LaunchedEffect(existingMatchedCustomer?.id) {
+        pointsToRedeemText = ""
+        useCreditBalance = false
     }
 
     val mergeableOrders = remember(transactions) {
@@ -179,10 +201,81 @@ fun CheckoutScreen(
         PaymentOrderMode.HARGA_KHUSUS -> specialCartTotal
         else -> cartTotal
     }
-    val orderAdjustments = remember(rawOrderSubtotal, storeSettings) {
-        storeSettings.computeOrderAdjustments(rawOrderSubtotal)
+
+    val todayIso = remember { Formatters.todayDate() }
+    val memberTier = remember(existingMatchedCustomer, loyaltyConfig) {
+        existingMatchedCustomer?.let {
+            LoyaltyCalculator.resolveMemberTier(it.totalBelanja, it.tierOverride, loyaltyConfig)
+        } ?: MemberTier.REGULER
     }
-    val effectiveTotal = orderAdjustments.grandTotal
+    val memberTierDiscount = remember(rawOrderSubtotal, selectedMode, loyaltyConfig, existingMatchedCustomer, memberTier, useMemberTierDiscount) {
+        if (selectedMode != PaymentOrderMode.HARGA_KHUSUS &&
+            selectedMode != PaymentOrderMode.GABUNGKAN_PESANAN &&
+            loyaltyConfig.enabled &&
+            existingMatchedCustomer != null &&
+            useMemberTierDiscount
+        ) {
+            LoyaltyCalculator.computeMemberTierDiscount(rawOrderSubtotal, memberTier, loyaltyConfig)
+        } else 0L
+    }
+    val afterTier = (rawOrderSubtotal - memberTierDiscount).coerceAtLeast(0L)
+
+    val appliedVoucherObj = remember(promoVouchers, appliedVoucherCode) {
+        val code = appliedVoucherCode.trim().uppercase()
+        if (code.isBlank()) null else promoVouchers.firstOrNull { it.normalizedCode == code }
+    }
+    val appliedVoucherValidation = remember(appliedVoucherObj, afterTier, memberTier, todayIso, selectedMode) {
+        if (appliedVoucherObj == null ||
+            selectedMode == PaymentOrderMode.HARGA_KHUSUS ||
+            selectedMode == PaymentOrderMode.GABUNGKAN_PESANAN
+        ) {
+            VoucherValidationResult(false, 0L, "")
+        } else {
+            LoyaltyCalculator.validateAndComputeVoucher(
+                voucher = appliedVoucherObj,
+                subtotal = afterTier,
+                customerTier = memberTier,
+                todayIso = todayIso
+            )
+        }
+    }
+    val voucherDiscount = if (appliedVoucherValidation.valid) appliedVoucherValidation.discountAmount else 0L
+    val afterVoucher = (afterTier - voucherDiscount).coerceAtLeast(0L)
+
+    val requestedPoints = pointsToRedeemText.toIntOrNull() ?: 0
+    val (actualPointsRedeemed, pointsDiscount) = remember(requestedPoints, existingMatchedCustomer, afterVoucher, loyaltyConfig, selectedMode) {
+        if (existingMatchedCustomer != null &&
+            requestedPoints > 0 &&
+            selectedMode != PaymentOrderMode.HARGA_KHUSUS &&
+            selectedMode != PaymentOrderMode.GABUNGKAN_PESANAN
+        ) {
+            LoyaltyCalculator.computePointRedemption(
+                requestedPoints = requestedPoints,
+                availablePoints = existingMatchedCustomer.loyaltyPoints,
+                maxDiscountableRp = afterVoucher,
+                config = loyaltyConfig
+            )
+        } else 0 to 0L
+    }
+    val netSubtotalAfterPromos = (afterVoucher - pointsDiscount).coerceAtLeast(0L)
+    val orderAdjustments = remember(netSubtotalAfterPromos, storeSettings) {
+        storeSettings.computeOrderAdjustments(netSubtotalAfterPromos)
+    }
+    val canSettleDirectly = selectedMode == PaymentOrderMode.BAYAR_LANGSUNG ||
+        (selectedMode == PaymentOrderMode.HARGA_KHUSUS && specialSettlementStatus.equals("Selesai", ignoreCase = true))
+    val creditUsed = remember(useCreditBalance, existingMatchedCustomer, orderAdjustments.grandTotal, canSettleDirectly) {
+        if (useCreditBalance && existingMatchedCustomer != null && existingMatchedCustomer.creditBalance > 0L && canSettleDirectly) {
+            minOf(existingMatchedCustomer.creditBalance, orderAdjustments.grandTotal)
+        } else 0L
+    }
+    val effectiveTotal = (orderAdjustments.grandTotal - creditUsed).coerceAtLeast(0L)
+    val estimatedEarnedPoints = remember(loyaltyConfig, canSettleDirectly, existingMatchedCustomer, saveNewCustomer, customerName, customerPhone, effectiveTotal, memberTier) {
+        if (loyaltyConfig.enabled && canSettleDirectly &&
+            (existingMatchedCustomer != null || (saveNewCustomer && (customerName.isNotBlank() || customerPhone.isNotBlank())))
+        ) {
+            LoyaltyCalculator.computeEarnedPoints(effectiveTotal, memberTier, loyaltyConfig)
+        } else 0
+    }
     val paidAmount = paidAmountText.toLongOrNull() ?: 0L
     val changeAmount = if (paymentMethod == "Non-Tunai") 0L else (paidAmount - effectiveTotal).coerceAtLeast(0L)
 
@@ -453,6 +546,60 @@ fun CheckoutScreen(
                             shape = RoundedCornerShape(12.dp)
                         )
 
+                        OutlinedTextField(
+                            value = customerNote,
+                            onValueChange = { customerNote = it },
+                            label = { Text("Keterangan Pelanggan / Pesanan (Opsional)") },
+                            placeholder = { Text("Misal: Meja 5 / Tanpa sambal / Antar jam 12") },
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_customer_note_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        if (existingMatchedCustomer != null) {
+                            Surface(
+                                color = PrimaryBlueContainer.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(color = PrimaryBlue, shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = "Member ${memberTier.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PureWhite,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Surface(color = WarningAmberContainer, shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = "${existingMatchedCustomer.loyaltyPoints} Poin",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = WarningAmber,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    if (existingMatchedCustomer.creditBalance > 0L) {
+                                        Surface(color = SuccessGreenContainer, shape = RoundedCornerShape(6.dp)) {
+                                            Text(
+                                                text = "Saldo ${Formatters.rupiah(existingMatchedCustomer.creditBalance)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SuccessGreen,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (existingMatchedCustomer == null && (customerName.isNotBlank() || customerPhone.isNotBlank())) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -493,6 +640,228 @@ fun CheckoutScreen(
                 }
             }
 
+            // Member Loyalty, Voucher Promo & Saldo Kredit
+            if (selectedMode != PaymentOrderMode.GABUNGKAN_PESANAN && cart.isNotEmpty()) {
+                item {
+                    val activeVouchers = remember(promoVouchers, todayIso) {
+                        promoVouchers.filter { v ->
+                            v.active && !v.isExhausted() &&
+                                (v.expiryDate.isBlank() || v.expiryDate.take(10) >= todayIso.take(10))
+                        }
+                    }
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.LocalOffer, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Member, Voucher & Poin Loyalty", style = MaterialTheme.typography.titleSmall)
+                            }
+
+                            if (selectedMode != PaymentOrderMode.HARGA_KHUSUS) {
+                                val tierPct = LoyaltyCalculator.discountPercentForTier(memberTier, loyaltyConfig)
+                                if (existingMatchedCustomer != null && loyaltyConfig.enabled && tierPct > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Diskon Member ${memberTier.label} ($tierPct%)",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                "Otomatis hemat ${Formatters.rupiah(LoyaltyCalculator.computeMemberTierDiscount(rawOrderSubtotal, memberTier, loyaltyConfig))}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SuccessGreen
+                                            )
+                                        }
+                                        Switch(
+                                            checked = useMemberTierDiscount,
+                                            onCheckedChange = { useMemberTierDiscount = it },
+                                            modifier = Modifier.testTag("checkout_member_discount_switch")
+                                        )
+                                    }
+                                    HorizontalDivider(color = SlateBorder)
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = voucherInput,
+                                        onValueChange = {
+                                            voucherInput = it.uppercase()
+                                            voucherFeedback = ""
+                                        },
+                                        label = { Text("Kode Promo / Voucher") },
+                                        placeholder = { Text("Misal: HEMAT10") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).testTag("checkout_voucher_input"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    if (appliedVoucherCode.isNotBlank() && appliedVoucherCode == voucherInput.trim().uppercase()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                appliedVoucherCode = ""
+                                                voucherInput = ""
+                                                voucherFeedback = ""
+                                            },
+                                            modifier = Modifier.height(52.dp).testTag("checkout_voucher_clear_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) { Text("Hapus") }
+                                    } else {
+                                        Button(
+                                            onClick = {
+                                                val code = voucherInput.trim().uppercase()
+                                                val found = promoVouchers.firstOrNull { it.normalizedCode == code }
+                                                if (found == null) {
+                                                    voucherFeedback = "Kode '$code' tidak ditemukan."
+                                                } else {
+                                                    val res = LoyaltyCalculator.validateAndComputeVoucher(found, afterTier, memberTier, todayIso)
+                                                    if (res.valid) {
+                                                        appliedVoucherCode = found.normalizedCode
+                                                        voucherInput = found.normalizedCode
+                                                        voucherFeedback = "Voucher aktif: hemat ${Formatters.rupiah(res.discountAmount)}"
+                                                    } else {
+                                                        voucherFeedback = res.errorMessage
+                                                    }
+                                                }
+                                            },
+                                            enabled = voucherInput.isNotBlank(),
+                                            modifier = Modifier.height(52.dp).testTag("checkout_voucher_apply_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) { Text("Pakai") }
+                                    }
+                                }
+
+                                if (activeVouchers.isNotEmpty()) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(activeVouchers, key = { it.id }) { v ->
+                                            val isSelected = appliedVoucherCode == v.normalizedCode
+                                            val benefitLabel = if (v.discountType == PromoVoucher.TYPE_NOMINAL) {
+                                                Formatters.rupiah(v.discountValue)
+                                            } else "${v.discountValue}%"
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = {
+                                                    if (isSelected) {
+                                                        appliedVoucherCode = ""
+                                                        voucherInput = ""
+                                                        voucherFeedback = ""
+                                                    } else {
+                                                        voucherInput = v.normalizedCode
+                                                        val res = LoyaltyCalculator.validateAndComputeVoucher(v, afterTier, memberTier, todayIso)
+                                                        if (res.valid) {
+                                                            appliedVoucherCode = v.normalizedCode
+                                                            voucherFeedback = "Voucher aktif: hemat ${Formatters.rupiah(res.discountAmount)}"
+                                                        } else {
+                                                            voucherFeedback = res.errorMessage
+                                                        }
+                                                    }
+                                                },
+                                                label = { Text("${v.normalizedCode} ($benefitLabel)") },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = SuccessGreenContainer,
+                                                    selectedLabelColor = SuccessGreen
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val displayedFeedback = when {
+                                    appliedVoucherCode.isNotBlank() && !appliedVoucherValidation.valid && appliedVoucherValidation.errorMessage.isNotBlank() ->
+                                        appliedVoucherValidation.errorMessage
+                                    voucherFeedback.isNotBlank() -> voucherFeedback
+                                    else -> ""
+                                }
+                                if (displayedFeedback.isNotBlank()) {
+                                    Text(
+                                        text = displayedFeedback,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (appliedVoucherValidation.valid) SuccessGreen else DangerRed
+                                    )
+                                }
+
+                                if (existingMatchedCustomer != null && loyaltyConfig.enabled && existingMatchedCustomer.loyaltyPoints > 0) {
+                                    HorizontalDivider(color = SlateBorder)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = pointsToRedeemText,
+                                            onValueChange = { pointsToRedeemText = it.filter { ch -> ch.isDigit() } },
+                                            label = { Text("Tukar Poin (Tersedia: ${existingMatchedCustomer.loyaltyPoints})") },
+                                            supportingText = {
+                                                Text("1 poin = ${Formatters.rupiah(loyaltyConfig.redeemValuePerPointRp)}")
+                                            },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f).testTag("checkout_redeem_points_input"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                val (maxPts, _) = LoyaltyCalculator.computePointRedemption(
+                                                    requestedPoints = existingMatchedCustomer.loyaltyPoints,
+                                                    availablePoints = existingMatchedCustomer.loyaltyPoints,
+                                                    maxDiscountableRp = afterVoucher,
+                                                    config = loyaltyConfig
+                                                )
+                                                pointsToRedeemText = if (maxPts > 0) maxPts.toString() else ""
+                                            },
+                                            modifier = Modifier.height(48.dp).testTag("checkout_redeem_max_points_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) { Text("Maks") }
+                                    }
+                                }
+                            }
+
+                            if (existingMatchedCustomer != null && existingMatchedCustomer.creditBalance > 0L && canSettleDirectly) {
+                                HorizontalDivider(color = SlateBorder)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Gunakan Saldo Kredit Pelanggan",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            "Tersedia ${Formatters.rupiah(existingMatchedCustomer.creditBalance)} (dari retur sebelumnya)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PrimaryBlue
+                                        )
+                                    }
+                                    Switch(
+                                        checked = useCreditBalance,
+                                        onCheckedChange = { useCreditBalance = it },
+                                        modifier = Modifier.testTag("checkout_use_credit_switch")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Dynamic section based on selected PaymentOrderMode
             item {
                 Card(
@@ -510,13 +879,31 @@ fun CheckoutScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Total Hemat Diskon", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
+                                Text("Total Hemat Diskon Produk", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
                                 Text(
                                     text = "-${Formatters.rupiah(cartDiscountTotal)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = SuccessGreen
                                 )
+                            }
+                        }
+                        if (memberTierDiscount > 0L) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Diskon Member ${memberTier.label}", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
+                                Text("-${Formatters.rupiah(memberTierDiscount)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
+                            }
+                        }
+                        if (voucherDiscount > 0L) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Voucher ($appliedVoucherCode)", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
+                                Text("-${Formatters.rupiah(voucherDiscount)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
+                            }
+                        }
+                        if (pointsDiscount > 0L) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Tukar $actualPointsRedeemed Poin", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
+                                Text("-${Formatters.rupiah(pointsDiscount)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
                             }
                         }
                         if (orderAdjustments.serviceFee > 0L || orderAdjustments.taxAmount > 0L) {
@@ -563,11 +950,28 @@ fun CheckoutScreen(
                                 }
                             }
                         }
+                        if (creditUsed > 0L) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Potong Saldo Kredit", style = MaterialTheme.typography.bodySmall, color = PrimaryBlue)
+                                Text("-${Formatters.rupiah(creditUsed)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = PrimaryBlue)
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Total Harga Pesanan", style = MaterialTheme.typography.titleMedium)
+                            Column {
+                                Text("Total Tagihan Akhir", style = MaterialTheme.typography.titleMedium)
+                                if (estimatedEarnedPoints > 0) {
+                                    Text(
+                                        text = "Estimasi dapat +$estimatedEarnedPoints Poin Loyalty",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                             Text(
                                 text = Formatters.rupiah(effectiveTotal),
                                 style = MaterialTheme.typography.titleLarge,
@@ -793,6 +1197,7 @@ fun CheckoutScreen(
                             paidAmount = if (paymentMethod == "Non-Tunai" && paidAmount == 0L) effectiveTotal else paidAmount,
                             customerName = customerName,
                             customerPhone = customerPhone,
+                            customerNote = customerNote,
                             saveNewCustomer = saveNewCustomer,
                             mergeOrderIds = selectedMergeIds,
                             splitPayments = emptyList(),
@@ -804,7 +1209,11 @@ fun CheckoutScreen(
                             } else null,
                             specialSettlementStatus = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
                                 specialSettlementStatus
-                            } else "Selesai"
+                            } else "Selesai",
+                            voucherCode = if (appliedVoucherValidation.valid) appliedVoucherCode else "",
+                            useMemberTierDiscount = useMemberTierDiscount,
+                            pointsToRedeem = actualPointsRedeemed,
+                            useCreditBalance = useCreditBalance
                         ) { savedTrx ->
                             val isDirectPaid = selectedMode == PaymentOrderMode.BAYAR_LANGSUNG ||
                                 (selectedMode == PaymentOrderMode.HARGA_KHUSUS && specialSettlementStatus == "Selesai")
@@ -906,17 +1315,49 @@ private fun DirectPaymentSection(
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+    val paidVal = paidAmountText.toLongOrNull() ?: 0L
+    val isCashShort = paymentMethod == "Tunai" && paidVal > 0L && paidVal < effectiveTotal
+    val isCashEnough = paymentMethod != "Tunai" || paidVal >= effectiveTotal
+    val changeBg = when {
+        isCashShort -> com.example.ui.theme.DangerRedContainer
+        isCashEnough && (paidVal > 0L || paymentMethod != "Tunai") -> SuccessGreenContainer
+        else -> SlateBackground
+    }
+    val changeFg = when {
+        isCashShort -> DangerRed
+        isCashEnough && (paidVal > 0L || paymentMethod != "Tunai") -> SuccessGreen
+        else -> SlateTextSecondary
+    }
+    Surface(
+        color = changeBg,
+        border = BorderStroke(1.5.dp, changeFg.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().testTag("checkout_change_card")
     ) {
-        Text("Kembalian", style = MaterialTheme.typography.titleSmall, color = SlateTextSecondary)
-        Text(
-            text = Formatters.rupiah(changeAmount),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = SuccessGreen
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isCashShort) "KURANG BAYAR" else "KEMBALIAN",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = changeFg
+            )
+            Text(
+                text = if (isCashShort) {
+                    Formatters.rupiah((effectiveTotal - paidVal).coerceAtLeast(0L))
+                } else {
+                    Formatters.rupiah(changeAmount)
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = changeFg
+            )
+        }
     }
 
     Row(

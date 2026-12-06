@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Group
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Loyalty
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
@@ -282,4 +284,6 @@ internal fun iconForQuickMenu(menu: DashboardQuickMenu): ImageVector = when (men
     DashboardQuickMenu.GENERATE_BARCODE -> Icons.Default.QrCode2
     DashboardQuickMenu.LAYANAN -> Icons.Default.RoomService
     DashboardQuickMenu.AI_PRODUK -> Icons.Default.AutoAwesome
+    DashboardQuickMenu.RETUR_PENJUALAN -> Icons.Default.AssignmentReturn
+    DashboardQuickMenu.LOYALTY_VOUCHER -> Icons.Default.Loyalty
 }

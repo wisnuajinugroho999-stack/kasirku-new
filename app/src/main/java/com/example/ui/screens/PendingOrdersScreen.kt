@@ -74,6 +74,7 @@ import com.example.ui.theme.SlateTextMuted
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.SuccessGreenContainer
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
@@ -303,6 +304,23 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
                                             Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus Pesanan", tint = DangerRed)
                                         }
                                     }
+                                }
+                            }
+
+                            val custNote = order.parseCustomerNote()
+                            if (custNote.isNotBlank()) {
+                                Surface(
+                                    color = PrimaryBlueContainer.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Ket: $custNote",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = PrimaryBlue,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
                                 }
                             }
 
@@ -539,11 +557,36 @@ private fun SettleOrderDialog(
                         }
                     }
                 }
-                Text(
-                    "Kembalian: ${Formatters.rupiah(change)}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = SuccessGreen
-                )
+                val isShort = paymentMethod == "Tunai" && paidAmount < order.totalHarga
+                val boxColor = if (isShort) DangerRedContainer else SuccessGreenContainer
+                val fgColor = if (isShort) DangerRed else SuccessGreen
+                Surface(
+                    color = boxColor,
+                    border = BorderStroke(1.5.dp, fgColor),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("pending_settle_change_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isShort) "KURANG BAYAR" else "KEMBALIAN",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = fgColor
+                        )
+                        Text(
+                            text = Formatters.rupiah(if (isShort) (order.totalHarga - paidAmount) else change),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = fgColor
+                        )
+                    }
+                }
             }
         },
         confirmButton = {

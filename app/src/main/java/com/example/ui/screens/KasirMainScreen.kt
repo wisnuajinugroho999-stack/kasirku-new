@@ -35,12 +35,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCard
+import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
@@ -87,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.CashFlowBottomSheet
 import com.example.ui.components.OfflineModeBanner
+import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
@@ -115,6 +118,7 @@ private enum class KasirPage(val label: String, val shortLabel: String = label) 
     AI_PRODUK("AI Produk"),
     GUDANG("Gudang"),
     PELANGGAN("Pelanggan"),
+    RETUR("Retur Penjualan", "Retur"),
     GENERATE_BARCODE("Generate Barcode / QR")
 }
 
@@ -131,12 +135,15 @@ fun KasirMainScreen(
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val profileSetupCompleted by viewModel.profileSetupCompleted.collectAsStateWithLifecycle()
+    val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var selectedPage by remember { mutableStateOf(KasirPage.POS) }
     var isCheckoutOpen by remember { mutableStateOf(false) }
     var showResetDemoDialog by remember { mutableStateOf(false) }
+    var showTutupKasirDialog by remember { mutableStateOf(false) }
 
     BackHandler(enabled = drawerState.isOpen || isCheckoutOpen || selectedPage != KasirPage.POS) {
         when {
@@ -202,6 +209,7 @@ fun KasirMainScreen(
                     Triple(KasirPage.AI_PRODUK, Icons.Default.AutoAwesome, "kasir_drawer_ai_produk"),
                     Triple(KasirPage.GUDANG, Icons.Default.LocalShipping, "kasir_drawer_gudang"),
                     Triple(KasirPage.PELANGGAN, Icons.Default.People, "kasir_drawer_pelanggan"),
+                    Triple(KasirPage.RETUR, Icons.Default.AssignmentReturn, "kasir_drawer_retur"),
                     Triple(KasirPage.GENERATE_BARCODE, Icons.Default.QrCode2, "kasir_drawer_generate_barcode")
                 )
 
@@ -227,6 +235,19 @@ fun KasirMainScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = SlateBorder)
+                NavigationDrawerItem(
+                    label = { Text("Tutup Kasir (Shift)", color = PrimaryBlue, fontWeight = FontWeight.SemiBold) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        showTutupKasirDialog = true
+                    },
+                    icon = { Icon(Icons.Default.LockClock, contentDescription = null, tint = PrimaryBlue) },
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("kasir_drawer_tutup_kasir")
+                )
                 if (session.isDemoMode) {
                     HorizontalDivider(color = SlateBorder)
                     NavigationDrawerItem(
@@ -459,12 +480,37 @@ fun KasirMainScreen(
                             )
                             KasirPage.GUDANG -> WarehouseScreen(viewModel = viewModel)
                             KasirPage.PELANGGAN -> CustomerManagementScreen(viewModel = viewModel)
+                            KasirPage.RETUR -> SalesReturnScreen(viewModel = viewModel)
                             KasirPage.GENERATE_BARCODE -> BarcodeGeneratorScreen(viewModel = viewModel)
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showTutupKasirDialog) {
+        TutupKasirDialog(
+            viewModel = viewModel,
+            onDismiss = { showTutupKasirDialog = false }
+        )
+    }
+
+    if (!profileSetupCompleted && !session.isDemoMode && currentUser != null) {
+        ProfileCompletionPopupDialog(
+            initialOwnerName = savedOwnerProfile.first.ifBlank { currentUser?.nama.orEmpty() },
+            initialStoreSettings = storeSettings,
+            onSave = { ownerName, storeName, address, phone, receiptNote ->
+                viewModel.completeOwnerAndStoreProfilePopup(
+                    ownerName = ownerName,
+                    storeName = storeName,
+                    address = address,
+                    phone = phone,
+                    receiptNote = receiptNote
+                )
+            },
+            onDismissLater = { viewModel.dismissOwnerAndStoreProfilePopup() }
+        )
     }
 
     if (showResetDemoDialog) {

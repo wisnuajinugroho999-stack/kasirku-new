@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CreditCard
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Loyalty
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
@@ -682,6 +684,24 @@ private fun quickMenuVisualSpec(
         iconTint = Color(0xFF6D28D9),
         badgeText = null,
         testTag = "tile_ai_produk"
+    )
+    DashboardQuickMenu.RETUR_PENJUALAN -> QuickMenuVisualSpec(
+        title = "Retur Nota",
+        subtitle = "Refund & pulih stok",
+        icon = Icons.Default.AssignmentReturn,
+        iconBg = DangerRedContainer,
+        iconTint = DangerRed,
+        badgeText = null,
+        testTag = "tile_retur_penjualan"
+    )
+    DashboardQuickMenu.LOYALTY_VOUCHER -> QuickMenuVisualSpec(
+        title = "Poin & Promo",
+        subtitle = "Voucher & tier member",
+        icon = Icons.Default.Loyalty,
+        iconBg = PrimaryBlueContainer,
+        iconTint = PrimaryBlue,
+        badgeText = null,
+        testTag = "tile_loyalty_voucher"
     )
 }
 

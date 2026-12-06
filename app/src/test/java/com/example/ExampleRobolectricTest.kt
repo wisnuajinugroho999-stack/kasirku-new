@@ -192,7 +192,8 @@ class ExampleRobolectricTest {
         }
         assertTrue(sheetXml.contains("Es Kopi Susu Gula Aren"))
         assertTrue(sheetXml.contains("Croissant Mentega"))
-        assertTrue(sheetXml.contains("TOTAL PENJUALAN BARANG"))
+        assertTrue(sheetXml.contains("nominal_masuk"))
+        assertTrue(sheetXml.contains("Kas Masuk"))
     }
 
     @Test
@@ -716,7 +717,17 @@ class ExampleRobolectricTest {
                 zip.getInputStream(entry).bufferedReader().readText()
             }
             assertTrue(sheetXml.contains("Teh Botol"))
-            assertTrue(sheetXml.contains("Restok pagi"))
+            assertTrue(sheetXml.contains("899555"))
+            assertTrue(sheetXml.contains("harga_beli"))
+            val stockFile = ExcelManager.exportReportRowsXlsx(
+                context,
+                com.example.util.ReportExcelType.RIWAYAT_STOK,
+                com.example.util.ReportExcelCodec.buildStockHistoryExportRows(movements, emptyList())
+            )
+            val stockXml = ZipFile(stockFile).use { zip ->
+                zip.getInputStream(zip.getEntry("xl/worksheets/sheet1.xml")).bufferedReader().readText()
+            }
+            assertTrue(stockXml.contains("Restok pagi"))
         } finally {
             KasirApplication.isActiveProcessDemoSession = false
             repo.disconnectDatabase()
@@ -1510,4 +1521,214 @@ class ExampleRobolectricTest {
             prefs.disconnectDatabase()
         }
     }
+
+    @Test
+    fun `room v7 tutup kasir dao and expired date round trip cleanly`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.KasirDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val dao = db.kasirDao()
+            val product = Product(
+                id = "PRD-EXP-1",
+                kodeBarcode = "899777666",
+                namaProduk = "Susu Segar",
+                kategori = "Minuman",
+                hargaBeli = 12000L,
+                hargaJual = 18000L,
+                stok = 20,
+                satuan = "botol",
+                expiredDate = "2026-12-20"
+            )
+            dao.upsertProduct(com.example.data.local.ProductEntity.fromDomain(product, pendingSync = true))
+            val loadedProduct = dao.getProductById("PRD-EXP-1")?.toDomain()
+            assertEquals("2026-12-20", loadedProduct?.expiredDate)
+
+            val closing = com.example.domain.model.ShiftClosingRecord(
+                id = "TK-001",
+                tanggal = "2026-12-06",
+                waktu = "21:00",
+                kasir = "Budi Kasir",
+                modalAwal = 100_000L,
+                penjualanTunai = 350_000L,
+                penjualanNonTunai = 200_000L,
+                kasMasukTunai = 25_000L,
+                kasKeluarTunai = 50_000L,
+                kasSeharusnya = 425_000L,
+                kasFisik = 425_000L,
+                selisih = 0L,
+                totalTransaksi = 14,
+                catatan = "Shift malam aman"
+            )
+            dao.upsertTutupKasir(com.example.data.local.TutupKasirEntity.fromDomain(closing, pendingSync = true))
+            val list = dao.getTutupKasirOnce()
+            assertEquals(1, list.size)
+            assertEquals("TK-001", list.first().id)
+            assertEquals("Shift malam aman", list.first().catatan)
+            assertTrue(list.first().pendingSync)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `owner and store profile backups persist across database disconnect`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.local.SessionPreferences(context)
+        try {
+            prefs.saveOwnerProfileBackup(name = "Pak Hendra", photoUrl = "https://example.com/owner.jpg")
+            prefs.saveStoreProfileBackup(
+                namaWarung = "Warung Hendra Jaya",
+                alamat = "Jl. Sudirman No. 8",
+                noTelepon = "085692777761",
+                catatanStruk = "Terima kasih sudah berkunjung"
+            )
+            prefs.setProfileSetupCompleted(true)
+
+            // Disconnecting Supabase database must preserve local Owner & Store profile backups
+            prefs.disconnectDatabase()
+
+            val ownerBackup = prefs.getSavedOwnerProfileBackup()
+            assertEquals("Pak Hendra", ownerBackup.first)
+            assertEquals("https://example.com/owner.jpg", ownerBackup.second)
+
+            val storeBackup = prefs.getSavedStoreProfileBackup()
+            assertEquals("Warung Hendra Jaya", storeBackup.namaWarung)
+            assertEquals("Jl. Sudirman No. 8", storeBackup.alamat)
+            assertEquals("085692777761", storeBackup.noTelepon)
+            assertTrue(prefs.isProfileSetupCompleted())
+
+            // Blank or generic "Owner" placeholder should not overwrite saved name
+            prefs.saveOwnerProfileBackup(name = "Owner", photoUrl = "")
+            assertEquals("Pak Hendra", prefs.getSavedOwnerProfileBackup().first)
+        } finally {
+            prefs.setProfileSetupCompleted(false)
+            prefs.disconnectDatabase()
+        }
+    }
+
+    @Test
+    fun `customerNote encodes parses and appears in receipt output`() {
+        val items = listOf(CartItem("PRD-1", "8991", "Teh Tarik", 12000L, 2, "cup"))
+        val detailJson = TransactionRecord.encodeDetailJson(
+            items = items,
+            customerName = "Ibu Rina",
+            customerPhone = "08123456789",
+            customerNote = "Less sugar, antar pukul 15:00"
+        )
+        val trx = TransactionRecord(
+            idTransaksi = "TRX-NOTE-1",
+            tanggal = "2026-12-06",
+            waktu = "14:00",
+            kasir = "Kasir",
+            metodePesanan = "Buat Pesanan",
+            metodeBayar = "-",
+            totalHarga = 24000L,
+            bayar = 0L,
+            kembalian = 0L,
+            status = "Pending",
+            detailItemJson = detailJson
+        )
+        assertEquals("Ibu Rina", trx.parseCustomerName())
+        assertEquals("08123456789", trx.parseCustomerPhone())
+        assertEquals("Less sugar, antar pukul 15:00", trx.parseCustomerNote())
+
+        val waText = WhatsAppManager.buildReceiptText(trx, StoreSettings(namaWarung = "Kedai Harmoni"))
+        assertTrue(waText.contains("Less sugar, antar pukul 15:00"))
+    }
+
+    @Test
+    fun `all report xlsx templates exports and csv round trip through ExcelManager and KasirRepository`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.KasirDatabase::class.java
+        ).allowMainThreadQueries().build()
+        val prefs = com.example.data.local.SessionPreferences(context)
+        try {
+            val repo = KasirRepository(
+                context = context,
+                dao = db.kasirDao(),
+                sessionPrefs = prefs
+            )
+            // 1. Every ReportExcelType template generates valid readable .xlsx matching its header contract
+            com.example.util.ReportExcelType.entries.forEach { reportType ->
+                val tplFile = ExcelManager.createReportTemplateXlsx(context, reportType)
+                assertTrue(tplFile.exists())
+                val rows = ExcelManager.readTabularRowsFromUri(context, android.net.Uri.fromFile(tplFile)).getOrThrow()
+                val expectedHeaders = com.example.util.ReportExcelCodec.buildTemplateRows(reportType).first()
+                assertEquals("Header mismatch on ${reportType.name}", expectedHeaders, rows.first())
+            }
+
+            // 2. GUDANG export -> import -> Room
+            val prodFile = ExcelManager.exportReportRowsXlsx(
+                context,
+                com.example.util.ReportExcelType.GUDANG,
+                com.example.util.ReportExcelCodec.buildTemplateRows(com.example.util.ReportExcelType.GUDANG)
+            )
+            val parsedProds = ExcelManager.importProductsFromUri(context, android.net.Uri.fromFile(prodFile)).getOrThrow()
+            assertEquals(2, parsedProds.size)
+            assertTrue(repo.importProductsAndWarehouseBatch(parsedProds).isSuccess)
+            assertEquals(2, db.kasirDao().getProductsOnce().size)
+
+            // 3. TRANSAKSI_PENJUALAN export -> import -> Room
+            val trxTpl = ExcelManager.createReportTemplateXlsx(context, com.example.util.ReportExcelType.TRANSAKSI_PENJUALAN)
+            val parsedTrx = ExcelManager.importTransactionsFromUri(context, android.net.Uri.fromFile(trxTpl)).getOrThrow()
+            assertEquals(2, parsedTrx.size)
+            assertEquals("Budi Santoso", parsedTrx[0].parseCustomerName())
+            assertEquals("Tanpa gula, antar meja 2", parsedTrx[0].parseCustomerNote())
+            assertTrue(repo.importTransactionsBatch(parsedTrx).isSuccess)
+
+            // 4. OMZET_PER_BULAN & PRODUK_TERJUAL import -> Room
+            val omzetTpl = ExcelManager.createReportTemplateXlsx(context, com.example.util.ReportExcelType.OMZET_PER_BULAN)
+            val parsedOmzet = ExcelManager.importMonthlyOmzetFromUri(context, android.net.Uri.fromFile(omzetTpl)).getOrThrow()
+            assertEquals(2, parsedOmzet.size)
+            assertTrue(repo.importTransactionsBatch(parsedOmzet).isSuccess)
+
+            val soldTpl = ExcelManager.createReportTemplateXlsx(context, com.example.util.ReportExcelType.PRODUK_TERJUAL)
+            val parsedSold = ExcelManager.importSoldProductsFromUri(context, android.net.Uri.fromFile(soldTpl), parsedProds).getOrThrow()
+            assertEquals(675_000L, parsedSold.totalHarga)
+            assertTrue(repo.importTransactionsBatch(listOf(parsedSold)).isSuccess)
+
+            // 5. RIWAYAT_STOK, ARUS_KAS, RIWAYAT_TUTUP_KASIR, and LAPORAN_TOTAL import -> Room
+            val stokTpl = ExcelManager.createReportTemplateXlsx(context, com.example.util.ReportExcelType.RIWAYAT_STOK)
+            val parsedStok = ExcelManager.importStockMovementsFromUri(context, android.net.Uri.fromFile(stokTpl), parsedProds).getOrThrow()
+            assertEquals(2, parsedStok.size)
+            assertTrue(repo.importStockMovementsBatch(parsedStok).isSuccess)
+
+            val kasTpl = ExcelManager.createReportTemplateXlsx(context, com.example.util.ReportExcelType.ARUS_KAS)
+            val parsedKas = ExcelManager.importCashFlowsFromUri(context, android.net.Uri.fromFile(kasTpl)).getOrThrow()
+            assertEquals(2, parsedKas.size)
+            assertTrue(repo.importCashFlowsBatch(parsedKas).isSuccess)
+
+            val tutupTpl = ExcelManager.createReportTemplateXlsx(context, com.example.util.ReportExcelType.RIWAYAT_TUTUP_KASIR)
+            val parsedTutup = ExcelManager.importShiftClosingsFromUri(context, android.net.Uri.fromFile(tutupTpl)).getOrThrow()
+            assertEquals(1, parsedTutup.size)
+            assertTrue(repo.importShiftClosingsBatch(parsedTutup).isSuccess)
+
+            val totalTpl = ExcelManager.createReportTemplateXlsx(context, com.example.util.ReportExcelType.LAPORAN_TOTAL)
+            val totalBundle = ExcelManager.importFinancialTotalFromUri(context, android.net.Uri.fromFile(totalTpl)).getOrThrow()
+            assertEquals(1, totalBundle.transactions.size)
+            assertEquals(2, totalBundle.cashFlows.size)
+            assertTrue(repo.importFinancialTotalBatch(totalBundle).isSuccess)
+
+            // 6. Semicolon-delimited CSV with UTF-8 BOM parses properly
+            val csvFile = java.io.File(context.cacheDir, "arus_kas_test.csv")
+            csvFile.writeText(
+                "\uFEFFid_kas;tanggal;waktu;jenis_transaksi;metode;nominal;keterangan;input_oleh\n" +
+                    "KAS-CSV-1;2026-12-06;16:00;Masuk;Tunai;125000;\"Setoran; kasir\";Owner\n",
+                Charsets.UTF_8
+            )
+            val parsedCsvKas = ExcelManager.importCashFlowsFromUri(context, android.net.Uri.fromFile(csvFile)).getOrThrow()
+            assertEquals(1, parsedCsvKas.size)
+            assertEquals(125_000L, parsedCsvKas[0].nominal)
+            assertEquals("Setoran; kasir", parsedCsvKas[0].keterangan)
+        } finally {
+            prefs.disconnectDatabase()
+            db.close()
+        }
+    }
 }
+

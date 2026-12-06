@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -23,8 +26,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,6 +38,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,10 +49,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,9 +64,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.Customer
+import com.example.domain.model.LoyaltyCalculator
+import com.example.domain.model.TransactionRecord
+import com.example.ui.components.ReceiptPreviewDialog
+import com.example.ui.components.ReportExcelActionBar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
@@ -67,13 +83,20 @@ import com.example.ui.theme.SlateTextMuted
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.SuccessGreenContainer
+import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.Formatters
+import com.example.util.ReportExcelCodec
+import com.example.util.ReportExcelType
 
 @Composable
 fun CustomerManagementScreen(viewModel: KasirViewModel) {
     val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val loyaltyConfig by viewModel.loyaltyConfig.collectAsStateWithLifecycle()
 
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Daftar Pelanggan, 1 = Transaksi Pelanggan
     var searchQuery by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
@@ -97,16 +120,18 @@ fun CustomerManagementScreen(viewModel: KasirViewModel) {
     Scaffold(
         containerColor = SlateBackground,
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    editingCustomer = null
-                    showFormDialog = true
-                },
-                containerColor = PrimaryBlue,
-                contentColor = PureWhite,
-                modifier = Modifier.testTag("customer_add_fab")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Tambah Pelanggan")
+            if (selectedTab == 0) {
+                FloatingActionButton(
+                    onClick = {
+                        editingCustomer = null
+                        showFormDialog = true
+                    },
+                    containerColor = PrimaryBlue,
+                    contentColor = PureWhite,
+                    modifier = Modifier.testTag("customer_add_fab")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Tambah Pelanggan")
+                }
             }
         }
     ) { innerPadding ->
@@ -115,7 +140,29 @@ fun CustomerManagementScreen(viewModel: KasirViewModel) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            Surface(color = PureWhite, shadowElevation = 2.dp) {
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = PureWhite,
+                contentColor = PrimaryBlue
+            ) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("Daftar Pelanggan") },
+                    modifier = Modifier.testTag("customer_tab_list")
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("Transaksi Pelanggan") },
+                    modifier = Modifier.testTag("customer_tab_transactions")
+                )
+            }
+
+            if (selectedTab == 1) {
+                CustomerTransactionsReportContent(viewModel = viewModel)
+            } else {
+                Surface(color = PureWhite, shadowElevation = 2.dp) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -315,7 +362,8 @@ fun CustomerManagementScreen(viewModel: KasirViewModel) {
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = "${customer.totalTransaksi} Transaksi • Belanja ${Formatters.rupiah(customer.totalBelanja)}",
@@ -337,6 +385,41 @@ fun CustomerManagementScreen(viewModel: KasirViewModel) {
                                         }
                                     }
                                 }
+                                val tier = LoyaltyCalculator.resolveMemberTier(customer.totalBelanja, customer.tierOverride, loyaltyConfig)
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(color = PrimaryBlueContainer, shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = "Tier ${tier.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PrimaryBlue,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Surface(color = WarningAmberContainer, shape = RoundedCornerShape(6.dp)) {
+                                        Text(
+                                            text = "${customer.loyaltyPoints} Poin",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = WarningAmber,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    if (customer.creditBalance > 0L) {
+                                        Surface(color = SuccessGreenContainer, shape = RoundedCornerShape(6.dp)) {
+                                            Text(
+                                                text = "Saldo Kredit ${Formatters.rupiah(customer.creditBalance)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SuccessGreen,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 if (customer.catatan.isNotBlank()) {
                                     Text(
                                         text = "Catatan: ${customer.catatan}",
@@ -350,6 +433,7 @@ fun CustomerManagementScreen(viewModel: KasirViewModel) {
                 }
             }
         }
+    }
     }
 
     if (showFormDialog) {
@@ -494,4 +578,305 @@ private fun CustomerFormDialog(
             OutlinedButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+}
+
+private data class CustomerTransactionGroup(
+    val key: String,
+    val name: String,
+    val phone: String,
+    val transactions: List<TransactionRecord>,
+    val totalBelanja: Long,
+    val totalHutang: Long
+)
+
+@Composable
+fun CustomerTransactionsReportContent(viewModel: KasirViewModel) {
+    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
+
+    var searchQuery by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("Semua") } // Semua, Lunas, Belum Lunas
+    var expandedGroupKey by remember { mutableStateOf<String?>(null) }
+    var selectedReceipt by remember { mutableStateOf<TransactionRecord?>(null) }
+
+    val customerById = remember(customers) { customers.associateBy { it.id } }
+
+    val grouped = remember(transactions, customerById, searchQuery, statusFilter) {
+        val activeTrx = transactions.filter { !it.status.equals("Digabung", true) }
+        val filteredStatus = activeTrx.filter { trx ->
+            val isLunas = trx.status.equals("Selesai", true) || trx.status.equals("Lunas", true)
+            when (statusFilter) {
+                "Lunas" -> isLunas
+                "Belum Lunas" -> !isLunas
+                else -> true
+            }
+        }
+        val byKey = linkedMapOf<String, MutableList<TransactionRecord>>()
+        filteredStatus.forEach { trx ->
+            val custObj = trx.customerId?.let { customerById[it] }
+            val parsedName = custObj?.nama?.takeIf { it.isNotBlank() }
+                ?: trx.parseCustomerName().trim().ifBlank { "Pelanggan Umum" }
+            val parsedPhone = custObj?.noTelepon?.takeIf { it.isNotBlank() }
+                ?: trx.parseCustomerPhone().trim()
+            val key = custObj?.id ?: "${parsedName.lowercase()}|${parsedPhone}"
+            byKey.getOrPut(key) { mutableListOf() }.add(trx)
+        }
+        byKey.entries.map { (k, list) ->
+            val first = list.first()
+            val custObj = first.customerId?.let { customerById[it] }
+            val name = custObj?.nama?.takeIf { it.isNotBlank() }
+                ?: first.parseCustomerName().trim().ifBlank { "Pelanggan Umum" }
+            val phone = custObj?.noTelepon?.takeIf { it.isNotBlank() }
+                ?: first.parseCustomerPhone().trim()
+            val totalBelanja = list.sumOf { it.totalHarga }
+            val totalHutang = list.filter {
+                !(it.status.equals("Selesai", true) || it.status.equals("Lunas", true))
+            }.sumOf { (it.totalHarga - it.bayar).coerceAtLeast(0L) }
+            CustomerTransactionGroup(
+                key = k,
+                name = name,
+                phone = phone,
+                transactions = list.sortedByDescending { "${it.tanggal} ${it.waktu}" },
+                totalBelanja = totalBelanja,
+                totalHutang = totalHutang
+            )
+        }.filter { grp ->
+            val q = searchQuery.trim()
+            q.isBlank() || grp.name.contains(q, true) || grp.phone.contains(q, true) ||
+                grp.transactions.any { it.idTransaksi.contains(q, true) }
+        }.sortedByDescending { it.totalBelanja }
+    }
+
+    val totalOmzetPelanggan = remember(grouped) { grouped.sumOf { it.totalBelanja } }
+    val totalPiutangPelanggan = remember(grouped) { grouped.sumOf { it.totalHutang } }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SlateBackground)
+    ) {
+        Surface(color = PureWhite, shadowElevation = 2.dp) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Cari nama pelanggan, no. HP, atau ID transaksi...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("customer_trx_search_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Semua", "Lunas", "Belum Lunas").forEach { st ->
+                        FilterChip(
+                            selected = statusFilter == st,
+                            onClick = { statusFilter = st },
+                            label = { Text(st) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PrimaryBlueContainer,
+                                selectedLabelColor = PrimaryBlue
+                            )
+                        )
+                    }
+                }
+                Surface(
+                    color = PrimaryBlueContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pelanggan Aktif", style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
+                            Text("${grouped.size} Profil", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                        }
+                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Total Belanja", style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
+                            Text(Formatters.rupiah(totalOmzetPelanggan), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                        }
+                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            Text("Piutang", style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
+                            Text(Formatters.rupiah(totalPiutangPelanggan), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = DangerRed)
+                        }
+                    }
+                }
+                ReportExcelActionBar(
+                    reportType = ReportExcelType.TRANSAKSI_PENJUALAN,
+                    viewModel = viewModel,
+                    onBuildExportRows = {
+                        ReportExcelCodec.buildTransactionsExportRows(
+                            grouped.flatMap { it.transactions }
+                        )
+                    }
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (grouped.isEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.dp, SlateBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Belum ada riwayat transaksi pelanggan yang sesuai filter.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SlateTextMuted,
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                }
+            } else {
+                items(grouped, key = { it.key }) { grp ->
+                    val isExpanded = expandedGroupKey == grp.key
+                    val avgSpend = if (grp.transactions.isNotEmpty()) grp.totalBelanja / grp.transactions.size else 0L
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.dp, if (isExpanded) PrimaryBlue else SlateBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .clickable { expandedGroupKey = if (isExpanded) null else grp.key }
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(grp.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = SlateTextPrimary)
+                                    if (grp.phone.isNotBlank()) {
+                                        Text(grp.phone, style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
+                                    }
+                                    Text(
+                                        text = "${grp.transactions.size} Trx • Rata-rata ${Formatters.rupiah(avgSpend)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateTextMuted
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = Formatters.rupiah(grp.totalBelanja),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen
+                                    )
+                                    if (grp.totalHutang > 0L) {
+                                        Surface(color = DangerRedContainer, shape = RoundedCornerShape(6.dp)) {
+                                            Text(
+                                                text = "Sisa ${Formatters.rupiah(grp.totalHutang)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = DangerRed,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (isExpanded) "Tutup rincian" else "Buka rincian",
+                                        tint = SlateTextSecondary
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(visible = isExpanded) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    HorizontalDivider(color = SlateBorder)
+                                    grp.transactions.forEach { trx ->
+                                        val isDone = trx.status.equals("Selesai", true) || trx.status.equals("Lunas", true)
+                                        Surface(
+                                            color = SlateBackground,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, SlateBorder),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { selectedReceipt = trx }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                                    Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Column {
+                                                        Text(
+                                                            text = "${trx.idTransaksi.takeLast(8)} • ${trx.tanggal} ${trx.waktu}",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${trx.metodePesanan} • ${trx.metodeBayar}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = SlateTextSecondary
+                                                        )
+                                                        val note = trx.parseCustomerNote()
+                                                        if (note.isNotBlank()) {
+                                                            Text(
+                                                                text = "Ket: $note",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = PrimaryBlue,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Column(horizontalAlignment = Alignment.End) {
+                                                    Text(
+                                                        text = Formatters.rupiah(trx.totalHarga),
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isDone) SuccessGreen else DangerRed
+                                                    )
+                                                    Text(
+                                                        text = if (isDone) "Lunas" else trx.status,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isDone) SuccessGreen else DangerRed
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (selectedReceipt != null) {
+        ReceiptPreviewDialog(
+            transaction = selectedReceipt!!,
+            settings = storeSettings,
+            onDismiss = { selectedReceipt = null },
+            onPrintClick = { viewModel.printTransactionReceipt(selectedReceipt!!) }
+        )
+    }
 }

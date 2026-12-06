@@ -12,6 +12,8 @@ import com.example.data.local.CustomerEntity
 import com.example.data.local.KasirDao
 import com.example.data.local.ProductDiscountEntity
 import com.example.data.local.ProductEntity
+import com.example.data.local.PromoVoucherEntity
+import com.example.data.local.SalesReturnEntity
 import com.example.data.local.SessionPreferences
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.StockOpnameEntity
@@ -19,13 +21,23 @@ import com.example.data.local.StoreSettingsEntity
 import com.example.data.local.SupplierEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionItemEntity
+import com.example.data.local.TutupKasirEntity
 import com.example.data.local.UserEntity
 import com.example.domain.model.ActivityLog
+import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.Customer
+import com.example.domain.model.LoyaltyConfig
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
+import com.example.domain.model.PromoVoucher
+import com.example.domain.model.ReturnCalculator
+import com.example.domain.model.ReturnJsonCodec
+import com.example.domain.model.ReturnResolutionMode
+import com.example.domain.model.ReturnedLineItem
+import com.example.domain.model.SalesReturnRecord
 import com.example.domain.model.SessionState
+import com.example.domain.model.ShiftClosingRecord
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StockOpnameRecord
 import com.example.domain.model.StoreSettings
@@ -34,6 +46,7 @@ import com.example.domain.model.TransactionRecord
 import com.example.domain.model.UserAccount
 import com.example.domain.model.WarehouseSummary
 import com.example.sync.SyncCoordinator
+import com.example.util.FinancialTotalImportBundle
 import com.example.util.Formatters
 import com.example.util.NetworkConnectivityMonitor
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +153,10 @@ class KasirRepository(
     val stockOpnamesFlow: Flow<List<StockOpnameRecord>> = dao.observeStockOpnames().map { list -> list.map { it.toDomain() } }
     val productDiscountsFlow: Flow<List<ProductDiscount>> = dao.observeProductDiscounts().map { list -> list.map { it.toDomain() } }
     val activityLogsFlow: Flow<List<ActivityLog>> = dao.observeActivityLogs().map { list -> list.map { it.toDomain() } }
+    val tutupKasirFlow: Flow<List<ShiftClosingRecord>> = dao.observeTutupKasir().map { list -> list.map { it.toDomain() } }
+    val promoVouchersFlow: Flow<List<PromoVoucher>> = dao.observePromoVouchers().map { list -> list.map { it.toDomain() } }
+    val salesReturnsFlow: Flow<List<SalesReturnRecord>> = dao.observeSalesReturns().map { list -> list.map { it.toDomain() } }
+    val loyaltyConfigFlow: Flow<LoyaltyConfig> = sessionPrefs.loyaltyConfigFlow
 
     val pendingSyncCountFlow: Flow<Int> = combine(
         listOf(
@@ -152,7 +169,10 @@ class KasirRepository(
             dao.observePendingSyncStockMovements().map { "stock_movements" to it.size },
             dao.observePendingSyncStockOpnames().map { "stock_opname" to it.size },
             dao.observePendingSyncProductDiscounts().map { "product_discounts" to it.size },
-            dao.observePendingSyncActivityLogs().map { "activity_logs" to it.size }
+            dao.observePendingSyncActivityLogs().map { "activity_logs" to it.size },
+            dao.observePendingSyncTutupKasir().map { "tutup_kasir" to it.size },
+            dao.observePendingSyncPromoVouchers().map { "promo_vouchers" to it.size },
+            dao.observePendingSyncSalesReturns().map { "sales_returns" to it.size }
         )
     ) { pairs ->
         pairs.toList()
@@ -295,16 +315,37 @@ class KasirRepository(
     }
 
     private suspend fun ensureLocalOwnerUserIfEmpty(emailLabel: String) {
+        val (savedOwnerName, savedOwnerPhoto) = sessionPrefs.getSavedOwnerProfileBackup()
         if (dao.getUsersOnce().isEmpty()) {
             dao.upsertUser(
                 UserEntity(
                     id = "USR-OWNER",
-                    nama = "Owner",
+                    nama = savedOwnerName.ifBlank { "Owner" },
                     username = "owner",
                     password = "owner123",
                     role = "Owner",
                     email = emailLabel.ifBlank { "supabase@kasirku.app" },
-                    fotoUrl = "",
+                    fotoUrl = savedOwnerPhoto,
+                    pendingSync = true
+                )
+            )
+        }
+        val currentSettings = dao.getStoreSettingsOnce()
+        val storeBackup = sessionPrefs.getSavedStoreProfileBackup()
+        if (currentSettings == null && storeBackup.namaWarung.isNotBlank()) {
+            dao.upsertStoreSettings(
+                StoreSettingsEntity(
+                    id = 1,
+                    namaWarung = storeBackup.namaWarung,
+                    alamat = storeBackup.alamat,
+                    noTelepon = storeBackup.noTelepon,
+                    catatanStruk = storeBackup.catatanStruk.ifBlank { "Terima kasih telah berbelanja!" },
+                    logoUrl = "",
+                    printerModul = "v1",
+                    printerTipe = "Bluetooth",
+                    kertasUkuran = "58mm",
+                    tampilAlamat = true,
+                    tampilTelp = true,
                     pendingSync = true
                 )
             )
@@ -363,7 +404,10 @@ class KasirRepository(
             (if ("stock_movements" in ignoredOptionalTables) 0 else dao.observePendingSyncStockMovements().first().size) +
             (if ("stock_opname" in ignoredOptionalTables) 0 else dao.observePendingSyncStockOpnames().first().size) +
             (if ("product_discounts" in ignoredOptionalTables) 0 else dao.observePendingSyncProductDiscounts().first().size) +
-            (if ("activity_logs" in ignoredOptionalTables) 0 else dao.observePendingSyncActivityLogs().first().size)
+            (if ("activity_logs" in ignoredOptionalTables) 0 else dao.observePendingSyncActivityLogs().first().size) +
+            (if ("tutup_kasir" in ignoredOptionalTables) 0 else dao.observePendingSyncTutupKasir().first().size) +
+            (if ("promo_vouchers" in ignoredOptionalTables) 0 else dao.observePendingSyncPromoVouchers().first().size) +
+            (if ("sales_returns" in ignoredOptionalTables) 0 else dao.observePendingSyncSalesReturns().first().size)
 
         coreCount > 0 ||
             optionalCount > 0 ||
@@ -374,6 +418,8 @@ class KasirRepository(
             sessionPrefs.getPendingDeletedCashFlows().isNotEmpty() ||
             ("suppliers" !in ignoredOptionalTables && sessionPrefs.getPendingDeletedSuppliers().isNotEmpty()) ||
             ("product_discounts" !in ignoredOptionalTables && sessionPrefs.getPendingDeletedDiscounts().isNotEmpty()) ||
+            ("promo_vouchers" !in ignoredOptionalTables && sessionPrefs.getPendingDeletedVouchers().isNotEmpty()) ||
+            ("sales_returns" !in ignoredOptionalTables && sessionPrefs.getPendingDeletedReturns().isNotEmpty()) ||
             sessionPrefs.isPendingResetSaldo()
     }
 
@@ -498,6 +544,9 @@ class KasirRepository(
     suspend fun upsertUser(user: UserAccount): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val isCloud = isCloudSyncEnabled()
+            if (isCloud && user.isOwner) {
+                sessionPrefs.saveOwnerProfileBackup(user.nama, user.fotoUrl)
+            }
             dao.upsertUser(UserEntity.fromDomain(user, pendingSync = isCloud))
             triggerAutomaticSyncIfCloudEnabled()
         }
@@ -549,7 +598,10 @@ class KasirRepository(
         totalHarga: Long,
         status: String,
         pendingSync: Boolean,
-        saveNewCustomer: Boolean
+        saveNewCustomer: Boolean,
+        pointsEarned: Int = 0,
+        pointsRedeemed: Int = 0,
+        creditUsed: Long = 0L
     ): CustomerEntity? {
         val cleanName = customerName.trim()
         val cleanPhone = customerPhone.trim()
@@ -573,6 +625,9 @@ class KasirRepository(
                 totalTransaksi = existing.totalTransaksi + 1,
                 totalBelanja = existing.totalBelanja + totalHarga,
                 totalHutang = if (isHutang) existing.totalHutang + totalHarga else existing.totalHutang,
+                loyaltyPoints = (existing.loyaltyPoints - pointsRedeemed.coerceAtLeast(0) + pointsEarned.coerceAtLeast(0))
+                    .coerceAtLeast(0),
+                creditBalance = (existing.creditBalance - creditUsed.coerceAtLeast(0L)).coerceAtLeast(0L),
                 updatedAtMs = now,
                 pendingSync = pendingSync
             )
@@ -584,6 +639,8 @@ class KasirRepository(
                 totalTransaksi = 1,
                 totalBelanja = totalHarga,
                 totalHutang = if (isHutang) totalHarga else 0L,
+                loyaltyPoints = pointsEarned.coerceAtLeast(0),
+                creditBalance = 0L,
                 updatedAtMs = now,
                 pendingSync = pendingSync
             )
@@ -646,13 +703,17 @@ class KasirRepository(
     suspend fun saveTransaction(
         transaction: TransactionRecord,
         deductStock: Boolean = true,
-        saveNewCustomer: Boolean = true
+        saveNewCustomer: Boolean = true,
+        appliedVoucherCode: String = "",
+        pointsEarned: Int = transaction.parsePointsEarned(),
+        pointsRedeemed: Int = transaction.parsePointsRedeemed(),
+        creditUsed: Long = transaction.parseCreditUsed()
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val session = sessionPrefs.sessionFlow.first()
+            val existingTx = dao.getTransactionById(transaction.idTransaksi)
             if (session.isDemoMode || session.databaseId == DEMO_DB_ID) {
-                val existing = dao.getTransactionById(transaction.idTransaksi)
-                if (existing == null) {
+                if (existingTx == null) {
                     val count = dao.getTransactionsOnce().size
                     validateDemoNewTransaction(count)?.let { errMsg ->
                         throw IllegalStateException(errMsg)
@@ -660,15 +721,21 @@ class KasirRepository(
                 }
             }
             val isCloud = isCloudSyncEnabled()
-            val resolvedCustomer = resolveOrUpsertCustomerFromTransaction(
-                existingCustomerId = transaction.customerId,
-                customerName = transaction.parseCustomerName(),
-                customerPhone = transaction.parseCustomerPhone(),
-                totalHarga = transaction.totalHarga,
-                status = transaction.status,
-                pendingSync = isCloud,
-                saveNewCustomer = saveNewCustomer
-            )
+            val resolvedCustomer = if (existingTx == null) {
+                resolveOrUpsertCustomerFromTransaction(
+                    existingCustomerId = transaction.customerId,
+                    customerName = transaction.parseCustomerName(),
+                    customerPhone = transaction.parseCustomerPhone(),
+                    totalHarga = transaction.totalHarga,
+                    status = transaction.status,
+                    pendingSync = isCloud,
+                    saveNewCustomer = saveNewCustomer,
+                    pointsEarned = pointsEarned,
+                    pointsRedeemed = pointsRedeemed,
+                    creditUsed = creditUsed
+                )
+            } else null
+
             val txWithCustomer = transaction.copy(
                 customerId = resolvedCustomer?.id ?: transaction.customerId
             )
@@ -677,6 +744,19 @@ class KasirRepository(
             val itemEntities = items.map { TransactionItemEntity.fromCartItem(txWithCustomer.idTransaksi, it) }
 
             dao.saveTransactionWithItems(txEntity, itemEntities)
+
+            val cleanCode = appliedVoucherCode.ifBlank { txWithCustomer.parseVoucherCode() }.trim().uppercase()
+            if (existingTx == null && cleanCode.isNotBlank()) {
+                dao.getPromoVoucherByCode(cleanCode)?.let { v ->
+                    dao.upsertPromoVoucher(
+                        v.copy(
+                            usedCount = v.usedCount + 1,
+                            updatedAtMs = System.currentTimeMillis(),
+                            pendingSync = isCloud
+                        )
+                    )
+                }
+            }
 
             if (deductStock && items.isNotEmpty()) {
                 val currentProducts = dao.getProductsOnce().associateBy { it.id }
@@ -1002,6 +1082,14 @@ class KasirRepository(
     suspend fun saveStoreSettings(settings: StoreSettings): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val isCloud = isCloudSyncEnabled()
+            if (isCloud) {
+                sessionPrefs.saveStoreProfileBackup(
+                    settings.namaWarung,
+                    settings.alamat,
+                    settings.noTelepon,
+                    settings.catatanStruk
+                )
+            }
             dao.upsertStoreSettings(StoreSettingsEntity.fromDomain(settings, pendingSync = isCloud))
             sessionPrefs.savePrinterDevice(settings.printerAddress, settings.printerName)
             sessionPrefs.saveShowLogo(settings.tampilLogo)
@@ -1035,6 +1123,491 @@ class KasirRepository(
             triggerAutomaticSyncIfCloudEnabled()
         }
     }
+
+    suspend fun saveShiftClosing(record: ShiftClosingRecord): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val isCloud = isCloudSyncEnabled()
+            dao.upsertTutupKasir(TutupKasirEntity.fromDomain(record, pendingSync = isCloud))
+            triggerAutomaticSyncIfCloudEnabled()
+        }
+    }
+
+    // --- Loyalty, Promo Voucher, & Sales Return (Retur Penjualan) ---
+
+    suspend fun saveLoyaltyConfig(config: LoyaltyConfig): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            sessionPrefs.saveLoyaltyConfig(config)
+        }
+    }
+
+    suspend fun upsertPromoVoucher(voucher: PromoVoucher): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanCode = voucher.normalizedCode
+            if (cleanCode.isBlank()) throw IllegalArgumentException("Kode voucher tidak boleh kosong.")
+            val duplicate = dao.getPromoVoucherByCode(cleanCode)
+            if (duplicate != null && duplicate.id != voucher.id) {
+                throw IllegalStateException("Kode voucher '$cleanCode' sudah digunakan.")
+            }
+            val isCloud = isCloudSyncEnabled()
+            val updated = voucher.copy(code = cleanCode, updatedAtMs = System.currentTimeMillis())
+            dao.upsertPromoVoucher(PromoVoucherEntity.fromDomain(updated, pendingSync = isCloud))
+            triggerAutomaticSyncIfCloudEnabled()
+        }
+    }
+
+    suspend fun deletePromoVoucher(voucherId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            dao.deletePromoVoucherById(voucherId)
+            if (isCloudSyncEnabled()) {
+                sessionPrefs.addPendingDeletedVoucher(voucherId)
+            }
+            triggerAutomaticSyncIfCloudEnabled()
+        }
+    }
+
+    suspend fun adjustCustomerLoyalty(
+        customerId: String,
+        pointsDelta: Int,
+        creditDelta: Long,
+        tierOverride: String? = null
+    ): Result<Customer> = withContext(Dispatchers.IO) {
+        runCatching {
+            val existing = dao.getCustomerById(customerId)
+                ?: throw IllegalArgumentException("Pelanggan tidak ditemukan.")
+            val isCloud = isCloudSyncEnabled()
+            val updated = existing.copy(
+                loyaltyPoints = (existing.loyaltyPoints + pointsDelta).coerceAtLeast(0),
+                creditBalance = (existing.creditBalance + creditDelta).coerceAtLeast(0L),
+                tierOverride = tierOverride ?: existing.tierOverride,
+                updatedAtMs = System.currentTimeMillis(),
+                pendingSync = isCloud
+            )
+            dao.upsertCustomer(updated)
+            triggerAutomaticSyncIfCloudEnabled()
+            updated.toDomain()
+        }
+    }
+
+    suspend fun processSalesReturn(
+        transactionId: String,
+        returnedItems: List<ReturnedLineItem>,
+        resolutionMode: ReturnResolutionMode,
+        paymentMethod: String,
+        exchangeItems: List<CartItem> = emptyList(),
+        exchangeDifferenceSettlement: String = "Tunai",
+        alasan: String,
+        catatan: String,
+        petugas: String
+    ): Result<SalesReturnRecord> = withContext(Dispatchers.IO) {
+        runCatching {
+            val txEntity = dao.getTransactionById(transactionId)
+                ?: throw IllegalArgumentException("Nota transaksi '$transactionId' tidak ditemukan.")
+            val txDomain = txEntity.toDomain()
+            val validReturned = returnedItems.filter { it.qty > 0 }
+            if (validReturned.isEmpty()) {
+                throw IllegalArgumentException("Pilih minimal 1 barang yang akan diretur.")
+            }
+
+            // Validate remaining returnable quantity per product against previous returns
+            val priorReturns = dao.getSalesReturnsByTransactionId(transactionId)
+                .flatMap { it.toDomain().parseReturnedItems() }
+            val remainingMap = ReturnCalculator.computeRemainingReturnableByProduct(
+                purchasedItems = txDomain.parseItems(),
+                previousReturnedItems = priorReturns
+            )
+            validReturned.forEach { item ->
+                val allowed = remainingMap[item.productId] ?: 0
+                if (item.qty > allowed) {
+                    throw IllegalStateException(
+                        "Jumlah retur '${item.namaProduk}' (${item.qty}) melebihi sisa yang bisa diretur ($allowed)."
+                    )
+                }
+            }
+
+            if (resolutionMode == ReturnResolutionMode.EXCHANGE_GOODS && exchangeItems.none { it.qty > 0 }) {
+                throw IllegalArgumentException("Pilih minimal 1 barang pengganti untuk mode Tukar Barang.")
+            }
+
+            val totalReturnValue = validReturned.sumOf { it.subtotal }.coerceAtLeast(0L)
+            val validExchange = if (resolutionMode == ReturnResolutionMode.EXCHANGE_GOODS) {
+                exchangeItems.filter { it.qty > 0 }
+            } else {
+                emptyList()
+            }
+            val totalExchangeValue = validExchange.sumOf { it.subtotal }.coerceAtLeast(0L)
+            val netDifference = if (resolutionMode == ReturnResolutionMode.EXCHANGE_GOODS) {
+                ReturnCalculator.computeExchangeNetDifference(totalReturnValue, totalExchangeValue)
+            } else {
+                0L
+            }
+
+            val custName = txDomain.parseCustomerName()
+            val custPhone = txDomain.parseCustomerPhone()
+            var targetCustomer = when {
+                !txEntity.customerId.isNullOrBlank() -> dao.getCustomerById(txEntity.customerId)
+                custPhone.isNotBlank() -> dao.getCustomerByPhone(custPhone)
+                custName.isNotBlank() -> dao.getCustomerByName(custName)
+                else -> null
+            }
+
+            val needsCustomerCredit = resolutionMode == ReturnResolutionMode.STORE_CREDIT ||
+                (resolutionMode == ReturnResolutionMode.EXCHANGE_GOODS && netDifference < 0L && exchangeDifferenceSettlement.equals("Saldo", ignoreCase = true))
+
+            if (needsCustomerCredit && targetCustomer == null && custName.isBlank() && custPhone.isBlank()) {
+                throw IllegalStateException("Transaksi ini tidak memiliki data pelanggan. Pilih Refund Tunai/Non-Tunai atau Tukar Barang.")
+            }
+
+            val isCloud = isCloudSyncEnabled()
+            val nowDate = Formatters.todayDate()
+            val nowTime = Formatters.currentTime()
+            val returnId = Formatters.generateId("RTR")
+            val cleanReason = alasan.trim().ifBlank { "Retur Pelanggan" }
+            val cleanNote = catatan.trim()
+            val effectiveMethod = when (resolutionMode) {
+                ReturnResolutionMode.REFUND_CASH -> if (paymentMethod == "Non-Tunai") "Non-Tunai" else "Tunai"
+                ReturnResolutionMode.STORE_CREDIT -> "Saldo Pelanggan"
+                ReturnResolutionMode.EXCHANGE_GOODS -> if (netDifference == 0L) "Tukar Setara" else exchangeDifferenceSettlement
+            }
+
+            // 1. Auto-restore warehouse stock for returned items marked restoreStock = true
+            var restoredUnits = 0
+            validReturned.forEach { retItem ->
+                if (retItem.restoreStock) {
+                    val prod = dao.getProductById(retItem.productId)
+                    if (prod != null && prod.stok >= 0) {
+                        val newStock = prod.stok + retItem.qty
+                        dao.updateProductStock(
+                            productId = prod.id,
+                            newStock = newStock,
+                            pendingSync = isCloud
+                        )
+                        dao.upsertStockMovement(
+                            StockMovementEntity(
+                                id = Formatters.generateId("MOV"),
+                                productId = prod.id,
+                                namaProduk = prod.namaProduk,
+                                jenis = "RETUR",
+                                qtyPerubahan = retItem.qty,
+                                stokSebelum = prod.stok,
+                                stokSesudah = newStock,
+                                hargaSatuan = retItem.hargaSatuan,
+                                supplierId = "",
+                                supplierNama = custName,
+                                noReferensi = returnId,
+                                catatan = "Pemulihan stok retur ${txEntity.idTransaksi}: $cleanReason",
+                                tanggal = nowDate,
+                                waktu = nowTime,
+                                petugas = petugas,
+                                pendingSync = isCloud
+                            )
+                        )
+                    }
+                    restoredUnits += retItem.qty
+                }
+            }
+
+            // 2. Deduct stock for exchange replacement items
+            validExchange.forEach { exItem ->
+                val prod = dao.getProductById(exItem.productId)
+                if (prod != null && prod.stok >= 0) {
+                    val newStock = (prod.stok - exItem.qty).coerceAtLeast(0)
+                    dao.updateProductStock(
+                        productId = prod.id,
+                        newStock = newStock,
+                        pendingSync = isCloud
+                    )
+                    dao.upsertStockMovement(
+                        StockMovementEntity(
+                            id = Formatters.generateId("MOV"),
+                            productId = prod.id,
+                            namaProduk = prod.namaProduk,
+                            jenis = "TUKAR_KELUAR",
+                            qtyPerubahan = -exItem.qty,
+                            stokSebelum = prod.stok,
+                            stokSesudah = newStock,
+                            hargaSatuan = exItem.hargaJual,
+                            supplierId = "",
+                            supplierNama = custName,
+                            noReferensi = returnId,
+                            catatan = "Barang pengganti retur ${txEntity.idTransaksi}",
+                            tanggal = nowDate,
+                            waktu = nowTime,
+                            petugas = petugas,
+                            pendingSync = isCloud
+                        )
+                    )
+                }
+            }
+
+            // 3. Apply financial settlement (CashFlow Keluar/Masuk or Customer Credit Balance)
+            if (needsCustomerCredit) {
+                val creditGain = if (resolutionMode == ReturnResolutionMode.STORE_CREDIT) totalReturnValue else (-netDifference)
+                val nowMs = System.currentTimeMillis()
+                val updatedCust = if (targetCustomer != null) {
+                    targetCustomer.copy(
+                        creditBalance = (targetCustomer.creditBalance + creditGain).coerceAtLeast(0L),
+                        updatedAtMs = nowMs,
+                        pendingSync = isCloud
+                    )
+                } else {
+                    CustomerEntity(
+                        id = Formatters.generateId("CST"),
+                        nama = custName.ifBlank { custPhone },
+                        noTelepon = custPhone,
+                        creditBalance = creditGain.coerceAtLeast(0L),
+                        updatedAtMs = nowMs,
+                        pendingSync = isCloud
+                    )
+                }
+                dao.upsertCustomer(updatedCust)
+                targetCustomer = updatedCust
+            }
+
+            if (resolutionMode == ReturnResolutionMode.REFUND_CASH && totalReturnValue > 0L) {
+                dao.upsertCashFlow(
+                    CashFlowEntity(
+                        idKas = Formatters.generateId("KAS"),
+                        tanggal = nowDate,
+                        waktu = nowTime,
+                        jenisTransaksi = "Keluar",
+                        metode = if (paymentMethod == "Non-Tunai") "Non-Tunai" else "Tunai",
+                        nominal = totalReturnValue,
+                        keterangan = "Refund Retur $returnId (${txEntity.idTransaksi}): $cleanReason",
+                        inputOleh = petugas,
+                        pendingSync = isCloud
+                    )
+                )
+            } else if (resolutionMode == ReturnResolutionMode.EXCHANGE_GOODS && netDifference != 0L) {
+                if (netDifference > 0L) {
+                    dao.upsertCashFlow(
+                        CashFlowEntity(
+                            idKas = Formatters.generateId("KAS"),
+                            tanggal = nowDate,
+                            waktu = nowTime,
+                            jenisTransaksi = "Masuk",
+                            metode = if (exchangeDifferenceSettlement == "Non-Tunai") "Non-Tunai" else "Tunai",
+                            nominal = netDifference,
+                            keterangan = "Tambah Bayar Tukar Barang $returnId (${txEntity.idTransaksi})",
+                            inputOleh = petugas,
+                            pendingSync = isCloud
+                        )
+                    )
+                } else if (!exchangeDifferenceSettlement.equals("Saldo", ignoreCase = true)) {
+                    dao.upsertCashFlow(
+                        CashFlowEntity(
+                            idKas = Formatters.generateId("KAS"),
+                            tanggal = nowDate,
+                            waktu = nowTime,
+                            jenisTransaksi = "Keluar",
+                            metode = if (exchangeDifferenceSettlement == "Non-Tunai") "Non-Tunai" else "Tunai",
+                            nominal = -netDifference,
+                            keterangan = "Selisih Refund Tukar Barang $returnId (${txEntity.idTransaksi})",
+                            inputOleh = petugas,
+                            pendingSync = isCloud
+                        )
+                    )
+                }
+            }
+
+            // 4. Persist SalesReturnEntity
+            val nowMs = System.currentTimeMillis()
+            val domainRecord = SalesReturnRecord(
+                id = returnId,
+                transactionId = txEntity.idTransaksi,
+                customerId = targetCustomer?.id ?: txEntity.customerId,
+                customerName = targetCustomer?.nama ?: custName,
+                customerPhone = targetCustomer?.noTelepon ?: custPhone,
+                tanggal = nowDate,
+                waktu = nowTime,
+                kasir = petugas,
+                resolutionMode = resolutionMode.name,
+                paymentMethod = effectiveMethod,
+                alasan = cleanReason,
+                catatan = cleanNote,
+                returnedItemsJson = ReturnJsonCodec.encodeReturnedItems(validReturned),
+                exchangeItemsJson = ReturnJsonCodec.encodeExchangeItems(validExchange),
+                totalReturnValue = totalReturnValue,
+                totalExchangeValue = totalExchangeValue,
+                netAdjustmentAmount = netDifference,
+                stockRestoredCount = restoredUnits,
+                createdAtMs = nowMs,
+                updatedAtMs = nowMs
+            )
+            dao.upsertSalesReturn(SalesReturnEntity.fromDomain(domainRecord, pendingSync = isCloud))
+            triggerAutomaticSyncIfCloudEnabled()
+            domainRecord
+        }
+    }
+
+    // --- Report Batch Import Helpers (Offline-First Room + Sync Queue) ---
+
+    suspend fun importTransactionsBatch(records: List<TransactionRecord>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (records.isEmpty()) return@runCatching 0
+                val isCloud = isCloudSyncEnabled()
+                val existingTxIds = dao.getTransactionsOnce().mapTo(HashSet()) { it.idTransaksi }
+                var savedCount = 0
+                records.forEach { trx ->
+                    val isNew = trx.idTransaksi !in existingTxIds
+                    val customerName = trx.parseCustomerName()
+                    val customerPhone = trx.parseCustomerPhone()
+                    val resolvedCustomer = if (isNew && (customerName.isNotBlank() || customerPhone.isNotBlank())) {
+                        resolveOrUpsertCustomerFromTransaction(
+                            existingCustomerId = trx.customerId,
+                            customerName = customerName,
+                            customerPhone = customerPhone,
+                            totalHarga = trx.totalHarga,
+                            status = trx.status,
+                            pendingSync = isCloud,
+                            saveNewCustomer = true
+                        )
+                    } else null
+                    val finalTrx = trx.copy(customerId = resolvedCustomer?.id ?: trx.customerId)
+                    val txEntity = TransactionEntity.fromDomain(finalTrx, pendingSync = isCloud)
+                    val items = finalTrx.parseItems().map {
+                        TransactionItemEntity.fromCartItem(finalTrx.idTransaksi, it)
+                    }
+                    dao.saveTransactionWithItems(txEntity, items)
+                    existingTxIds.add(finalTrx.idTransaksi)
+                    savedCount++
+                }
+                triggerAutomaticSyncIfCloudEnabled()
+                savedCount
+            }
+        }
+
+    suspend fun importProductsAndWarehouseBatch(
+        incoming: List<Product>,
+        petugas: String = "Owner"
+    ): Result<Pair<Int, Int>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (incoming.isEmpty()) return@runCatching 0 to 0
+            val isCloud = isCloudSyncEnabled()
+            val existing = dao.getProductsOnce().map { it.toDomain() }
+            val byBarcode = existing.filter { it.kodeBarcode.isNotBlank() }
+                .associateBy { it.kodeBarcode.trim().lowercase() }
+            val byName = existing.associateBy { it.namaProduk.trim().lowercase() }
+            val today = Formatters.todayDate()
+            val time = Formatters.currentTime()
+
+            val toUpsert = mutableListOf<ProductEntity>()
+            val movements = mutableListOf<StockMovementEntity>()
+            var updated = 0
+            var inserted = 0
+
+            incoming.forEach { raw ->
+                val match = byBarcode[raw.kodeBarcode.trim().lowercase()]
+                    ?: byName[raw.namaProduk.trim().lowercase()]
+                if (match != null) {
+                    val merged = match.copy(
+                        kodeBarcode = raw.kodeBarcode.ifBlank { match.kodeBarcode },
+                        namaProduk = raw.namaProduk.ifBlank { match.namaProduk },
+                        kategori = raw.kategori.ifBlank { match.kategori },
+                        hargaBeli = if (raw.hargaBeli > 0L) raw.hargaBeli else match.hargaBeli,
+                        hargaJual = if (raw.hargaJual > 0L) raw.hargaJual else match.hargaJual,
+                        stok = raw.stok,
+                        satuan = raw.satuan.ifBlank { match.satuan },
+                        expiredDate = raw.expiredDate.ifBlank { match.expiredDate }
+                    )
+                    toUpsert.add(ProductEntity.fromDomain(merged, pendingSync = isCloud))
+                    if (merged.stok != match.stok && merged.stok >= 0 && match.stok >= 0) {
+                        val delta = merged.stok - match.stok
+                        movements.add(
+                            StockMovementEntity(
+                                id = Formatters.generateId("MOV"),
+                                productId = merged.id,
+                                namaProduk = merged.namaProduk,
+                                jenis = if (delta > 0) "MASUK" else "KOREKSI",
+                                qtyPerubahan = delta,
+                                stokSebelum = match.stok,
+                                stokSesudah = merged.stok,
+                                hargaSatuan = merged.hargaBeli,
+                                supplierId = "",
+                                supplierNama = "",
+                                noReferensi = "IMPORT-GDG",
+                                catatan = "Impor Excel Gudang",
+                                tanggal = today,
+                                waktu = time,
+                                petugas = petugas,
+                                pendingSync = isCloud
+                            )
+                        )
+                    }
+                    updated++
+                } else {
+                    toUpsert.add(ProductEntity.fromDomain(raw, pendingSync = isCloud))
+                    inserted++
+                }
+            }
+            if (toUpsert.isNotEmpty()) dao.insertProducts(toUpsert)
+            if (movements.isNotEmpty()) dao.insertStockMovements(movements)
+            triggerAutomaticSyncIfCloudEnabled()
+            updated to inserted
+        }
+    }
+
+    suspend fun importStockMovementsBatch(movements: List<StockMovement>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (movements.isEmpty()) return@runCatching 0
+                val isCloud = isCloudSyncEnabled()
+                dao.insertStockMovements(movements.map { StockMovementEntity.fromDomain(it, pendingSync = isCloud) })
+                triggerAutomaticSyncIfCloudEnabled()
+                movements.size
+            }
+        }
+
+    suspend fun importProductExpiryBatch(updates: List<Product>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (updates.isEmpty()) return@runCatching 0
+                val isCloud = isCloudSyncEnabled()
+                dao.insertProducts(updates.map { ProductEntity.fromDomain(it, pendingSync = isCloud) })
+                triggerAutomaticSyncIfCloudEnabled()
+                updates.size
+            }
+        }
+
+    suspend fun importCashFlowsBatch(cashFlows: List<CashFlowRecord>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (cashFlows.isEmpty()) return@runCatching 0
+                val isCloud = isCloudSyncEnabled()
+                dao.insertCashFlows(cashFlows.map { CashFlowEntity.fromDomain(it, pendingSync = isCloud) })
+                triggerAutomaticSyncIfCloudEnabled()
+                cashFlows.size
+            }
+        }
+
+    suspend fun importShiftClosingsBatch(records: List<ShiftClosingRecord>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (records.isEmpty()) return@runCatching 0
+                val isCloud = isCloudSyncEnabled()
+                dao.insertTutupKasirList(records.map { TutupKasirEntity.fromDomain(it, pendingSync = isCloud) })
+                triggerAutomaticSyncIfCloudEnabled()
+                records.size
+            }
+        }
+
+    suspend fun importFinancialTotalBatch(bundle: FinancialTotalImportBundle): Result<Pair<Int, Int>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val txCount = if (bundle.transactions.isNotEmpty()) {
+                    importTransactionsBatch(bundle.transactions).getOrThrow()
+                } else 0
+                val kasCount = if (bundle.cashFlows.isNotEmpty()) {
+                    val isCloud = isCloudSyncEnabled()
+                    dao.insertCashFlows(bundle.cashFlows.map { CashFlowEntity.fromDomain(it, pendingSync = isCloud) })
+                    bundle.cashFlows.size
+                } else 0
+                if (kasCount > 0 && txCount == 0) {
+                    triggerAutomaticSyncIfCloudEnabled()
+                }
+                txCount to kasCount
+            }
+        }
 
     suspend fun verifySavedSupabaseReachable(): Boolean = withContext(Dispatchers.IO) {
         val url = sessionPrefs.getSupabaseUrl().trim().trimEnd('/')
@@ -1195,6 +1768,17 @@ class KasirRepository(
 
     suspend fun disconnectDatabase(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val session = sessionPrefs.sessionFlow.first()
+            if (!session.isDemoMode && session.databaseId != DEMO_DB_ID) {
+                dao.getUsersOnce().firstOrNull {
+                    it.id == "USR-OWNER" || it.role.equals("Owner", ignoreCase = true)
+                }?.let { owner ->
+                    sessionPrefs.saveOwnerProfileBackup(owner.nama, owner.fotoUrl)
+                }
+                dao.getStoreSettingsOnce()?.let { st ->
+                    sessionPrefs.saveStoreProfileBackup(st.namaWarung, st.alamat, st.noTelepon, st.catatanStruk)
+                }
+            }
             KasirApplication.isActiveProcessDemoSession = false
             clearAllLocalTables()
             clearAllPendingDeletionFlags()
@@ -1210,6 +1794,8 @@ class KasirRepository(
         sessionPrefs.clearPendingDeletedCashFlows()
         sessionPrefs.clearPendingDeletedSuppliers()
         sessionPrefs.clearPendingDeletedDiscounts()
+        sessionPrefs.clearPendingDeletedVouchers()
+        sessionPrefs.clearPendingDeletedReturns()
         sessionPrefs.setPendingResetSaldo(false)
     }
 
@@ -1220,8 +1806,11 @@ class KasirRepository(
     }
 
     private suspend fun clearAllLocalTables() {
+        dao.clearSalesReturns()
+        dao.clearPromoVouchers()
         dao.clearTransactions()
         dao.clearCashFlows()
+        dao.clearTutupKasir()
         dao.clearStockMovements()
         dao.clearStockOpnames()
         dao.clearSuppliers()
@@ -1271,6 +1860,40 @@ class KasirRepository(
                 tampilAlamat = true,
                 tampilTelp = true,
                 pendingSync = false
+            )
+        )
+        dao.insertPromoVouchers(
+            listOf(
+                PromoVoucherEntity(
+                    id = "VCR-DEMO-1",
+                    code = "HEMAT10",
+                    name = "Diskon Hemat 10%",
+                    discountType = PromoVoucher.TYPE_PERCENT,
+                    discountValue = 10L,
+                    minPurchase = 30_000L,
+                    maxDiscount = 20_000L,
+                    quota = 100,
+                    usedCount = 0,
+                    expiryDate = "",
+                    minTier = "REGULER",
+                    active = true,
+                    pendingSync = false
+                ),
+                PromoVoucherEntity(
+                    id = "VCR-DEMO-2",
+                    code = "VIP5000",
+                    name = "Potongan Member Silver+",
+                    discountType = PromoVoucher.TYPE_NOMINAL,
+                    discountValue = 5_000L,
+                    minPurchase = 50_000L,
+                    maxDiscount = 0L,
+                    quota = 50,
+                    usedCount = 0,
+                    expiryDate = "",
+                    minTier = "SILVER",
+                    active = true,
+                    pendingSync = false
+                )
             )
         )
     }

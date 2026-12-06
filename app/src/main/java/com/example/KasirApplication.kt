@@ -11,6 +11,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import com.example.sync.SupabaseKeepAliveWorker
 import com.example.sync.SupabaseSyncWorker
 import com.example.sync.SyncCoordinator
 import com.example.sync.SyncNotificationHelper
@@ -26,6 +27,7 @@ class KasirApplication : Application(), Configuration.Provider {
         super.onCreate()
         SyncNotificationHelper.ensureChannel(applicationContext)
         SyncCoordinator.ensurePeriodicBackgroundSync(applicationContext)
+        SyncCoordinator.ensureDailyKeepAlivePing(applicationContext)
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
@@ -55,6 +57,7 @@ class KasirWorkerFactory : WorkerFactory() {
         return when (workerClassName) {
             LEGACY_SHEETS_WORKER_CLASS -> LegacySheetsRetirementWorker(appContext, workerParameters)
             SupabaseSyncWorker::class.java.name -> SupabaseSyncWorker(appContext, workerParameters)
+            SupabaseKeepAliveWorker::class.java.name -> SupabaseKeepAliveWorker(appContext, workerParameters)
             else -> null
         }
     }

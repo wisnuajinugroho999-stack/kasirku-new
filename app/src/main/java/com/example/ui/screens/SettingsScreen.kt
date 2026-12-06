@@ -133,6 +133,7 @@ fun SettingsScreen(
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCropTarget by remember { mutableStateOf("") } // "owner" or "logo"
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
     var webUrlDraft by remember(savedWebAppUrl) { mutableStateOf(savedWebAppUrl) }
 
@@ -636,6 +637,76 @@ fun SettingsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
                     ) {
                         Text("Hubungkan WA")
+                    }
+                }
+            }
+        }
+
+        if (!session.isDemoMode) {
+            item {
+                SettingsCard(title = "Penjaga Supabase Aktif (Anti-Pause)", icon = Icons.Default.CloudUpload) {
+                    val lastPingLabel = remember(keepAliveStatus.lastPingMs) {
+                        if (keepAliveStatus.lastPingMs <= 0L) {
+                            "Belum ada ping tercatat"
+                        } else {
+                            java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale("id", "ID"))
+                                .format(java.util.Date(keepAliveStatus.lastPingMs))
+                        }
+                    }
+                    Surface(
+                        color = when (keepAliveStatus.lastSuccess) {
+                            true -> com.example.ui.theme.SuccessGreenContainer
+                            false -> com.example.ui.theme.DangerRedContainer
+                            null -> PrimaryBlueContainer.copy(alpha = 0.55f)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Jadwal Otomatis: Setiap 24 Jam (WorkManager)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue
+                            )
+                            Text(
+                                text = "Ping terakhir: $lastPingLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateTextPrimary
+                            )
+                            if (keepAliveStatus.lastMessage.isNotBlank()) {
+                                Text(
+                                    text = "Hasil: ${keepAliveStatus.lastMessage}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when (keepAliveStatus.lastSuccess) {
+                                        true -> SuccessGreen
+                                        false -> DangerRed
+                                        null -> SlateTextSecondary
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Menjaga proyek Supabase Anda tetap aktif setiap hari agar tidak di-pause otomatis oleh server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateTextSecondary
+                    )
+                    Button(
+                        onClick = { viewModel.pingSupabaseNow() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_test_keep_alive_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Tes Ping Sekarang", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

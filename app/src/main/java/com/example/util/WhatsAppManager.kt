@@ -96,6 +96,10 @@ object WhatsAppManager {
         if (customer.isNotBlank()) {
             sb.appendLine("Pelanggan: $customer")
         }
+        val customerNote = transaction.parseCustomerNote()
+        if (customerNote.isNotBlank()) {
+            sb.appendLine("Ket     : $customerNote")
+        }
         val specialLabel = transaction.parseSpecialPriceLabel()
         if (specialLabel.isNotBlank() || transaction.metodePesanan.startsWith("Harga Khusus", ignoreCase = true)) {
             sb.appendLine("Mode    : ${transaction.metodePesanan}")
@@ -108,6 +112,15 @@ object WhatsAppManager {
             it.items.isNotEmpty() || it.discountShare > 0L || it.serviceShare > 0L || it.taxShare > 0L
         }
         val totalDiskon = transaction.parseTotalDiscount()
+
+        val voucherCode = transaction.parseVoucherCode()
+        val voucherDisc = transaction.parseVoucherDiscount()
+        val tierName = transaction.parseMemberTierName()
+        val tierDisc = transaction.parseMemberTierDiscount()
+        val ptsRedeemed = transaction.parsePointsRedeemed()
+        val ptsDisc = transaction.parsePointsDiscount()
+        val creditUsed = transaction.parseCreditUsed()
+        val ptsEarned = transaction.parsePointsEarned()
 
         if (hasItemizedSplit) {
             sb.appendLine("*RINCIAN PER PEMESAN (${splits.size} Org):*")
@@ -147,7 +160,8 @@ object WhatsAppManager {
                 sb.appendLine("Total Kembali : ${Formatters.rupiah(transaction.kembalian)}")
             }
         } else {
-            transaction.parseItems().forEach { item ->
+            val parsedItems = transaction.parseItems()
+            parsedItems.forEach { item ->
                 sb.appendLine("• ${item.namaProduk}")
                 if (item.diskonPerUnit > 0L && item.hargaAsli > item.hargaJual) {
                     sb.appendLine("  ${item.qty} ${item.satuan} x ${Formatters.rupiah(item.hargaAsli)} = ${Formatters.rupiah(item.hargaAsli * item.qty)}")
@@ -158,12 +172,22 @@ object WhatsAppManager {
                 }
             }
             sb.appendLine("--------------------------------")
-            val subtotalBeforeAdj = (transaction.totalHarga + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
-            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+            val itemDisc = parsedItems.sumOf { it.diskonSubtotal }
+            val promoDisc = tierDisc + voucherDisc + ptsDisc
+            val subtotalBeforeAdj = (transaction.totalHarga + creditUsed + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
+            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L || creditUsed > 0L) {
                 sb.appendLine("Subtotal      : ${Formatters.rupiah(subtotalBeforeAdj)}")
-                if (totalDiskon > 0L) sb.appendLine("Total Diskon  : -${Formatters.rupiah(totalDiskon)}")
+                if (promoDisc == 0L) {
+                    if (totalDiskon > 0L) sb.appendLine("Total Diskon  : -${Formatters.rupiah(totalDiskon)}")
+                } else {
+                    if (itemDisc > 0L) sb.appendLine("Diskon Produk : -${Formatters.rupiah(itemDisc)}")
+                    if (tierDisc > 0L) sb.appendLine("Diskon ${tierName.ifBlank { "Member" }}: -${Formatters.rupiah(tierDisc)}")
+                    if (voucherDisc > 0L) sb.appendLine("Voucher ($voucherCode): -${Formatters.rupiah(voucherDisc)}")
+                    if (ptsDisc > 0L) sb.appendLine("Tukar $ptsRedeemed Poin: -${Formatters.rupiah(ptsDisc)}")
+                }
                 if (splitMeta.serviceFee > 0L) sb.appendLine("${splitMeta.serviceLabel} : +${Formatters.rupiah(splitMeta.serviceFee)}")
                 if (splitMeta.taxAmount > 0L) sb.appendLine("${splitMeta.taxLabel} (${splitMeta.taxPercent}%): +${Formatters.rupiah(splitMeta.taxAmount)}")
+                if (creditUsed > 0L) sb.appendLine("Saldo Kredit  : -${Formatters.rupiah(creditUsed)}")
             }
             sb.appendLine("*TOTAL   : ${Formatters.rupiah(transaction.totalHarga)}*")
             sb.appendLine("Bayar (${transaction.metodeBayar}): ${Formatters.rupiah(transaction.bayar)}")
@@ -177,6 +201,17 @@ object WhatsAppManager {
                     sb.appendLine("  Bayar ${Formatters.rupiah(sp.paid)} • Kembali ${Formatters.rupiah(sp.change)}")
                 }
             }
+        }
+        if (ptsEarned > 0 || tierName.isNotBlank()) {
+            sb.appendLine("--------------------------------")
+            val loyaltyTxt = buildString {
+                if (tierName.isNotBlank()) append("Member: $tierName")
+                if (ptsEarned > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("+$ptsEarned Poin Loyalty")
+                }
+            }
+            sb.appendLine(loyaltyTxt)
         }
         sb.appendLine("--------------------------------")
         if (settings.catatanStruk.isNotBlank()) {
@@ -292,13 +327,25 @@ object WhatsAppManager {
         }
         val totalDiskon = transaction.parseTotalDiscount()
         val specialLabel = transaction.parseSpecialPriceLabel()
+        val customerNote = transaction.parseCustomerNote()
+        val voucherCode = transaction.parseVoucherCode()
+        val voucherDisc = transaction.parseVoucherDiscount()
+        val tierName = transaction.parseMemberTierName()
+        val tierDisc = transaction.parseMemberTierDiscount()
+        val ptsRedeemed = transaction.parsePointsRedeemed()
+        val ptsDisc = transaction.parsePointsDiscount()
+        val creditUsed = transaction.parseCreditUsed()
+        val ptsEarned = transaction.parsePointsEarned()
         val splitItemsTotal = splits.sumOf { it.items.size }
-        val estHeight = 600 +
+        val estHeight = 620 +
             (if (hasItemizedSplit) 0 else items.size * 76) +
-            (if (totalDiskon > 0L) 56 else 0) +
+            (if (totalDiskon > 0L) 100 else 0) +
+            (if (creditUsed > 0L) 28 else 0) +
+            (if (ptsEarned > 0 || tierName.isNotBlank()) 32 else 0) +
             (if (splitMeta.serviceFee > 0L) 30 else 0) +
             (if (splitMeta.taxAmount > 0L) 30 else 0) +
             (if (specialLabel.isNotBlank()) 32 else 0) +
+            (if (customerNote.isNotBlank()) 28 else 0) +
             (if (splits.isNotEmpty()) 96 + splits.size * 150 + splitItemsTotal * 28 else 0)
         val bitmap = Bitmap.createBitmap(width, estHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap).apply { drawColor(Color.WHITE) }
@@ -363,6 +410,10 @@ object WhatsAppManager {
         val customer = transaction.parseCustomerName()
         if (customer.isNotBlank()) {
             canvas.drawText("Pelanggan: $customer", pad, y, leftPaint)
+            y += 24f
+        }
+        if (customerNote.isNotBlank()) {
+            canvas.drawText("Ket: ${customerNote.take(40)}", pad, y, leftPaint)
             y += 24f
         }
         if (specialLabel.isNotBlank() || transaction.metodePesanan.startsWith("Harga Khusus", ignoreCase = true)) {
@@ -480,15 +531,40 @@ object WhatsAppManager {
 
             canvas.drawLine(pad, y, width - pad, y, dividerPaint)
             y += 30f
-            val subtotalBeforeAdj = (transaction.totalHarga + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
-            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+            val itemDisc = items.sumOf { it.diskonSubtotal }
+            val promoDisc = tierDisc + voucherDisc + ptsDisc
+            val subtotalBeforeAdj = (transaction.totalHarga + creditUsed + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
+            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L || creditUsed > 0L) {
                 canvas.drawText("Subtotal", pad, y, leftPaint)
                 canvas.drawText(Formatters.rupiah(subtotalBeforeAdj), width - pad, y, rightPaint)
                 y += 24f
-                if (totalDiskon > 0L) {
-                    canvas.drawText("Total Diskon", pad, y, leftPaint)
-                    canvas.drawText("-${Formatters.rupiah(totalDiskon)}", width - pad, y, rightPaint)
-                    y += 24f
+                if (promoDisc == 0L) {
+                    if (totalDiskon > 0L) {
+                        canvas.drawText("Total Diskon", pad, y, leftPaint)
+                        canvas.drawText("-${Formatters.rupiah(totalDiskon)}", width - pad, y, rightPaint)
+                        y += 24f
+                    }
+                } else {
+                    if (itemDisc > 0L) {
+                        canvas.drawText("Diskon Produk", pad, y, leftPaint)
+                        canvas.drawText("-${Formatters.rupiah(itemDisc)}", width - pad, y, rightPaint)
+                        y += 24f
+                    }
+                    if (tierDisc > 0L) {
+                        canvas.drawText("Diskon ${tierName.ifBlank { "Member" }}".take(26), pad, y, leftPaint)
+                        canvas.drawText("-${Formatters.rupiah(tierDisc)}", width - pad, y, rightPaint)
+                        y += 24f
+                    }
+                    if (voucherDisc > 0L) {
+                        canvas.drawText("Voucher ($voucherCode)".take(26), pad, y, leftPaint)
+                        canvas.drawText("-${Formatters.rupiah(voucherDisc)}", width - pad, y, rightPaint)
+                        y += 24f
+                    }
+                    if (ptsDisc > 0L) {
+                        canvas.drawText("Tukar $ptsRedeemed Poin".take(26), pad, y, leftPaint)
+                        canvas.drawText("-${Formatters.rupiah(ptsDisc)}", width - pad, y, rightPaint)
+                        y += 24f
+                    }
                 }
                 if (splitMeta.serviceFee > 0L) {
                     canvas.drawText(splitMeta.serviceLabel.take(26), pad, y, leftPaint)
@@ -498,6 +574,11 @@ object WhatsAppManager {
                 if (splitMeta.taxAmount > 0L) {
                     canvas.drawText("${splitMeta.taxLabel} (${splitMeta.taxPercent}%)".take(26), pad, y, leftPaint)
                     canvas.drawText("+${Formatters.rupiah(splitMeta.taxAmount)}", width - pad, y, rightPaint)
+                    y += 24f
+                }
+                if (creditUsed > 0L) {
+                    canvas.drawText("Saldo Kredit", pad, y, leftPaint)
+                    canvas.drawText("-${Formatters.rupiah(creditUsed)}", width - pad, y, rightPaint)
                     y += 24f
                 }
             }
@@ -526,6 +607,19 @@ object WhatsAppManager {
                 }
                 centerPaint.textAlign = Paint.Align.CENTER
             }
+        }
+        if (ptsEarned > 0 || tierName.isNotBlank()) {
+            val loyaltyTxt = buildString {
+                if (tierName.isNotBlank()) append("Member: $tierName")
+                if (ptsEarned > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("+$ptsEarned Poin")
+                }
+            }
+            canvas.drawLine(pad, y, width - pad, y, dividerPaint)
+            y += 26f
+            canvas.drawText(loyaltyTxt, cx, y, centerPaint)
+            y += 22f
         }
         canvas.drawLine(pad, y, width - pad, y, dividerPaint)
         y += 30f

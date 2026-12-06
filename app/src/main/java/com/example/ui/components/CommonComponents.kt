@@ -1,11 +1,22 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.MotionEvent
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -49,7 +60,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Loop
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -85,14 +100,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -107,12 +129,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.RECEIPT_PROMO_FOOTER
+import com.example.domain.model.ScannerSettings
 import com.example.domain.model.StoreSettings
 import com.example.domain.model.TransactionRecord
 import com.example.sync.SyncStatus
@@ -141,6 +165,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @Composable
 fun BusyOverlayDialog(isBusy: Boolean, message: String) {
@@ -630,6 +655,10 @@ fun ReceiptPreviewDialog(
                         if (customer.isNotBlank()) {
                             ReceiptLine("Pelanggan", customer)
                         }
+                        val customerNote = transaction.parseCustomerNote()
+                        if (customerNote.isNotBlank()) {
+                            ReceiptLine("Keterangan", customerNote)
+                        }
                         val specialLabel = transaction.parseSpecialPriceLabel()
                         if (specialLabel.isNotBlank() || transaction.metodePesanan.startsWith("Harga Khusus", ignoreCase = true)) {
                             ReceiptLine("Mode Harga", transaction.metodePesanan)
@@ -646,6 +675,15 @@ fun ReceiptPreviewDialog(
                             it.items.isNotEmpty() || it.discountShare > 0L || it.serviceShare > 0L || it.taxShare > 0L
                         }
                         val totalDiskon = transaction.parseTotalDiscount()
+
+                        val voucherCode = transaction.parseVoucherCode()
+                        val voucherDisc = transaction.parseVoucherDiscount()
+                        val tierName = transaction.parseMemberTierName()
+                        val tierDisc = transaction.parseMemberTierDiscount()
+                        val ptsRedeemed = transaction.parsePointsRedeemed()
+                        val ptsDisc = transaction.parsePointsDiscount()
+                        val creditUsed = transaction.parseCreditUsed()
+                        val ptsEarned = transaction.parsePointsEarned()
 
                         if (hasItemizedSplit) {
                             Text(
@@ -741,7 +779,8 @@ fun ReceiptPreviewDialog(
                                 ReceiptLine("Total Kembali", Formatters.rupiah(transaction.kembalian))
                             }
                         } else {
-                            transaction.parseItems().forEach { item ->
+                            val parsedItems = transaction.parseItems()
+                            parsedItems.forEach { item ->
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     Text(
                                         text = item.namaProduk,
@@ -773,17 +812,37 @@ fun ReceiptPreviewDialog(
                             DashedDivider()
                             Spacer(Modifier.height(8.dp))
 
-                            val subtotalBeforeAdj = (transaction.totalHarga + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
-                            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L) {
+                            val itemDisc = parsedItems.sumOf { it.diskonSubtotal }
+                            val promoDisc = tierDisc + voucherDisc + ptsDisc
+                            val subtotalBeforeAdj = (transaction.totalHarga + creditUsed + totalDiskon - splitMeta.serviceFee - splitMeta.taxAmount).coerceAtLeast(0L)
+                            if (totalDiskon > 0L || splitMeta.serviceFee > 0L || splitMeta.taxAmount > 0L || creditUsed > 0L) {
                                 ReceiptLine("Subtotal", Formatters.rupiah(subtotalBeforeAdj))
-                                if (totalDiskon > 0L) {
-                                    ReceiptLine("Total Diskon", "-${Formatters.rupiah(totalDiskon)}")
+                                if (promoDisc == 0L) {
+                                    if (totalDiskon > 0L) {
+                                        ReceiptLine("Total Diskon", "-${Formatters.rupiah(totalDiskon)}")
+                                    }
+                                } else {
+                                    if (itemDisc > 0L) {
+                                        ReceiptLine("Diskon Produk", "-${Formatters.rupiah(itemDisc)}")
+                                    }
+                                    if (tierDisc > 0L) {
+                                        ReceiptLine("Diskon ${tierName.ifBlank { "Member" }}", "-${Formatters.rupiah(tierDisc)}")
+                                    }
+                                    if (voucherDisc > 0L) {
+                                        ReceiptLine("Voucher ($voucherCode)", "-${Formatters.rupiah(voucherDisc)}")
+                                    }
+                                    if (ptsDisc > 0L) {
+                                        ReceiptLine("Tukar $ptsRedeemed Poin", "-${Formatters.rupiah(ptsDisc)}")
+                                    }
                                 }
                                 if (splitMeta.serviceFee > 0L) {
                                     ReceiptLine(splitMeta.serviceLabel, "+${Formatters.rupiah(splitMeta.serviceFee)}")
                                 }
                                 if (splitMeta.taxAmount > 0L) {
                                     ReceiptLine("${splitMeta.taxLabel} (${splitMeta.taxPercent}%)", "+${Formatters.rupiah(splitMeta.taxAmount)}")
+                                }
+                                if (creditUsed > 0L) {
+                                    ReceiptLine("Saldo Kredit", "-${Formatters.rupiah(creditUsed)}")
                                 }
                             }
                             ReceiptLine("TOTAL", Formatters.rupiah(transaction.totalHarga), bold = true)
@@ -811,6 +870,32 @@ fun ReceiptPreviewDialog(
                                         "Kembali: ${Formatters.rupiah(sp.change)}"
                                     )
                                 }
+                            }
+                        }
+
+                        if (ptsEarned > 0 || tierName.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                color = PrimaryBlueContainer.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                val loyaltySummary = buildString {
+                                    if (tierName.isNotBlank()) append("Member $tierName")
+                                    if (ptsEarned > 0) {
+                                        if (isNotEmpty()) append(" • ")
+                                        append("+$ptsEarned Poin Loyalty")
+                                    }
+                                }
+                                Text(
+                                    text = loyaltySummary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = PrimaryBlue,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
                             }
                         }
 
@@ -991,12 +1076,81 @@ private fun ReceiptLine(left: String, right: String, bold: Boolean = false) {
     }
 }
 
+fun playBarcodeFeedback(context: Context, settings: ScannerSettings) {
+    if (settings.beepSound) {
+        runCatching {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 85)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+        }
+    }
+    if (settings.vibrateFeedback) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(
+                    VibrationEffect.createOneShot(65L, VibrationEffect.DEFAULT_AMPLITUDE)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(VibrationEffect.createOneShot(65L, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(65L)
+                }
+            }
+        }
+    }
+}
+
+fun Modifier.hardwareBarcodeScanner(
+    enabled: Boolean,
+    autoSubmitEnterTab: Boolean = true,
+    onBarcodeScanned: (String) -> Unit
+): Modifier = composed {
+    if (!enabled) return@composed this
+    val buffer = remember { StringBuilder() }
+    var lastKeyMs by remember { mutableLongStateOf(0L) }
+
+    onPreviewKeyEvent { keyEvent ->
+        if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastKeyMs > 600L) {
+            buffer.clear()
+        }
+        lastKeyMs = now
+
+        val isSubmitKey = keyEvent.key == Key.Enter ||
+            keyEvent.key == Key.NumPadEnter ||
+            (autoSubmitEnterTab && keyEvent.key == Key.Tab)
+
+        if (isSubmitKey) {
+            val code = buffer.toString().trim()
+            buffer.clear()
+            if (code.length >= 3) {
+                onBarcodeScanned(code)
+                return@onPreviewKeyEvent true
+            }
+            return@onPreviewKeyEvent false
+        }
+
+        val unicodeChar = keyEvent.nativeKeyEvent.unicodeChar
+        if (unicodeChar > 31 && !keyEvent.nativeKeyEvent.isCtrlPressed && !keyEvent.nativeKeyEvent.isAltPressed) {
+            buffer.append(unicodeChar.toChar())
+        }
+        false
+    }
+}
+
 /**
- * Real CameraX + ML Kit Barcode/QR Scanner Dialog with Runtime Permission Flow
+ * Real CameraX + ML Kit Barcode/QR Scanner Dialog with Torch, Continuous Mode, Tap-to-Focus, Beep & Vibration
  */
 @Composable
 fun CameraBarcodeScannerDialog(
     onDismiss: () -> Unit,
+    scannerSettings: ScannerSettings = ScannerSettings(),
+    allowContinuous: Boolean = false,
     onCodeDetected: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -1009,6 +1163,13 @@ fun CameraBarcodeScannerDialog(
     }
     var manualCode by remember { mutableStateOf("") }
     var alreadyScanned by remember { mutableStateOf(false) }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var continuousMode by remember(scannerSettings.continuousScan, allowContinuous) {
+        mutableStateOf(allowContinuous && scannerSettings.continuousScan)
+    }
+    var lastScannedCode by remember { mutableStateOf("") }
+    var lastScannedAtMs by remember { mutableLongStateOf(0L) }
+    var cameraRef by remember { mutableStateOf<Camera?>(null) }
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1019,6 +1180,12 @@ fun CameraBarcodeScannerDialog(
     LaunchedEffect(Unit) {
         if (!hasPermission) {
             launcher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    LaunchedEffect(torchEnabled, cameraRef) {
+        runCatching {
+            cameraRef?.cameraControl?.enableTorch(torchEnabled)
         }
     }
 
@@ -1039,8 +1206,64 @@ fun CameraBarcodeScannerDialog(
                         Spacer(Modifier.width(8.dp))
                         Text("Scan QR / Barcode", style = MaterialTheme.typography.titleMedium)
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Tutup scanner")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasPermission && cameraRef?.cameraInfo?.hasFlashUnit() == true) {
+                            IconButton(
+                                onClick = { torchEnabled = !torchEnabled },
+                                modifier = Modifier.testTag("scanner_torch_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                                    contentDescription = if (torchEnabled) "Matikan Senter" else "Nyalakan Senter",
+                                    tint = if (torchEnabled) WarningAmber else SlateTextSecondary
+                                )
+                            }
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Tutup scanner")
+                        }
+                    }
+                }
+
+                if (allowContinuous) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = continuousMode,
+                            onClick = {
+                                continuousMode = !continuousMode
+                                alreadyScanned = false
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.Loop, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("Scan Beruntun") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PrimaryBlueContainer,
+                                selectedLabelColor = PrimaryBlue
+                            ),
+                            modifier = Modifier.testTag("scanner_continuous_chip")
+                        )
+                        if (lastScannedCode.isNotBlank()) {
+                            Surface(
+                                color = SuccessGreenContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Terbaca: $lastScannedCode",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SuccessGreen,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1051,6 +1274,7 @@ fun CameraBarcodeScannerDialog(
                     val scanner = remember { BarcodeScanning.getClient() }
                     DisposableEffect(Unit) {
                         onDispose {
+                            runCatching { cameraRef?.cameraControl?.enableTorch(false) }
                             cameraExecutor.shutdown()
                             scanner.close()
                         }
@@ -1084,17 +1308,31 @@ fun CameraBarcodeScannerDialog(
                                     analysis.setAnalyzer(cameraExecutor) { imageProxy ->
                                         @Suppress("UnsafeOptInUsageError")
                                         val mediaImage = imageProxy.image
-                                        if (mediaImage != null && !alreadyScanned) {
+                                        if (mediaImage != null && (!alreadyScanned || continuousMode)) {
                                             val inputImage = InputImage.fromMediaImage(
                                                 mediaImage,
                                                 imageProxy.imageInfo.rotationDegrees
                                             )
                                             scanner.process(inputImage)
                                                 .addOnSuccessListener { barcodes ->
-                                                    val code = barcodes.firstOrNull()?.rawValue
-                                                    if (!code.isNullOrBlank() && !alreadyScanned) {
-                                                        alreadyScanned = true
-                                                        onCodeDetected(code)
+                                                    val code = barcodes.firstOrNull()?.rawValue?.trim()
+                                                    if (!code.isNullOrBlank()) {
+                                                        val now = SystemClock.elapsedRealtime()
+                                                        if (continuousMode) {
+                                                            val cooldownOk = code != lastScannedCode || (now - lastScannedAtMs) > 1300L
+                                                            if (cooldownOk) {
+                                                                lastScannedCode = code
+                                                                lastScannedAtMs = now
+                                                                playBarcodeFeedback(ctx, scannerSettings)
+                                                                onCodeDetected(code)
+                                                            }
+                                                        } else if (!alreadyScanned) {
+                                                            alreadyScanned = true
+                                                            lastScannedCode = code
+                                                            playBarcodeFeedback(ctx, scannerSettings)
+                                                            onCodeDetected(code)
+                                                            onDismiss()
+                                                        }
                                                     }
                                                 }
                                                 .addOnCompleteListener { imageProxy.close() }
@@ -1105,12 +1343,25 @@ fun CameraBarcodeScannerDialog(
 
                                     runCatching {
                                         cameraProvider.unbindAll()
-                                        cameraProvider.bindToLifecycle(
+                                        val boundCam = cameraProvider.bindToLifecycle(
                                             lifecycleOwner,
                                             CameraSelector.DEFAULT_BACK_CAMERA,
                                             preview,
                                             analysis
                                         )
+                                        cameraRef = boundCam
+                                        previewView.setOnTouchListener { v, event ->
+                                            if (event.action == MotionEvent.ACTION_UP) {
+                                                val factory = previewView.meteringPointFactory
+                                                val point = factory.createPoint(event.x, event.y)
+                                                val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
+                                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                                    .build()
+                                                boundCam.cameraControl.startFocusAndMetering(action)
+                                                v.performClick()
+                                            }
+                                            true
+                                        }
                                     }
                                 }, ContextCompat.getMainExecutor(ctx))
                                 previewView
@@ -1122,6 +1373,16 @@ fun CameraBarcodeScannerDialog(
                                 .align(Alignment.Center)
                                 .size(170.dp)
                                 .border(2.dp, PrimaryBlue, RoundedCornerShape(12.dp))
+                        )
+                        Text(
+                            text = "Ketuk layar untuk fokus kamera",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PureWhite.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 8.dp)
+                                .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 } else {
@@ -1151,18 +1412,191 @@ fun CameraBarcodeScannerDialog(
                 OutlinedTextField(
                     value = manualCode,
                     onValueChange = { manualCode = it },
-                    label = { Text("Atau ketik kode barcode manual") },
+                    label = { Text("Atau ketik / scan barcode HID manual") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 )
                 Spacer(Modifier.height(8.dp))
                 Button(
-                    onClick = { if (manualCode.isNotBlank()) onCodeDetected(manualCode.trim()) },
+                    onClick = {
+                        if (manualCode.isNotBlank()) {
+                            val code = manualCode.trim()
+                            playBarcodeFeedback(context, scannerSettings)
+                            onCodeDetected(code)
+                            if (!continuousMode) {
+                                onDismiss()
+                            } else {
+                                lastScannedCode = code
+                                manualCode = ""
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("Cari Kode Produk")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ProfileCompletionPopupDialog(
+    initialOwnerName: String,
+    initialStoreSettings: StoreSettings,
+    onSave: (ownerName: String, storeName: String, address: String, phone: String, receiptNote: String) -> Unit,
+    onDismissLater: () -> Unit
+) {
+    var ownerName by remember(initialOwnerName) { mutableStateOf(initialOwnerName) }
+    var storeName by remember(initialStoreSettings.namaWarung) {
+        mutableStateOf(
+            if (initialStoreSettings.namaWarung == "Warung Kasir KU") "" else initialStoreSettings.namaWarung
+        )
+    }
+    var address by remember(initialStoreSettings.alamat) { mutableStateOf(initialStoreSettings.alamat) }
+    var phone by remember(initialStoreSettings.noTelepon) { mutableStateOf(initialStoreSettings.noTelepon) }
+    var receiptNote by remember(initialStoreSettings.catatanStruk) { mutableStateOf(initialStoreSettings.catatanStruk) }
+
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = PureWhite),
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .testTag("profile_completion_popup_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        color = PrimaryBlueContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Store, contentDescription = null, tint = PrimaryBlue)
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Lengkapi Profil Owner & Toko",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = SlateTextPrimary
+                        )
+                        Text(
+                            text = "Ditampilkan di header struk, laporan, dan identitas usaha Anda.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateTextSecondary
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = SlateBorder)
+
+                Text(
+                    text = "1. Profil Owner",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PrimaryBlue
+                )
+                OutlinedTextField(
+                    value = ownerName,
+                    onValueChange = { ownerName = it },
+                    label = { Text("Nama Lengkap Owner *") },
+                    placeholder = { Text("Misal: Budi Santoso") },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("popup_owner_name_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Text(
+                    text = "2. Profil Warung / Toko",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = PrimaryBlue
+                )
+                OutlinedTextField(
+                    value = storeName,
+                    onValueChange = { storeName = it },
+                    label = { Text("Nama Warung / Toko *") },
+                    placeholder = { Text("Misal: Warung Maju Jaya") },
+                    leadingIcon = { Icon(Icons.Default.Store, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("popup_store_name_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("Alamat Warung / Toko") },
+                    placeholder = { Text("Jl. Merdeka No. 12") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("popup_store_address_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == '-' } },
+                    label = { Text("No. Telepon / WhatsApp Toko") },
+                    placeholder = { Text("081234567890") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("popup_store_phone_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = receiptNote,
+                    onValueChange = { receiptNote = it },
+                    label = { Text("Catatan Kaki Struk (Opsional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("popup_store_note_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismissLater,
+                        modifier = Modifier.weight(0.38f).height(48.dp).testTag("popup_profile_skip_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Nanti Saja", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            onSave(
+                                ownerName,
+                                storeName.ifBlank { "Warung Kasir KU" },
+                                address,
+                                phone,
+                                receiptNote
+                            )
+                        },
+                        enabled = ownerName.trim().isNotEmpty() && storeName.trim().isNotEmpty(),
+                        modifier = Modifier.weight(0.62f).height(48.dp).testTag("popup_profile_save_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                    ) {
+                        Text("Simpan Profil", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -1279,6 +1713,7 @@ fun EditTransactionDialog(
 ) {
     var customerName by remember(transaction) { mutableStateOf(transaction.parseCustomerName()) }
     var customerPhone by remember(transaction) { mutableStateOf(transaction.parseCustomerPhone()) }
+    var customerNote by remember(transaction) { mutableStateOf(transaction.parseCustomerNote()) }
     var paymentMethod by remember(transaction) {
         mutableStateOf(transaction.metodeBayar.ifBlank { "Tunai" })
     }
@@ -1320,6 +1755,14 @@ fun EditTransactionDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = customerNote,
+                    onValueChange = { customerNote = it },
+                    label = { Text("Keterangan Pelanggan / Pesanan (Opsional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_trx_customer_note"),
                     shape = RoundedCornerShape(12.dp)
                 )
                 Text("Metode Bayar", style = MaterialTheme.typography.labelMedium, color = SlateTextSecondary)
@@ -1395,7 +1838,10 @@ fun EditTransactionDialog(
                         splitOrderDiscount = splitMeta.orderDiscount,
                         splitServiceFee = splitMeta.serviceFee,
                         splitTaxAmount = splitMeta.taxAmount,
-                        splitTaxPercent = splitMeta.taxPercent
+                        splitTaxPercent = splitMeta.taxPercent,
+                        splitServiceLabel = splitMeta.serviceLabel,
+                        splitTaxLabel = splitMeta.taxLabel,
+                        customerNote = customerNote
                     )
                     onSave(
                         transaction.copy(

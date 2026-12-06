@@ -24,7 +24,8 @@ data class Product(
     val hargaJual: Long,
     val stok: Int,
     val satuan: String = "pcs",
-    val fotoUrl: String = ""
+    val fotoUrl: String = "",
+    val expiredDate: String = "" // yyyy-MM-dd (opsional)
 ) {
     val isUnlimitedStock: Boolean get() = stok == UNLIMITED_STOCK || stok < 0
 
@@ -39,6 +40,37 @@ data class Product(
     companion object {
         const val UNLIMITED_STOCK = -1
     }
+}
+
+enum class ProductExpiryState {
+    NONE,
+    EXPIRED,
+    NEAR_EXPIRY,
+    WARNING,
+    SAFE
+}
+
+fun computeExpiryDaysRemaining(expiredDateIso: String, todayDateIso: String): Int? {
+    val clean = expiredDateIso.trim()
+    if (clean.length < 10) return null
+    return try {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+            isLenient = false
+        }
+        val exp = fmt.parse(clean.take(10)) ?: return null
+        val today = fmt.parse(todayDateIso.take(10)) ?: return null
+        ((exp.time - today.time) / 86_400_000L).toInt()
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun resolveProductExpiryState(daysRemaining: Int?): ProductExpiryState = when {
+    daysRemaining == null -> ProductExpiryState.NONE
+    daysRemaining < 0 -> ProductExpiryState.EXPIRED
+    daysRemaining <= 7 -> ProductExpiryState.NEAR_EXPIRY
+    daysRemaining <= 30 -> ProductExpiryState.WARNING
+    else -> ProductExpiryState.SAFE
 }
 
 data class SplitPaymentPart(
@@ -101,6 +133,9 @@ data class Customer(
     val totalTransaksi: Int = 0,
     val totalBelanja: Long = 0L,
     val totalHutang: Long = 0L,
+    val loyaltyPoints: Int = 0,
+    val creditBalance: Long = 0L,
+    val tierOverride: String = "",
     val updatedAtMs: Long = System.currentTimeMillis(),
     val pendingSync: Boolean = false
 )
@@ -145,6 +180,19 @@ data class TransactionRecord(
             val trimmed = detailItemJson.trim()
             if (trimmed.startsWith("{")) {
                 JSONObject(trimmed).optString("customerPhone", "")
+            } else {
+                ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun parseCustomerNote(): String {
+        return try {
+            val trimmed = detailItemJson.trim()
+            if (trimmed.startsWith("{")) {
+                JSONObject(trimmed).optString("customerNote", "")
             } else {
                 ""
             }
@@ -235,6 +283,46 @@ data class TransactionRecord(
         }
     }
 
+    fun parseVoucherCode(): String = try {
+        val trimmed = detailItemJson.trim()
+        if (trimmed.startsWith("{")) JSONObject(trimmed).optString("voucherCode", "") else ""
+    } catch (_: Exception) { "" }
+
+    fun parseVoucherDiscount(): Long = try {
+        val trimmed = detailItemJson.trim()
+        if (trimmed.startsWith("{")) JSONObject(trimmed).optLong("voucherDiscount", 0L).coerceAtLeast(0L) else 0L
+    } catch (_: Exception) { 0L }
+
+    fun parseMemberTierName(): String = try {
+        val trimmed = detailItemJson.trim()
+        if (trimmed.startsWith("{")) JSONObject(trimmed).optString("memberTierName", "") else ""
+    } catch (_: Exception) { "" }
+
+    fun parseMemberTierDiscount(): Long = try {
+        val trimmed = detailItemJson.trim()
+        if (trimmed.startsWith("{")) JSONObject(trimmed).optLong("memberTierDiscount", 0L).coerceAtLeast(0L) else 0L
+    } catch (_: Exception) { 0L }
+
+    fun parsePointsEarned(): Int = try {
+        val trimmed = detailItemJson.trim()
+        if (trimmed.startsWith("{")) JSONObject(trimmed).optInt("pointsEarned", 0).coerceAtLeast(0) else 0
+    } catch (_: Exception) { 0 }
+
+    fun parsePointsRedeemed(): Int = try {
+        val trimmed = detailItemJson.trim()
+        if (trimmed.startsWith("{")) JSONObject(trimmed).optInt("pointsRedeemed", 0).coerceAtLeast(0) else 0
+    } catch (_: Exception) { 0 }
+
+    fun parsePointsDiscount(): Long = try {
+        val trimmed = detailItemJson.trim()
+        if (trimmed.startsWith("{")) JSONObject(trimmed).optLong("pointsDiscount", 0L).coerceAtLeast(0L) else 0L
+    } catch (_: Exception) { 0L }
+
+    fun parseCreditUsed(): Long = try {
+        val trimmed = detailItemJson.trim()
+        if (trimmed.startsWith("{")) JSONObject(trimmed).optLong("creditUsed", 0L).coerceAtLeast(0L) else 0L
+    } catch (_: Exception) { 0L }
+
     fun parseItems(): List<CartItem> {
         return try {
             val trimmed = detailItemJson.trim()
@@ -314,15 +402,30 @@ data class TransactionRecord(
             splitTaxAmount: Long = 0L,
             splitTaxPercent: Double = 0.0,
             splitServiceLabel: String = "",
-            splitTaxLabel: String = ""
+            splitTaxLabel: String = "",
+            customerNote: String = "",
+            voucherCode: String = "",
+            voucherDiscount: Long = 0L,
+            memberTierName: String = "",
+            memberTierDiscount: Long = 0L,
+            pointsEarned: Int = 0,
+            pointsRedeemed: Int = 0,
+            pointsDiscount: Long = 0L,
+            creditUsed: Long = 0L
         ): String {
             val itemsArray = JSONArray()
             items.forEach { item -> itemsArray.put(encodeCartItemJson(item)) }
-            val computedDiscount = (totalDiscountOverride ?: (items.sumOf { it.diskonSubtotal } + splitOrderDiscount))
-                .coerceAtLeast(0L)
+            val computedDiscount = (totalDiscountOverride ?: (
+                items.sumOf { it.diskonSubtotal } +
+                    splitOrderDiscount +
+                    voucherDiscount.coerceAtLeast(0L) +
+                    memberTierDiscount.coerceAtLeast(0L) +
+                    pointsDiscount.coerceAtLeast(0L)
+                )).coerceAtLeast(0L)
             return JSONObject().apply {
                 if (customerName.isNotBlank()) put("customer", customerName.trim())
                 if (customerPhone.isNotBlank()) put("customerPhone", customerPhone.trim())
+                if (customerNote.isNotBlank()) put("customerNote", customerNote.trim())
                 if (specialPriceLabel.isNotBlank()) put("specialPriceLabel", specialPriceLabel.trim())
                 if (computedDiscount > 0L) put("totalDiskon", computedDiscount)
                 if (splitPaymentMode.isNotBlank()) put("splitPaymentMode", splitPaymentMode)
@@ -332,6 +435,14 @@ data class TransactionRecord(
                 if (splitTaxPercent > 0.0) put("splitTaxPercent", splitTaxPercent)
                 if (splitServiceLabel.isNotBlank() && splitServiceFee > 0L) put("splitServiceLabel", splitServiceLabel.trim())
                 if (splitTaxLabel.isNotBlank() && splitTaxAmount > 0L) put("splitTaxLabel", splitTaxLabel.trim())
+                if (voucherCode.isNotBlank()) put("voucherCode", voucherCode.trim().uppercase())
+                if (voucherDiscount > 0L) put("voucherDiscount", voucherDiscount)
+                if (memberTierName.isNotBlank()) put("memberTierName", memberTierName.trim())
+                if (memberTierDiscount > 0L) put("memberTierDiscount", memberTierDiscount)
+                if (pointsEarned > 0) put("pointsEarned", pointsEarned)
+                if (pointsRedeemed > 0) put("pointsRedeemed", pointsRedeemed)
+                if (pointsDiscount > 0L) put("pointsDiscount", pointsDiscount)
+                if (creditUsed > 0L) put("creditUsed", creditUsed)
                 put("items", itemsArray)
                 if (splitPayments.isNotEmpty()) {
                     val splitArray = JSONArray()
@@ -450,7 +561,9 @@ enum class DashboardQuickMenu(val id: String, val label: String) {
     LAPORAN_KEUANGAN("LAPORAN_KEUANGAN", "Laporan"),
     GENERATE_BARCODE("GENERATE_BARCODE", "Barcode / QR"),
     LAYANAN("LAYANAN", "Layanan"),
-    AI_PRODUK("AI_PRODUK", "AI Produk");
+    AI_PRODUK("AI_PRODUK", "AI Produk"),
+    RETUR_PENJUALAN("RETUR_PENJUALAN", "Retur"),
+    LOYALTY_VOUCHER("LOYALTY_VOUCHER", "Poin & Promo");
 
     companion object {
         const val MAX_QUICK_ACCESS_MENUS = 4
@@ -598,4 +711,41 @@ data class DevCodeConfig(
     val intervalMinutesPart: Int get() = (intervalMinutes % 60L).toInt()
 }
 
+data class ShiftClosingRecord(
+    val id: String,
+    val tanggal: String,
+    val waktu: String,
+    val kasir: String,
+    val modalAwal: Long = 0L,
+    val penjualanTunai: Long = 0L,
+    val penjualanNonTunai: Long = 0L,
+    val kasMasukTunai: Long = 0L,
+    val kasKeluarTunai: Long = 0L,
+    val kasSeharusnya: Long = 0L,
+    val kasFisik: Long = 0L,
+    val selisih: Long = 0L,
+    val totalTransaksi: Int = 0,
+    val catatan: String = "",
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+enum class ScannerMode(val label: String) {
+    ALL("Kamera + Scanner Hardware"),
+    CAMERA_ONLY("Kamera HP Saja"),
+    HID_ONLY("Scanner USB / Bluetooth Saja")
+}
+
+data class ScannerSettings(
+    val mode: ScannerMode = ScannerMode.ALL,
+    val beepSound: Boolean = true,
+    val vibrateFeedback: Boolean = true,
+    val continuousScan: Boolean = false,
+    val autoSubmitHid: Boolean = true
+)
+
+data class SupabaseKeepAliveStatus(
+    val lastPingMs: Long = 0L,
+    val lastSuccess: Boolean? = null,
+    val lastMessage: String = ""
+)
 

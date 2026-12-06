@@ -9,6 +9,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
@@ -58,6 +59,7 @@ class AiProductGenerator(private val context: Context) {
         private const val FALLBACK_IMAGE_TIMEOUT_MS = 60_000L
 
         private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:404|429|500|502|503|504)\\b")
+        private val AUTH_ABORT_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
         private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
         private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
             "unavailable",
@@ -215,9 +217,15 @@ class AiProductGenerator(private val context: Context) {
             modelName = "gemini-nano-banana-2.1",
             generationConfig = generationConfig {
                 responseModalities = listOf(ResponseModality.IMAGE)
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
+            }
+        )
+    }
+
+    private val primaryImageTextModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-nano-banana-2.1",
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
             }
         )
     }
@@ -235,7 +243,7 @@ class AiProductGenerator(private val context: Context) {
         Firebase.ai.generativeModel(
             modelName = "gemini-3-pro-image",
             generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.IMAGE)
+                responseModalities = listOf(ResponseModality.TEXT, ResponseModality.IMAGE)
             }
         )
     }
@@ -248,13 +256,26 @@ class AiProductGenerator(private val context: Context) {
             .joinToString(" | ")
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
+    private fun isTransientAiFailure(e: Exception, allow400Failover: Boolean = false): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
         val message = fullErrorChainMessage(e).lowercase()
-        if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+        if ("app check" in message || AUTH_ABORT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
             return false
+        }
+        if (!allow400Failover && NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+            return false
+        }
+        if (allow400Failover && (
+                "400" in message ||
+                    "invalid argument" in message ||
+                    "unsupported" in message ||
+                    "response_modalities" in message ||
+                    "tidak menghasilkan foto" in message
+            )
+        ) {
+            return true
         }
         if (e is ServerException) {
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
@@ -269,14 +290,15 @@ class AiProductGenerator(private val context: Context) {
         fallback: GenerativeModel,
         primaryTimeoutMs: Long,
         fallbackTimeoutMs: Long,
-        tertiary: GenerativeModel? = null,
+        extraModels: List<GenerativeModel> = emptyList(),
+        allow400Failover: Boolean = false,
         block: suspend (GenerativeModel) -> T
     ): T {
-        val candidates = listOfNotNull(
-            primary to primaryTimeoutMs,
-            fallback to fallbackTimeoutMs,
-            tertiary?.let { it to fallbackTimeoutMs }
-        )
+        val candidates = buildList {
+            add(primary to primaryTimeoutMs)
+            add(fallback to fallbackTimeoutMs)
+            extraModels.forEach { add(it to fallbackTimeoutMs) }
+        }
         var lastErr: Exception? = null
         for ((index, pair) in candidates.withIndex()) {
             val (model, timeoutMs) = pair
@@ -292,11 +314,11 @@ class AiProductGenerator(private val context: Context) {
                 throw e
             } catch (e: Exception) {
                 lastErr = e
-                if (!hasNext || !isTransientAiFailure(e)) {
+                if (!hasNext || !isTransientAiFailure(e, allow400Failover = allow400Failover)) {
                     Log.e(TAG, "AI model #${index + 1} failed (hasNext=$hasNext)", e)
                     throw e
                 }
-                Log.w(TAG, "AI model #${index + 1} hit transient error; failing over", e)
+                Log.w(TAG, "AI model #${index + 1} hit recoverable error; failing over", e)
             }
         }
         throw lastErr ?: IllegalStateException("Gagal menghubungi model AI.")
@@ -446,10 +468,11 @@ class AiProductGenerator(private val context: Context) {
 
         val bitmap = runWithFallback(
             primary = primaryImageModel,
-            fallback = fallbackImageModel,
+            fallback = primaryImageTextModel,
             primaryTimeoutMs = PRIMARY_IMAGE_TIMEOUT_MS,
             fallbackTimeoutMs = FALLBACK_IMAGE_TIMEOUT_MS,
-            tertiary = tertiaryImageModel
+            extraModels = listOf(fallbackImageModel, tertiaryImageModel),
+            allow400Failover = true
         ) { model ->
             val response = if (refBitmap != null) {
                 model.generateContent(
@@ -461,12 +484,14 @@ class AiProductGenerator(private val context: Context) {
             } else {
                 model.generateContent(promptToUse)
             }
-            val generated = response.candidates
+            val parts = response.candidates
                 .asSequence()
                 .flatMap { it.content.parts.asSequence() }
-                .filterIsInstance<ImagePart>()
-                .firstOrNull()
-                ?.image
+                .toList()
+            val generated = parts.filterIsInstance<ImagePart>().firstOrNull()?.image
+                ?: parts.filterIsInstance<InlineDataPart>()
+                    .firstOrNull { it.mimeType.startsWith("image/", ignoreCase = true) }
+                    ?.let { BitmapFactory.decodeByteArray(it.inlineData, 0, it.inlineData.size) }
             if (generated != null) {
                 generated
             } else {

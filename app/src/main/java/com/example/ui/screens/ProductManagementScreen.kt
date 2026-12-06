@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
@@ -53,6 +55,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +71,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,8 +92,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.BusinessCategoryTemplate
 import com.example.domain.model.BusinessTemplates
 import com.example.domain.model.Product
+import com.example.domain.model.ProductExpiryState
+import com.example.domain.model.ScannerMode
+import com.example.domain.model.computeExpiryDaysRemaining
+import com.example.domain.model.resolveProductExpiryState
+import com.example.ui.components.CameraBarcodeScannerDialog
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.ProductThumbnail
+import com.example.ui.components.hardwareBarcodeScanner
+import com.example.ui.components.playBarcodeFeedback
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
@@ -106,6 +119,9 @@ import com.example.util.ExcelManager
 import com.example.util.Formatters
 import com.example.util.PdfExporter
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ProductManagementScreen(
@@ -115,6 +131,7 @@ fun ProductManagementScreen(
     val context = LocalContext.current
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
+    val scannerSettings by viewModel.scannerSettings.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Semua") }
@@ -172,6 +189,13 @@ fun ProductManagementScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(SlateBackground)
+            .hardwareBarcodeScanner(
+                enabled = scannerSettings.mode != ScannerMode.CAMERA_ONLY && !showManualForm,
+                autoSubmitEnterTab = scannerSettings.autoSubmitHid
+            ) { scanned ->
+                searchQuery = scanned
+                playBarcodeFeedback(context, scannerSettings)
+            }
     ) {
         // Freeze Header
         Surface(color = PureWhite, shadowElevation = 2.dp) {
@@ -461,6 +485,27 @@ fun ProductManagementScreen(
                                         color = if (!product.isUnlimitedStock && product.stok <= 0) DangerRed else SuccessGreen
                                     )
                                 }
+                                if (product.expiredDate.isNotBlank()) {
+                                    val daysLeft = computeExpiryDaysRemaining(product.expiredDate, Formatters.todayDate())
+                                    val expState = resolveProductExpiryState(daysLeft)
+                                    val expColor = when (expState) {
+                                        ProductExpiryState.EXPIRED -> DangerRed
+                                        ProductExpiryState.NEAR_EXPIRY -> DangerRed
+                                        ProductExpiryState.WARNING -> WarningAmber
+                                        else -> SlateTextMuted
+                                    }
+                                    Text(
+                                        text = "Exp: ${product.expiredDate}" + when {
+                                            daysLeft == null -> ""
+                                            daysLeft < 0 -> " (Kadaluarsa)"
+                                            daysLeft <= 7 -> " (${daysLeft}h lagi)"
+                                            else -> ""
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = expColor,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
                             if (!readOnly) {
                                 IconButton(
@@ -551,7 +596,7 @@ fun ProductManagementScreen(
                 viewModel.clearManualAiPhotoState()
                 showManualForm = false
             },
-            onSave = { barcode, nama, kategori, beli, jual, stok, satuan, foto ->
+            onSave = { barcode, nama, kategori, beli, jual, stok, satuan, foto, expDate ->
                 viewModel.saveProduct(
                     existingId = editingProduct?.id,
                     kodeBarcode = barcode,
@@ -561,7 +606,8 @@ fun ProductManagementScreen(
                     hargaJual = jual,
                     stok = stok,
                     satuan = satuan,
-                    fotoUrl = foto
+                    fotoUrl = foto,
+                    expiredDate = expDate
                 ) {
                     viewModel.clearManualAiPhotoState()
                     showManualForm = false
@@ -756,13 +802,14 @@ private fun TemplateProductSelectionDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManualProductDialog(
     initial: Product?,
     existingCategories: List<String>,
     viewModel: KasirViewModel,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, Long, Long, Int, String, String) -> Unit
+    onSave: (String, String, String, Long, Long, Int, String, String, String) -> Unit
 ) {
     var kodeBarcode by remember { mutableStateOf(initial?.kodeBarcode ?: Formatters.generateBarcodeNumber()) }
     var nama by remember { mutableStateOf(initial?.namaProduk ?: "") }
@@ -777,13 +824,17 @@ private fun ManualProductDialog(
     }
     var satuan by remember { mutableStateOf(initial?.satuan ?: "pcs") }
     var fotoUrl by remember { mutableStateOf(initial?.fotoUrl ?: "") }
+    var expiredDate by remember { mutableStateOf(initial?.expiredDate ?: "") }
 
     val context = LocalContext.current
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var showAiPhotoPromptDialog by remember { mutableStateOf(false) }
+    var showExpiryDatePicker by remember { mutableStateOf(false) }
+    var showBarcodeCameraScanner by remember { mutableStateOf(false) }
 
     val aiPhotoState by viewModel.manualAiPhotoState.collectAsStateWithLifecycle()
+    val scannerSettings by viewModel.scannerSettings.collectAsStateWithLifecycle()
 
     LaunchedEffect(initial?.id) {
         viewModel.clearManualAiPhotoState()
@@ -1117,14 +1168,57 @@ private fun ManualProductDialog(
                     onValueChange = { kodeBarcode = it },
                     label = { Text("Kode Barcode / QR") },
                     trailingIcon = {
-                        IconButton(onClick = { kodeBarcode = Formatters.generateBarcodeNumber() }) {
-                            Icon(Icons.Default.QrCode, contentDescription = "Generate Barcode", tint = PrimaryBlue)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { showBarcodeCameraScanner = true },
+                                modifier = Modifier.testTag("manual_product_scan_barcode_button")
+                            ) {
+                                Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Barcode Produk", tint = PrimaryBlue)
+                            }
+                            IconButton(onClick = { kodeBarcode = Formatters.generateBarcodeNumber() }) {
+                                Icon(Icons.Default.QrCode, contentDescription = "Generate Barcode", tint = PrimaryBlue)
+                            }
                         }
                     },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().hardwareBarcodeScanner(
+                        enabled = scannerSettings.mode != ScannerMode.CAMERA_ONLY,
+                        autoSubmitEnterTab = scannerSettings.autoSubmitHid
+                    ) { scanned ->
+                        kodeBarcode = scanned
+                        playBarcodeFeedback(context, scannerSettings)
+                    },
                     shape = RoundedCornerShape(12.dp)
                 )
+
+                HorizontalDivider(thickness = 0.75.dp, color = SlateBorder.copy(alpha = 0.75f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { showExpiryDatePicker = true },
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("manual_product_expiry_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (expiredDate.isBlank()) "Masa Berlaku / Exp (Opsional)" else "Exp: $expiredDate",
+                            maxLines = 1
+                        )
+                    }
+                    if (expiredDate.isNotBlank()) {
+                        IconButton(
+                            onClick = { expiredDate = "" },
+                            modifier = Modifier.testTag("manual_product_expiry_clear")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Hapus Tanggal Kadaluarsa", tint = DangerRed)
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1138,7 +1232,8 @@ private fun ManualProductDialog(
                         hargaJual.toLongOrNull() ?: 0L,
                         if (isUnlimitedStock) Product.UNLIMITED_STOCK else (stok.toIntOrNull() ?: 0),
                         satuan,
-                        fotoUrl
+                        fotoUrl,
+                        expiredDate
                     )
                 },
                 modifier = Modifier.testTag("manual_product_save")
@@ -1150,6 +1245,40 @@ private fun ManualProductDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+
+    if (showBarcodeCameraScanner) {
+        CameraBarcodeScannerDialog(
+            onDismiss = { showBarcodeCameraScanner = false },
+            scannerSettings = scannerSettings,
+            allowContinuous = false,
+            onCodeDetected = { code ->
+                kodeBarcode = code
+                showBarcodeCameraScanner = false
+            }
+        )
+    }
+
+    if (showExpiryDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = System.currentTimeMillis())
+        DatePickerDialog(
+            onDismissRequest = { showExpiryDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            expiredDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+                        }
+                        showExpiryDatePicker = false
+                    }
+                ) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExpiryDatePicker = false }) { Text("Batal") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 
     if (pendingCropUri != null) {
         ImageCropDialog(

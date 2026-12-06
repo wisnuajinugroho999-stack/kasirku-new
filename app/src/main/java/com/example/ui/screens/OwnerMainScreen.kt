@@ -26,24 +26,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RoomService
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -68,6 +63,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.DashboardQuickMenu
 import com.example.ui.components.OfflineModeBanner
+import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
@@ -98,18 +95,13 @@ import kotlinx.coroutines.launch
 enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
     DASHBOARD("Dashboard", true),
     POS("Transaksi (POS)", true),
-    PRODUK("Manajemen Produk", true),
-    DISKON("Pengaturan Diskon", true),
+    PRODUK("Produk", true),
     PESANAN("Daftar Pesanan", true),
-    RIWAYAT("Riwayat Transaksi", true),
-    AI_PRODUK("AI Produk", true),
-    GUDANG("Gudang", true),
+    RIWAYAT("Riwayat Penjualan", true),
     PELANGGAN("Pelanggan", true),
-    MANAJEMEN_KASIR("Manajemen Karyawan", true),
-    LOG_AKTIVITAS("Log Aktivitas Karyawan", true),
-    LAPORAN_KEUANGAN("Laporan Keuangan", true),
-    GENERATE_BARCODE("Generate Barcode / QR", true),
-    LAYANAN("Layanan", true),
+    MANAJEMEN_KASIR("Daftar Karyawan", true),
+    LAPORAN("Laporan", true),
+    TAMBAHAN("Tambahan", true),
     ATUR_AKSES_CEPAT("Atur Akses Cepat", true),
     PENGATURAN("Pengaturan", true),
     CHECKOUT("Pembayaran", false)
@@ -129,11 +121,20 @@ fun OwnerMainScreen(
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val profileSetupCompleted by viewModel.profileSetupCompleted.collectAsStateWithLifecycle()
+    val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var currentPage by remember { mutableStateOf(OwnerPage.DASHBOARD) }
     var showResetDemoDialog by remember { mutableStateOf(false) }
+
+    var produkInitialSubPage by remember { mutableStateOf(ProdukSubPage.MENU) }
+    var produkNavNonce by remember { mutableIntStateOf(0) }
+    var laporanInitialSubPage by remember { mutableStateOf(LaporanSubPage.MENU) }
+    var laporanNavNonce by remember { mutableIntStateOf(0) }
+    var tambahanInitialSubPage by remember { mutableStateOf(TambahanSubPage.MENU) }
+    var tambahanNavNonce by remember { mutableIntStateOf(0) }
 
     BackHandler(enabled = currentPage != OwnerPage.DASHBOARD || drawerState.isOpen) {
         when {
@@ -168,13 +169,13 @@ fun OwnerMainScreen(
                         .padding(20.dp)
                 ) {
                     UserAvatar(
-                        fotoUrl = currentUser?.fotoUrl.orEmpty(),
-                        name = currentUser?.nama ?: "Owner",
+                        fotoUrl = currentUser?.fotoUrl.orEmpty().ifBlank { savedOwnerProfile.second },
+                        name = currentUser?.nama?.ifBlank { savedOwnerProfile.first.ifBlank { "Owner" } } ?: "Owner",
                         sizeDp = 62
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = currentUser?.nama ?: "Owner",
+                        text = currentUser?.nama?.ifBlank { savedOwnerProfile.first.ifBlank { "Owner" } } ?: "Owner",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = SlateTextPrimary
@@ -214,17 +215,12 @@ fun OwnerMainScreen(
                     Triple(OwnerPage.DASHBOARD, Icons.Default.Dashboard, "drawer_dashboard"),
                     Triple(OwnerPage.POS, Icons.Default.PointOfSale, "drawer_pos"),
                     Triple(OwnerPage.PRODUK, Icons.Default.Inventory2, "drawer_produk"),
-                    Triple(OwnerPage.DISKON, Icons.Default.LocalOffer, "drawer_diskon"),
                     Triple(OwnerPage.PESANAN, Icons.Default.ReceiptLong, "drawer_pesanan"),
                     Triple(OwnerPage.RIWAYAT, Icons.Default.History, "drawer_riwayat"),
-                    Triple(OwnerPage.AI_PRODUK, Icons.Default.AutoAwesome, "drawer_ai_produk"),
-                    Triple(OwnerPage.GUDANG, Icons.Default.LocalShipping, "drawer_gudang"),
                     Triple(OwnerPage.PELANGGAN, Icons.Default.People, "drawer_pelanggan"),
                     Triple(OwnerPage.MANAJEMEN_KASIR, Icons.Default.Group, "drawer_manajemen_kasir"),
-                    Triple(OwnerPage.LOG_AKTIVITAS, Icons.Default.Assignment, "drawer_log_aktivitas"),
-                    Triple(OwnerPage.LAPORAN_KEUANGAN, Icons.Default.Assessment, "drawer_laporan_keuangan"),
-                    Triple(OwnerPage.GENERATE_BARCODE, Icons.Default.QrCode2, "drawer_generate_barcode"),
-                    Triple(OwnerPage.LAYANAN, Icons.Default.RoomService, "drawer_layanan"),
+                    Triple(OwnerPage.LAPORAN, Icons.Default.Assessment, "drawer_laporan"),
+                    Triple(OwnerPage.TAMBAHAN, Icons.Default.Apps, "drawer_tambahan"),
                     Triple(OwnerPage.ATUR_AKSES_CEPAT, Icons.Default.DashboardCustomize, "drawer_atur_akses_cepat"),
                     Triple(OwnerPage.PENGATURAN, Icons.Default.Settings, "drawer_pengaturan")
                 )
@@ -234,6 +230,21 @@ fun OwnerMainScreen(
                         label = { Text(page.title) },
                         selected = currentPage == page,
                         onClick = {
+                            when (page) {
+                                OwnerPage.PRODUK -> {
+                                    produkInitialSubPage = ProdukSubPage.MENU
+                                    produkNavNonce++
+                                }
+                                OwnerPage.LAPORAN -> {
+                                    laporanInitialSubPage = LaporanSubPage.MENU
+                                    laporanNavNonce++
+                                }
+                                OwnerPage.TAMBAHAN -> {
+                                    tambahanInitialSubPage = TambahanSubPage.MENU
+                                    tambahanNavNonce++
+                                }
+                                else -> Unit
+                            }
                             currentPage = page
                             scope.launch { drawerState.close() }
                         },
@@ -367,28 +378,65 @@ fun OwnerMainScreen(
                         OwnerPage.DASHBOARD -> DashboardScreen(
                             viewModel = viewModel,
                             onOpenQuickMenu = { menu ->
-                                currentPage = when (menu) {
-                                    DashboardQuickMenu.POS -> OwnerPage.POS
-                                    DashboardQuickMenu.PRODUK -> OwnerPage.PRODUK
-                                    DashboardQuickMenu.PESANAN -> OwnerPage.PESANAN
-                                    DashboardQuickMenu.RIWAYAT -> OwnerPage.RIWAYAT
-                                    DashboardQuickMenu.DISKON -> OwnerPage.DISKON
-                                    DashboardQuickMenu.GUDANG -> OwnerPage.GUDANG
-                                    DashboardQuickMenu.PELANGGAN -> OwnerPage.PELANGGAN
-                                    DashboardQuickMenu.MANAJEMEN_KASIR -> OwnerPage.MANAJEMEN_KASIR
-                                    DashboardQuickMenu.LOG_AKTIVITAS -> OwnerPage.LOG_AKTIVITAS
-                                    DashboardQuickMenu.LAPORAN_KEUANGAN -> OwnerPage.LAPORAN_KEUANGAN
-                                    DashboardQuickMenu.GENERATE_BARCODE -> OwnerPage.GENERATE_BARCODE
-                                    DashboardQuickMenu.LAYANAN -> OwnerPage.LAYANAN
-                                    DashboardQuickMenu.AI_PRODUK -> OwnerPage.AI_PRODUK
+                                when (menu) {
+                                    DashboardQuickMenu.POS -> currentPage = OwnerPage.POS
+                                    DashboardQuickMenu.PRODUK -> {
+                                        produkInitialSubPage = ProdukSubPage.DAFTAR_PRODUK
+                                        produkNavNonce++
+                                        currentPage = OwnerPage.PRODUK
+                                    }
+                                    DashboardQuickMenu.GUDANG -> {
+                                        produkInitialSubPage = ProdukSubPage.GUDANG
+                                        produkNavNonce++
+                                        currentPage = OwnerPage.PRODUK
+                                    }
+                                    DashboardQuickMenu.DISKON -> {
+                                        produkInitialSubPage = ProdukSubPage.DISKON
+                                        produkNavNonce++
+                                        currentPage = OwnerPage.PRODUK
+                                    }
+                                    DashboardQuickMenu.AI_PRODUK -> {
+                                        produkInitialSubPage = ProdukSubPage.AI_PRODUK
+                                        produkNavNonce++
+                                        currentPage = OwnerPage.PRODUK
+                                    }
+                                    DashboardQuickMenu.PESANAN -> currentPage = OwnerPage.PESANAN
+                                    DashboardQuickMenu.RIWAYAT -> currentPage = OwnerPage.RIWAYAT
+                                    DashboardQuickMenu.PELANGGAN -> currentPage = OwnerPage.PELANGGAN
+                                    DashboardQuickMenu.MANAJEMEN_KASIR -> currentPage = OwnerPage.MANAJEMEN_KASIR
+                                    DashboardQuickMenu.LAPORAN_KEUANGAN -> {
+                                        laporanInitialSubPage = LaporanSubPage.MENU
+                                        laporanNavNonce++
+                                        currentPage = OwnerPage.LAPORAN
+                                    }
+                                    DashboardQuickMenu.LAYANAN -> {
+                                        tambahanInitialSubPage = TambahanSubPage.LAYANAN
+                                        tambahanNavNonce++
+                                        currentPage = OwnerPage.TAMBAHAN
+                                    }
+                                    DashboardQuickMenu.LOG_AKTIVITAS -> {
+                                        tambahanInitialSubPage = TambahanSubPage.LOG_AKTIVITAS
+                                        tambahanNavNonce++
+                                        currentPage = OwnerPage.TAMBAHAN
+                                    }
+                                    DashboardQuickMenu.GENERATE_BARCODE -> {
+                                        tambahanInitialSubPage = TambahanSubPage.QR_SCANNER
+                                        tambahanNavNonce++
+                                        currentPage = OwnerPage.TAMBAHAN
+                                    }
+                                    DashboardQuickMenu.RETUR_PENJUALAN -> {
+                                        tambahanInitialSubPage = TambahanSubPage.RETUR_PENJUALAN
+                                        tambahanNavNonce++
+                                        currentPage = OwnerPage.TAMBAHAN
+                                    }
+                                    DashboardQuickMenu.LOYALTY_VOUCHER -> {
+                                        tambahanInitialSubPage = TambahanSubPage.LOYALTY_VOUCHER
+                                        tambahanNavNonce++
+                                        currentPage = OwnerPage.TAMBAHAN
+                                    }
                                 }
                             }
                         )
-                        OwnerPage.AI_PRODUK -> AiProductScreen(
-                            viewModel = viewModel,
-                            onProductAdded = { currentPage = OwnerPage.PRODUK }
-                        )
-                        OwnerPage.GUDANG -> WarehouseScreen(viewModel = viewModel)
                         OwnerPage.POS -> PosScreen(
                             viewModel = viewModel,
                             onNavigateToCheckout = { currentPage = OwnerPage.CHECKOUT }
@@ -398,16 +446,25 @@ fun OwnerMainScreen(
                             onBack = { currentPage = OwnerPage.POS },
                             onOrderCompleted = { currentPage = OwnerPage.POS }
                         )
-                        OwnerPage.PRODUK -> ProductManagementScreen(viewModel = viewModel, readOnly = false)
-                        OwnerPage.DISKON -> DiscountManagementScreen(viewModel = viewModel)
+                        OwnerPage.PRODUK -> ProdukHubScreen(
+                            viewModel = viewModel,
+                            requestedSubPage = produkInitialSubPage,
+                            navigationNonce = produkNavNonce
+                        )
                         OwnerPage.PESANAN -> PendingOrdersScreen(viewModel = viewModel)
                         OwnerPage.RIWAYAT -> TransactionHistoryScreen(viewModel = viewModel)
                         OwnerPage.PELANGGAN -> CustomerManagementScreen(viewModel = viewModel)
                         OwnerPage.MANAJEMEN_KASIR -> CashierManagementScreen(viewModel = viewModel)
-                        OwnerPage.LOG_AKTIVITAS -> EmployeeActivityLogScreen(viewModel = viewModel)
-                        OwnerPage.LAPORAN_KEUANGAN -> FinancialReportScreen(viewModel = viewModel)
-                        OwnerPage.GENERATE_BARCODE -> BarcodeGeneratorScreen(viewModel = viewModel)
-                        OwnerPage.LAYANAN -> LayananScreen(viewModel = viewModel)
+                        OwnerPage.LAPORAN -> LaporanHubScreen(
+                            viewModel = viewModel,
+                            requestedSubPage = laporanInitialSubPage,
+                            navigationNonce = laporanNavNonce
+                        )
+                        OwnerPage.TAMBAHAN -> TambahanHubScreen(
+                            viewModel = viewModel,
+                            requestedSubPage = tambahanInitialSubPage,
+                            navigationNonce = tambahanNavNonce
+                        )
                         OwnerPage.ATUR_AKSES_CEPAT -> AturAksesCepatScreen(viewModel = viewModel)
                         OwnerPage.PENGATURAN -> SettingsScreen(
                             viewModel = viewModel,
@@ -419,6 +476,23 @@ fun OwnerMainScreen(
                 }
             }
         }
+    }
+
+    if (!profileSetupCompleted && !session.isDemoMode && currentUser != null) {
+        ProfileCompletionPopupDialog(
+            initialOwnerName = currentUser?.nama.orEmpty().ifBlank { savedOwnerProfile.first },
+            initialStoreSettings = storeSettings,
+            onSave = { ownerName, storeName, address, phone, receiptNote ->
+                viewModel.completeOwnerAndStoreProfilePopup(
+                    ownerName = ownerName,
+                    storeName = storeName,
+                    address = address,
+                    phone = phone,
+                    receiptNote = receiptNote
+                )
+            },
+            onDismissLater = { viewModel.dismissOwnerAndStoreProfilePopup() }
+        )
     }
 
     if (showResetDemoDialog) {

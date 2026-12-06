@@ -22,10 +22,19 @@ import com.example.domain.model.Customer
 import com.example.domain.model.DashboardQuickMenu
 import com.example.domain.model.DevCodeConfig
 import com.example.domain.model.FinancialSummary
+import com.example.domain.model.LoyaltyCalculator
+import com.example.domain.model.LoyaltyConfig
+import com.example.domain.model.MemberTier
 import com.example.domain.model.PaymentOrderMode
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
+import com.example.domain.model.PromoVoucher
+import com.example.domain.model.ReturnResolutionMode
+import com.example.domain.model.ReturnedLineItem
+import com.example.domain.model.SalesReturnRecord
+import com.example.domain.model.ScannerSettings
 import com.example.domain.model.SessionState
+import com.example.domain.model.ShiftClosingRecord
 import com.example.domain.model.SplitBillCalculationInput
 import com.example.domain.model.SplitBillCalculator
 import com.example.domain.model.SplitPaymentMode
@@ -33,6 +42,7 @@ import com.example.domain.model.SplitPaymentPart
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StockOpnameRecord
 import com.example.domain.model.StoreSettings
+import com.example.domain.model.SupabaseKeepAliveStatus
 import com.example.domain.model.Supplier
 import com.example.domain.model.TransactionRecord
 import com.example.domain.model.UserAccount
@@ -43,6 +53,7 @@ import com.example.util.EscPosPrinterManager
 import com.example.util.ExcelManager
 import com.example.util.Formatters
 import com.example.util.NetworkConnectivityMonitor
+import com.example.util.ReportExcelType
 import com.example.util.WhatsAppManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -151,6 +162,30 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     val activityLogs: StateFlow<List<ActivityLog>> = repository.activityLogsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val tutupKasirRecords: StateFlow<List<ShiftClosingRecord>> = repository.tutupKasirFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val promoVouchers: StateFlow<List<PromoVoucher>> = repository.promoVouchersFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val salesReturns: StateFlow<List<SalesReturnRecord>> = repository.salesReturnsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val loyaltyConfig: StateFlow<LoyaltyConfig> = repository.loyaltyConfigFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, LoyaltyConfig())
+
+    val keepAliveStatus: StateFlow<SupabaseKeepAliveStatus> = sessionPrefs.keepAliveStatusFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SupabaseKeepAliveStatus())
+
+    val scannerSettings: StateFlow<ScannerSettings> = sessionPrefs.scannerSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ScannerSettings())
+
+    val profileSetupCompleted: StateFlow<Boolean> = sessionPrefs.profileSetupCompletedFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val savedOwnerProfile: StateFlow<Pair<String, String>> = sessionPrefs.savedOwnerProfileFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "" to "")
 
     val devCodeConfig: StateFlow<DevCodeConfig> = sessionPrefs.devCodeConfigFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, DevCodeConfig())
@@ -1124,6 +1159,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         input: SplitBillCalculationInput,
         customerName: String,
         customerPhone: String,
+        customerNote: String = "",
         onSuccess: (TransactionRecord) -> Unit
     ) {
         if (_isBusy.value) return
@@ -1156,6 +1192,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
             val totalDiscount = (calc.productDiscountTotal + calc.orderDiscount).coerceAtLeast(0L)
 
+            val matchedCustomer = customers.value.firstOrNull { c ->
+                (customerPhone.isNotBlank() && c.noTelepon.equals(customerPhone.trim(), ignoreCase = true)) ||
+                    (customerName.isNotBlank() && c.nama.equals(customerName.trim(), ignoreCase = true))
+            }
+            val lCfg = loyaltyConfig.value
+            val tier = if (matchedCustomer != null) {
+                LoyaltyCalculator.resolveMemberTier(matchedCustomer.totalBelanja, matchedCustomer.tierOverride, lCfg)
+            } else MemberTier.REGULER
+            val earnedPts = if (lCfg.enabled && (matchedCustomer != null || customerName.isNotBlank())) {
+                LoyaltyCalculator.computeEarnedPoints(calc.grandTotal, tier, lCfg)
+            } else 0
+
             val trx = TransactionRecord(
                 idTransaksi = Formatters.generateId("TRX"),
                 tanggal = Formatters.todayDate(),
@@ -1167,6 +1215,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 bayar = calc.totalPaid,
                 kembalian = calc.totalChange,
                 status = "Selesai",
+                customerId = matchedCustomer?.id,
                 detailItemJson = TransactionRecord.encodeDetailJson(
                     items = calc.consolidatedCartItems,
                     customerName = customerName,
@@ -1179,13 +1228,17 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     splitTaxAmount = calc.taxAmount,
                     splitTaxPercent = calc.taxPercent,
                     splitServiceLabel = storeSettings.value.serviceFeeName.ifBlank { "Biaya Layanan" },
-                    splitTaxLabel = storeSettings.value.taxName.ifBlank { "Pajak" }
+                    splitTaxLabel = storeSettings.value.taxName.ifBlank { "Pajak" },
+                    customerNote = customerNote,
+                    memberTierName = if (matchedCustomer != null && lCfg.enabled) tier.label else "",
+                    pointsEarned = earnedPts
                 )
             )
             val res = repository.saveTransaction(
                 transaction = trx,
                 deductStock = true,
-                saveNewCustomer = customerName.isNotBlank()
+                saveNewCustomer = customerName.isNotBlank(),
+                pointsEarned = earnedPts
             )
             _isBusy.value = false
             res.onSuccess {
@@ -1294,12 +1347,17 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         paidAmount: Long,
         customerName: String,
         customerPhone: String = "",
+        customerNote: String = "",
         saveNewCustomer: Boolean = true,
         mergeOrderIds: Set<String>,
         splitPayments: List<SplitPaymentPart> = emptyList(),
         specialPriceLabel: String = "",
         customCartItems: List<CartItem>? = null,
         specialSettlementStatus: String = "Selesai",
+        voucherCode: String = "",
+        useMemberTierDiscount: Boolean = true,
+        pointsToRedeem: Int = 0,
+        useCreditBalance: Boolean = false,
         onSuccess: (TransactionRecord) -> Unit
     ) {
         val items = (customCartItems ?: _cart.value)
@@ -1318,6 +1376,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             _isBusy.value = true
             _busyMessage.value = "Menyimpan transaksi..."
             val cashierName = currentUser.value?.nama ?: "Karyawan"
+            val lCfg = loyaltyConfig.value
+            val cleanCustName = customerName.trim()
+            val cleanCustPhone = customerPhone.trim()
+            val matchedCustomer = customers.value.firstOrNull { c ->
+                (cleanCustPhone.isNotBlank() && c.noTelepon.equals(cleanCustPhone, ignoreCase = true)) ||
+                    (cleanCustName.isNotBlank() && c.nama.equals(cleanCustName, ignoreCase = true))
+            }
+            val memberTier = if (matchedCustomer != null) {
+                LoyaltyCalculator.resolveMemberTier(matchedCustomer.totalBelanja, matchedCustomer.tierOverride, lCfg)
+            } else {
+                MemberTier.REGULER
+            }
 
             if (mode == PaymentOrderMode.GABUNGKAN_PESANAN) {
                 if (mergeOrderIds.isEmpty()) {
@@ -1358,7 +1428,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                         splitTaxAmount = adj.taxAmount,
                         splitTaxPercent = adj.taxPercent,
                         splitServiceLabel = adj.serviceLabel,
-                        splitTaxLabel = adj.taxLabel
+                        splitTaxLabel = adj.taxLabel,
+                        customerNote = customerNote
                     )
                 )
                 val updatedOld = selectedOrders.map { it.copy(status = "Digabung") }
@@ -1380,8 +1451,70 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val rawSubtotal = items.sumOf { it.subtotal }
-            val adj = storeSettings.value.computeOrderAdjustments(rawSubtotal)
-            val total = adj.grandTotal
+            val memberTierDiscount = if (
+                mode != PaymentOrderMode.HARGA_KHUSUS &&
+                lCfg.enabled &&
+                matchedCustomer != null &&
+                useMemberTierDiscount
+            ) {
+                LoyaltyCalculator.computeMemberTierDiscount(rawSubtotal, memberTier, lCfg)
+            } else 0L
+            val afterTier = (rawSubtotal - memberTierDiscount).coerceAtLeast(0L)
+
+            val normalizedVoucherCode = voucherCode.trim().uppercase()
+            var appliedVoucherCode = ""
+            var voucherDiscount = 0L
+            if (normalizedVoucherCode.isNotBlank() && mode != PaymentOrderMode.HARGA_KHUSUS) {
+                val matchedVoucher = promoVouchers.value.firstOrNull {
+                    it.normalizedCode == normalizedVoucherCode
+                }
+                if (matchedVoucher == null) {
+                    _isBusy.value = false
+                    emitMessage("Kode voucher '$normalizedVoucherCode' tidak ditemukan.")
+                    return@launch
+                }
+                val vRes = LoyaltyCalculator.validateAndComputeVoucher(
+                    voucher = matchedVoucher,
+                    subtotal = afterTier,
+                    customerTier = memberTier,
+                    todayIso = Formatters.todayDate()
+                )
+                if (!vRes.valid) {
+                    _isBusy.value = false
+                    emitMessage(vRes.errorMessage)
+                    return@launch
+                }
+                appliedVoucherCode = matchedVoucher.normalizedCode
+                voucherDiscount = vRes.discountAmount
+            }
+            val afterVoucher = (afterTier - voucherDiscount).coerceAtLeast(0L)
+
+            val (actualPointsRedeemed, pointsDiscount) = if (
+                matchedCustomer != null && pointsToRedeem > 0 && mode != PaymentOrderMode.HARGA_KHUSUS
+            ) {
+                LoyaltyCalculator.computePointRedemption(
+                    requestedPoints = pointsToRedeem,
+                    availablePoints = matchedCustomer.loyaltyPoints,
+                    maxDiscountableRp = afterVoucher,
+                    config = lCfg
+                )
+            } else {
+                0 to 0L
+            }
+
+            val netSubtotalAfterPromos = (afterVoucher - pointsDiscount).coerceAtLeast(0L)
+            val adj = storeSettings.value.computeOrderAdjustments(netSubtotalAfterPromos)
+            val creditUsed = if (
+                useCreditBalance &&
+                matchedCustomer != null &&
+                matchedCustomer.creditBalance > 0L &&
+                (mode == PaymentOrderMode.BAYAR_LANGSUNG ||
+                    (mode == PaymentOrderMode.HARGA_KHUSUS && specialSettlementStatus.equals("Selesai", ignoreCase = true)))
+            ) {
+                minOf(matchedCustomer.creditBalance, adj.grandTotal)
+            } else 0L
+
+            val total = (adj.grandTotal - creditUsed).coerceAtLeast(0L)
             var cleanSplits: List<SplitPaymentPart> = emptyList()
             val (status, bayarVal, kembalianVal, methodVal) = when (mode) {
                 PaymentOrderMode.BAYAR_LANGSUNG -> {
@@ -1403,7 +1536,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                             emitMessage("Nominal pembayaran kurang dari total belanja.")
                             return@launch
                         }
-                        Quad("Selesai", paid, (paid - total).coerceAtLeast(0L), paymentMethod)
+                        Quad("Selesai", paid, (paid - total).coerceAtLeast(0L), if (total == 0L && creditUsed > 0L) "Saldo Kredit" else paymentMethod)
                     }
                 }
                 PaymentOrderMode.HARGA_KHUSUS -> {
@@ -1426,6 +1559,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 PaymentOrderMode.GABUNGKAN_PESANAN -> Quad("Pending", 0L, 0L, "-")
             }
 
+            val pointsEarned = if (
+                lCfg.enabled &&
+                status == "Selesai" &&
+                (matchedCustomer != null || (saveNewCustomer && (cleanCustName.isNotBlank() || cleanCustPhone.isNotBlank())))
+            ) {
+                LoyaltyCalculator.computeEarnedPoints(total, memberTier, lCfg)
+            } else 0
+
             val metodeLabel = if (mode == PaymentOrderMode.HARGA_KHUSUS) {
                 if (specialPriceLabel.isNotBlank()) "Harga Khusus (${specialPriceLabel.trim()})" else "Harga Khusus"
             } else {
@@ -1442,6 +1583,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 bayar = bayarVal,
                 kembalian = kembalianVal,
                 status = status,
+                customerId = matchedCustomer?.id,
                 detailItemJson = TransactionRecord.encodeDetailJson(
                     items = items,
                     customerName = customerName,
@@ -1454,22 +1596,36 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     splitTaxAmount = adj.taxAmount,
                     splitTaxPercent = adj.taxPercent,
                     splitServiceLabel = adj.serviceLabel,
-                    splitTaxLabel = adj.taxLabel
+                    splitTaxLabel = adj.taxLabel,
+                    customerNote = customerNote,
+                    voucherCode = appliedVoucherCode,
+                    voucherDiscount = voucherDiscount,
+                    memberTierName = if (matchedCustomer != null && lCfg.enabled) memberTier.label else "",
+                    memberTierDiscount = memberTierDiscount,
+                    pointsEarned = pointsEarned,
+                    pointsRedeemed = actualPointsRedeemed,
+                    pointsDiscount = pointsDiscount,
+                    creditUsed = creditUsed
                 )
             )
             val res = repository.saveTransaction(
                 transaction = trx,
                 deductStock = true,
-                saveNewCustomer = saveNewCustomer
+                saveNewCustomer = saveNewCustomer,
+                appliedVoucherCode = appliedVoucherCode,
+                pointsEarned = pointsEarned,
+                pointsRedeemed = actualPointsRedeemed,
+                creditUsed = creditUsed
             )
             _isBusy.value = false
             res.onSuccess {
                 clearCart()
                 _lastCompletedTransaction.value = trx
+                val ptsNote = if (pointsEarned > 0) " • +$pointsEarned poin" else ""
                 logActivity(
                     category = if (status == "Selesai") "Transaksi" else "Pesanan",
                     actionTitle = "$metodeLabel ($status)",
-                    description = "ID ${trx.idTransaksi.takeLast(6)} • Total ${Formatters.rupiah(trx.totalHarga)}"
+                    description = "ID ${trx.idTransaksi.takeLast(6)} • Total ${Formatters.rupiah(trx.totalHarga)}$ptsNote"
                 )
                 emitMessage("Transaksi $status berhasil disimpan!")
                 onSuccess(trx)
@@ -1636,7 +1792,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                         customerName = order.parseCustomerName(),
                         customerPhone = order.parseCustomerPhone(),
                         splitPayments = cleanSplits,
-                        specialPriceLabel = order.parseSpecialPriceLabel()
+                        specialPriceLabel = order.parseSpecialPriceLabel(),
+                        customerNote = order.parseCustomerNote()
                     )
                 )
             } else {
@@ -1785,6 +1942,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         stok: Int,
         satuan: String,
         fotoUrl: String,
+        expiredDate: String = "",
         onDone: () -> Unit
     ) {
         if (namaProduk.isBlank()) {
@@ -1803,7 +1961,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 hargaJual = hargaJual,
                 stok = stok,
                 satuan = satuan.ifBlank { "pcs" }.trim(),
-                fotoUrl = fotoUrl
+                fotoUrl = fotoUrl,
+                expiredDate = expiredDate.trim()
             )
             val res = repository.upsertProduct(product)
             _isBusy.value = false
@@ -1888,6 +2047,81 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 _isBusy.value = false
                 emitMessage("Gagal import file: ${err.message}")
+            }
+        }
+    }
+
+    fun importReportFromUri(reportType: ReportExcelType, uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Membaca file ${reportType.title}..."
+            val activeProducts = products.value
+            val staffName = currentUser.value?.nama?.ifBlank { "Owner" } ?: "Owner"
+
+            val result: Result<String> = when (reportType) {
+                ReportExcelType.TRANSAKSI_PENJUALAN -> {
+                    ExcelManager.importTransactionsFromUri(context, uri).mapCatching { list ->
+                        val count = repository.importTransactionsBatch(list).getOrThrow()
+                        "$count transaksi penjualan berhasil di-impor!"
+                    }
+                }
+                ReportExcelType.OMZET_PER_BULAN -> {
+                    ExcelManager.importMonthlyOmzetFromUri(context, uri).mapCatching { list ->
+                        val count = repository.importTransactionsBatch(list).getOrThrow()
+                        "$count rekap omzet bulanan berhasil di-impor!"
+                    }
+                }
+                ReportExcelType.PRODUK_TERJUAL -> {
+                    ExcelManager.importSoldProductsFromUri(context, uri, activeProducts).mapCatching { trx ->
+                        repository.importTransactionsBatch(listOf(trx)).getOrThrow()
+                        val itemCount = trx.parseItems().size
+                        "$itemCount data produk terjual berhasil di-impor!"
+                    }
+                }
+                ReportExcelType.GUDANG -> {
+                    ExcelManager.importProductsFromUri(context, uri).mapCatching { list ->
+                        val (updated, inserted) = repository.importProductsAndWarehouseBatch(list, staffName).getOrThrow()
+                        "Impor gudang sukses: $inserted produk baru, $updated produk diperbarui!"
+                    }
+                }
+                ReportExcelType.RIWAYAT_STOK -> {
+                    ExcelManager.importStockMovementsFromUri(context, uri, activeProducts).mapCatching { list ->
+                        val count = repository.importStockMovementsBatch(list).getOrThrow()
+                        "$count riwayat stok berhasil di-impor!"
+                    }
+                }
+                ReportExcelType.MASA_BERLAKU -> {
+                    ExcelManager.importProductExpiryFromUri(context, uri, activeProducts).mapCatching { list ->
+                        val count = repository.importProductExpiryBatch(list).getOrThrow()
+                        "$count tanggal kedaluwarsa produk berhasil di-impor!"
+                    }
+                }
+                ReportExcelType.ARUS_KAS -> {
+                    ExcelManager.importCashFlowsFromUri(context, uri).mapCatching { list ->
+                        val count = repository.importCashFlowsBatch(list).getOrThrow()
+                        "$count catatan arus kas berhasil di-impor!"
+                    }
+                }
+                ReportExcelType.RIWAYAT_TUTUP_KASIR -> {
+                    ExcelManager.importShiftClosingsFromUri(context, uri).mapCatching { list ->
+                        val count = repository.importShiftClosingsBatch(list).getOrThrow()
+                        "$count riwayat tutup kasir berhasil di-impor!"
+                    }
+                }
+                ReportExcelType.LAPORAN_TOTAL -> {
+                    ExcelManager.importFinancialTotalFromUri(context, uri).mapCatching { bundle ->
+                        val (txCount, kasCount) = repository.importFinancialTotalBatch(bundle).getOrThrow()
+                        "Impor Laporan Total sukses: $txCount penjualan & $kasCount arus kas!"
+                    }
+                }
+            }
+
+            _isBusy.value = false
+            result.onSuccess { msg ->
+                logActivity("Laporan", "Impor ${reportType.title}", msg)
+                emitMessage(msg)
+            }.onFailure { err ->
+                emitMessage("Gagal impor ${reportType.title}: ${err.message ?: "Format tidak sesuai template"}")
             }
         }
     }
@@ -2559,6 +2793,160 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun pingSupabaseNow() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menguji ping ke Supabase..."
+            val res = SyncCoordinator.pingSupabaseNow(context)
+            _isBusy.value = false
+            res.onSuccess { msg -> emitMessage("Supabase OK: $msg") }
+                .onFailure { err -> emitMessage("Ping Supabase gagal: ${err.message}") }
+        }
+    }
+
+    fun saveScannerSettings(settings: ScannerSettings) {
+        viewModelScope.launch {
+            sessionPrefs.saveScannerSettings(settings)
+            emitMessage("Pengaturan scanner tersimpan!")
+        }
+    }
+
+    fun performTutupKasir(
+        modalAwal: Long,
+        kasFisik: Long,
+        catatan: String = "",
+        onDone: (ShiftClosingRecord) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menghitung & menyimpan Tutup Kasir..."
+            val today = Formatters.todayDate()
+            val cashierName = currentUser.value?.nama ?: "Kasir"
+            val todayPaid = transactions.value.filter {
+                it.tanggal == today && (it.status.equals("Selesai", true) || it.status.equals("Lunas", true))
+            }
+            var salesCash = 0L
+            var salesNonCash = 0L
+            todayPaid.forEach { trx ->
+                val splits = trx.parseSplitPayments()
+                if (splits.isNotEmpty()) {
+                    splits.forEach { sp ->
+                        if (sp.method.equals("Tunai", true)) salesCash += sp.amount else salesNonCash += sp.amount
+                    }
+                } else if (trx.metodeBayar.equals("Tunai", true)) {
+                    salesCash += trx.totalHarga
+                } else {
+                    salesNonCash += trx.totalHarga
+                }
+            }
+            val todayCash = cashFlows.value.filter { it.tanggal == today }
+            val cashInTunai = todayCash.filter {
+                it.jenisTransaksi.equals("Masuk", true) && it.metode.equals("Tunai", true)
+            }.sumOf { it.nominal }
+            val cashOutTunai = todayCash.filter {
+                it.jenisTransaksi.equals("Keluar", true) && it.metode.equals("Tunai", true)
+            }.sumOf { it.nominal }
+
+            val safeModal = modalAwal.coerceAtLeast(0L)
+            val safeFisik = kasFisik.coerceAtLeast(0L)
+            val kasSeharusnya = (safeModal + salesCash + cashInTunai - cashOutTunai).coerceAtLeast(0L)
+            val selisih = safeFisik - kasSeharusnya
+
+            val record = ShiftClosingRecord(
+                id = Formatters.generateId("SHF"),
+                tanggal = today,
+                waktu = Formatters.currentTime(),
+                kasir = cashierName,
+                modalAwal = safeModal,
+                penjualanTunai = salesCash,
+                penjualanNonTunai = salesNonCash,
+                kasMasukTunai = cashInTunai,
+                kasKeluarTunai = cashOutTunai,
+                kasSeharusnya = kasSeharusnya,
+                kasFisik = safeFisik,
+                selisih = selisih,
+                totalTransaksi = todayPaid.size,
+                catatan = catatan.trim(),
+                createdAtMs = System.currentTimeMillis()
+            )
+            val res = repository.saveShiftClosing(record)
+            _isBusy.value = false
+            res.onSuccess {
+                logActivity(
+                    category = "Keuangan",
+                    actionTitle = "Tutup Kasir",
+                    description = "Fisik ${Formatters.rupiah(safeFisik)} • Sistem ${Formatters.rupiah(kasSeharusnya)} • Selisih ${Formatters.rupiah(selisih)}"
+                )
+                emitMessage("Laporan Tutup Kasir berhasil disimpan!")
+                onDone(record)
+            }.onFailure { err ->
+                emitMessage("Gagal menyimpan tutup kasir: ${SupabaseSyncClient.extractReadableError(err)}")
+            }
+        }
+    }
+
+    fun completeOwnerAndStoreProfilePopup(
+        ownerName: String,
+        storeName: String,
+        address: String,
+        phone: String,
+        receiptNote: String,
+        onDone: () -> Unit = {}
+    ) {
+        val cleanOwner = ownerName.trim()
+        val cleanStore = storeName.trim()
+        if (cleanOwner.isBlank() || cleanStore.isBlank()) {
+            emitMessage("Nama Owner dan Nama Warung / Toko wajib diisi.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menyimpan profil Owner & Toko..."
+            val ownerAccount = users.value.firstOrNull {
+                it.id == "USR-OWNER" || it.isOwner
+            } ?: UserAccount(
+                id = "USR-OWNER",
+                nama = cleanOwner,
+                username = "owner",
+                password = "owner123",
+                role = "Owner",
+                email = sessionState.value.connectionLabel
+            )
+            val updatedOwner = ownerAccount.copy(nama = cleanOwner)
+            repository.upsertUser(updatedOwner)
+            sessionPrefs.saveOwnerProfileBackup(cleanOwner, updatedOwner.fotoUrl)
+
+            val updatedStore = storeSettings.value.copy(
+                namaWarung = cleanStore,
+                alamat = address.trim(),
+                noTelepon = phone.trim(),
+                catatanStruk = receiptNote.trim().ifBlank { storeSettings.value.catatanStruk }
+            )
+            val storeRes = repository.saveStoreSettings(updatedStore)
+            sessionPrefs.saveStoreProfileBackup(
+                updatedStore.namaWarung,
+                updatedStore.alamat,
+                updatedStore.noTelepon,
+                updatedStore.catatanStruk
+            )
+            sessionPrefs.setProfileSetupCompleted(true)
+            _isBusy.value = false
+            storeRes.onSuccess {
+                emitMessage("Profil Owner & Warung berhasil disimpan!")
+                onDone()
+            }.onFailure { err ->
+                emitMessage("Profil disimpan lokal: ${SupabaseSyncClient.extractReadableError(err)}")
+                onDone()
+            }
+        }
+    }
+
+    fun dismissOwnerAndStoreProfilePopup() {
+        viewModelScope.launch {
+            sessionPrefs.setProfileSetupCompleted(true)
+        }
+    }
+
     fun testPrint(settings: StoreSettings) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -2636,6 +3024,127 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         )
         res.onSuccess { emitMessage(it) }
             .onFailure { emitMessage("Tes WhatsApp gagal: ${it.message}") }
+    }
+
+    // --- Retur Penjualan & Penyesuaian Nota + Poin, Voucher & Member Loyalty ---
+
+    fun saveLoyaltyConfig(config: LoyaltyConfig, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.saveLoyaltyConfig(config).onSuccess {
+                logActivity(
+                    category = "Loyalty",
+                    actionTitle = "Simpan Aturan Loyalty",
+                    description = "Rate Rp ${Formatters.number(config.earnStepRp)} = ${config.pointsPerStep} poin • 1 poin = Rp ${Formatters.number(config.redeemValuePerPointRp)}"
+                )
+                emitMessage("Pengaturan Poin & Tingkatan Member tersimpan!")
+                onDone()
+            }.onFailure {
+                emitMessage("Gagal menyimpan pengaturan loyalty: ${it.message}")
+            }
+        }
+    }
+
+    fun savePromoVoucher(voucher: PromoVoucher, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.upsertPromoVoucher(voucher).onSuccess {
+                logActivity(
+                    category = "Promo",
+                    actionTitle = "Simpan Voucher ${voucher.normalizedCode}",
+                    description = "${voucher.name} (${voucher.discountType}: ${voucher.discountValue})"
+                )
+                emitMessage("Voucher '${voucher.normalizedCode}' berhasil disimpan!")
+                onDone()
+            }.onFailure {
+                emitMessage(it.message ?: "Gagal menyimpan voucher.")
+            }
+        }
+    }
+
+    fun togglePromoVoucher(voucher: PromoVoucher) {
+        viewModelScope.launch {
+            val toggled = voucher.copy(active = !voucher.active, updatedAtMs = System.currentTimeMillis())
+            repository.upsertPromoVoucher(toggled).onSuccess {
+                emitMessage("Voucher ${toggled.normalizedCode} ${if (toggled.active) "diaktifkan" else "dinonaktifkan"}.")
+            }.onFailure {
+                emitMessage(it.message ?: "Gagal mengubah status voucher.")
+            }
+        }
+    }
+
+    fun deletePromoVoucher(voucher: PromoVoucher) {
+        viewModelScope.launch {
+            repository.deletePromoVoucher(voucher.id).onSuccess {
+                logActivity("Promo", "Hapus Voucher", "Hapus voucher ${voucher.normalizedCode}")
+                emitMessage("Voucher '${voucher.normalizedCode}' dihapus.")
+            }.onFailure {
+                emitMessage("Gagal menghapus voucher: ${it.message}")
+            }
+        }
+    }
+
+    fun adjustCustomerLoyalty(
+        customerId: String,
+        pointsDelta: Int,
+        creditDelta: Long,
+        tierOverride: String? = null,
+        reason: String = "Penyesuaian manual",
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.adjustCustomerLoyalty(customerId, pointsDelta, creditDelta, tierOverride).onSuccess { updated ->
+                logActivity(
+                    category = "Loyalty",
+                    actionTitle = "Penyesuaian Pelanggan",
+                    description = "${updated.nama}: poin=${updated.loyaltyPoints}, saldo=${Formatters.rupiah(updated.creditBalance)} ($reason)"
+                )
+                emitMessage("Data loyalty '${updated.nama}' diperbarui!")
+                onDone()
+            }.onFailure {
+                emitMessage(it.message ?: "Gagal memperbarui loyalty pelanggan.")
+            }
+        }
+    }
+
+    fun submitSalesReturn(
+        transactionId: String,
+        returnedItems: List<ReturnedLineItem>,
+        resolutionMode: ReturnResolutionMode,
+        paymentMethod: String,
+        exchangeItems: List<CartItem> = emptyList(),
+        exchangeDifferenceSettlement: String = "Tunai",
+        alasan: String,
+        catatan: String,
+        onSuccess: (SalesReturnRecord) -> Unit
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Memproses retur & pemulihan stok gudang..."
+            val petugas = currentUser.value?.nama ?: "Kasir"
+            val res = repository.processSalesReturn(
+                transactionId = transactionId,
+                returnedItems = returnedItems,
+                resolutionMode = resolutionMode,
+                paymentMethod = paymentMethod,
+                exchangeItems = exchangeItems,
+                exchangeDifferenceSettlement = exchangeDifferenceSettlement,
+                alasan = alasan,
+                catatan = catatan,
+                petugas = petugas
+            )
+            _isBusy.value = false
+            res.onSuccess { record ->
+                logActivity(
+                    category = "Retur",
+                    actionTitle = "Retur ${record.modeEnum().shortLabel}",
+                    description = "${record.id} (${record.transactionId.takeLast(6)}) • Nilai ${Formatters.rupiah(record.totalReturnValue)} • Stok pulih ${record.stockRestoredCount} unit"
+                )
+                emitMessage("Retur ${record.id} berhasil diproses (${record.stockRestoredCount} unit stok dipulihkan)!")
+                onSuccess(record)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "Gagal memproses retur penjualan.")
+            }
+        }
     }
 
     companion object {

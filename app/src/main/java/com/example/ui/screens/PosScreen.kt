@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -82,11 +83,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
+import com.example.domain.model.ScannerMode
 import com.example.domain.model.TransactionRecord
 import com.example.ui.components.CameraBarcodeScannerDialog
 import com.example.ui.components.ProductThumbnail
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.SplitBillOrderDialog
+import com.example.ui.components.hardwareBarcodeScanner
+import com.example.ui.components.playBarcodeFeedback
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
@@ -106,10 +110,12 @@ fun PosScreen(
     viewModel: KasirViewModel,
     onNavigateToCheckout: () -> Unit
 ) {
+    val context = LocalContext.current
     val products by viewModel.products.collectAsStateWithLifecycle()
     val cart by viewModel.cart.collectAsStateWithLifecycle()
     val discounts by viewModel.productDiscounts.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val scannerSettings by viewModel.scannerSettings.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
@@ -147,6 +153,16 @@ fun PosScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(SlateBackground)
+            .hardwareBarcodeScanner(
+                enabled = scannerSettings.mode != ScannerMode.CAMERA_ONLY &&
+                    !showScannerDialog && !showSplitItemDialog && !showCustomProductDialog,
+                autoSubmitEnterTab = scannerSettings.autoSubmitHid
+            ) { code ->
+                val match = viewModel.scanBarcodeAddToCart(code)
+                if (match != null) {
+                    playBarcodeFeedback(context, scannerSettings)
+                }
+            }
     ) {
         // Header: Search + Scan QR/Barcode Toggle
         Surface(color = PureWhite, shadowElevation = 2.dp) {
@@ -426,8 +442,9 @@ fun PosScreen(
     if (showScannerDialog) {
         CameraBarcodeScannerDialog(
             onDismiss = { showScannerDialog = false },
+            scannerSettings = scannerSettings,
+            allowContinuous = true,
             onCodeDetected = { code ->
-                showScannerDialog = false
                 viewModel.scanBarcodeAddToCart(code)
             }
         )
@@ -441,11 +458,12 @@ fun PosScreen(
             storeSettings = storeSettings,
             isBusy = isBusy,
             onDismiss = { showSplitItemDialog = false },
-            onConfirm = { input, custName, custPhone ->
+            onConfirm = { input, custName, custPhone, custNote ->
                 viewModel.checkoutRevampedSplitBill(
                     input = input,
                     customerName = custName,
-                    customerPhone = custPhone
+                    customerPhone = custPhone,
+                    customerNote = custNote
                 ) { savedTrx ->
                     showSplitItemDialog = false
                     completedSplitReceipt = savedTrx

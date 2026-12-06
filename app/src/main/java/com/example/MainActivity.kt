@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -83,6 +84,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        configureAppCheck(this, intent)
+    }
+
     override fun onResume() {
         super.onResume()
         SyncCoordinator.onAppForeground(applicationContext)
@@ -105,6 +112,7 @@ class MainActivity : ComponentActivity() {
                         val dao = KasirDatabase.getInstance(appContext).kasirDao()
                         dao.clearTransactions()
                         dao.clearCashFlows()
+                        dao.clearTutupKasir()
                         dao.clearStockMovements()
                         dao.clearStockOpnames()
                         dao.clearSuppliers()

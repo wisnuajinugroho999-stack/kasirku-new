@@ -6,6 +6,8 @@ import com.example.data.local.CustomerEntity
 import com.example.data.local.KasirDao
 import com.example.data.local.ProductDiscountEntity
 import com.example.data.local.ProductEntity
+import com.example.data.local.PromoVoucherEntity
+import com.example.data.local.SalesReturnEntity
 import com.example.data.local.SessionPreferences
 import com.example.data.local.StockMovementEntity
 import com.example.data.local.StockOpnameEntity
@@ -13,10 +15,17 @@ import com.example.data.local.StoreSettingsEntity
 import com.example.data.local.SupplierEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionItemEntity
+import com.example.data.local.TutupKasirEntity
 import com.example.data.local.UserEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SyncBridgeResult(
     val syncedChanges: Int,
@@ -24,9 +33,9 @@ data class SyncBridgeResult(
 )
 
 /**
- * Bidirectional Room <-> Supabase PostgREST synchronization helper for all tables:
- * users, customers, products, transactions, cash_flows, store_settings,
- * suppliers, stock_movements, stock_opname, product_discounts, activity_logs.
+ * High-speed parallel bidirectional Room <-> Supabase PostgREST synchronization helper.
+ * Runs independent table syncs concurrently and avoids unnecessary Room rewrites when data is unchanged,
+ * providing reliable & jitter-free sync even on weak cellular connections.
  */
 object SupabaseSyncBridge {
 
@@ -39,40 +48,75 @@ object SupabaseSyncBridge {
         var syncedChanges = 0
         val session = sessionPrefs.sessionFlow.first()
         val fallbackEmail = session.connectionLabel.ifBlank { "supabase@kasirku.app" }
+        val (savedOwnerName, savedOwnerPhoto) = sessionPrefs.getSavedOwnerProfileBackup()
 
         val deletedUsers = sessionPrefs.getPendingDeletedUsers()
         val localUsers = dao.getUsersOnce()
         val pendingUsers = localUsers.filter { it.pendingSync }
         val pushedUserIds = pendingUsers.mapTo(HashSet()) { it.id }
         val remoteUsers = parseUsers(SupabaseSyncClient.fetchTable(url, anonKey, "users"), fallbackEmail)
+
         val mergedUsersMap = linkedMapOf<String, UserEntity>()
         remoteUsers.filterNot { it.id in deletedUsers }.forEach { mergedUsersMap[it.id] = it }
         pendingUsers.forEach { mergedUsersMap[it.id] = it.copy(pendingSync = false) }
+
+        val extraPush = mutableListOf<UserEntity>()
         if (mergedUsersMap.isEmpty()) {
-            mergedUsersMap["USR-OWNER"] = UserEntity(
-                "USR-OWNER", "Owner", "owner", "owner123", "Owner", fallbackEmail, "", false
+            val ownerEntity = UserEntity(
+                id = "USR-OWNER",
+                nama = savedOwnerName.ifBlank { "Owner" },
+                username = "owner",
+                password = "owner123",
+                role = "Owner",
+                email = fallbackEmail,
+                fotoUrl = savedOwnerPhoto,
+                pendingSync = false
             )
-            SupabaseSyncClient.upsertRows(
-                url, anonKey, "users",
-                usersToJson(listOf(mergedUsersMap.getValue("USR-OWNER"))),
-                "id"
-            )
+            mergedUsersMap[ownerEntity.id] = ownerEntity
+            extraPush.add(ownerEntity)
         } else {
-            if (pendingUsers.isNotEmpty()) {
-                SupabaseSyncClient.upsertRows(url, anonKey, "users", usersToJson(pendingUsers), "id")
-                syncedChanges += pendingUsers.size
+            val ownerEntry = mergedUsersMap["USR-OWNER"] ?: mergedUsersMap.values.firstOrNull {
+                it.role.equals("Owner", ignoreCase = true)
             }
-            if (deletedUsers.isNotEmpty()) {
-                SupabaseSyncClient.deleteByIds(url, anonKey, "users", "id", deletedUsers)
-                sessionPrefs.removePendingDeletedUsers(deletedUsers)
-                syncedChanges += deletedUsers.size
+            if (ownerEntry != null) {
+                val isGenericRemoteName = ownerEntry.nama.isBlank() ||
+                    ownerEntry.nama.equals("Owner", ignoreCase = true) ||
+                    ownerEntry.nama.equals("Pengguna", ignoreCase = true)
+                if (isGenericRemoteName && savedOwnerName.isNotBlank()) {
+                    val restored = ownerEntry.copy(
+                        nama = savedOwnerName,
+                        fotoUrl = ownerEntry.fotoUrl.ifBlank { savedOwnerPhoto },
+                        pendingSync = false
+                    )
+                    mergedUsersMap[restored.id] = restored
+                    extraPush.add(restored)
+                } else if (!isGenericRemoteName) {
+                    sessionPrefs.saveOwnerProfileBackup(ownerEntry.nama, ownerEntry.fotoUrl)
+                }
             }
         }
+
+        val usersToPush = (pendingUsers + extraPush).distinctBy { it.id }
+        if (usersToPush.isNotEmpty()) {
+            SupabaseSyncClient.upsertRows(url, anonKey, "users", usersToJson(usersToPush), "id")
+            syncedChanges += usersToPush.size
+        }
+        if (deletedUsers.isNotEmpty()) {
+            SupabaseSyncClient.deleteByIds(url, anonKey, "users", "id", deletedUsers)
+            sessionPrefs.removePendingDeletedUsers(deletedUsers)
+            syncedChanges += deletedUsers.size
+        }
+
         val midSyncDeletedUsers = sessionPrefs.getPendingDeletedUsers() - deletedUsers
         midSyncDeletedUsers.forEach { mergedUsersMap.remove(it) }
-        dao.getUsersOnce().filter { it.pendingSync && it.id !in pushedUserIds && it.id !in midSyncDeletedUsers }
+        dao.getUsersOnce()
+            .filter { it.pendingSync && it.id !in pushedUserIds && it.id !in midSyncDeletedUsers }
             .forEach { mergedUsersMap[it.id] = it }
-        dao.replaceAllUsers(mergedUsersMap.values.toList())
+
+        val targetList = mergedUsersMap.values.toList()
+        if (targetList != localUsers) {
+            dao.replaceAllUsers(targetList)
+        }
         return syncedChanges
     }
 
@@ -81,330 +125,515 @@ object SupabaseSyncBridge {
         sessionPrefs: SessionPreferences,
         url: String,
         anonKey: String
-    ): SyncBridgeResult {
-        var syncedChanges = 0
+    ): SyncBridgeResult = coroutineScope {
+        val syncedChanges = AtomicInteger(0)
         val syncStartedAtMs = System.currentTimeMillis()
-        val missingOptionalTables = linkedSetOf<String>()
+        val missingOptionalTables = ConcurrentHashMap.newKeySet<String>()
 
-        // 1. Users
-        syncedChanges += syncUsersOnly(dao, sessionPrefs, url, anonKey)
-
-        // 2. Customers
-        val deletedCustomers = sessionPrefs.getPendingDeletedCustomers()
-        val localCustomers = dao.getCustomersOnce()
-        val pendingCustomers = localCustomers.filter { it.pendingSync }
-        val remoteCustomers = parseCustomers(SupabaseSyncClient.fetchTable(url, anonKey, "customers"))
-        val mergedCustomersMap = linkedMapOf<String, CustomerEntity>()
-        remoteCustomers.filterNot { it.id in deletedCustomers }.forEach { mergedCustomersMap[it.id] = it }
-        val toPushCustomers = mutableListOf<CustomerEntity>()
-        pendingCustomers.forEach { local ->
-            val remote = mergedCustomersMap[local.id]
-            val winner = if (remote != null && remote.updatedAtMs > local.updatedAtMs) {
-                remote.copy(pendingSync = false)
-            } else {
-                toPushCustomers.add(local.copy(pendingSync = false))
-                local.copy(pendingSync = false)
-            }
-            mergedCustomersMap[local.id] = winner
-        }
-        val pushedCustomerIds = toPushCustomers.mapTo(HashSet()) { it.id }
-        if (toPushCustomers.isNotEmpty()) {
-            SupabaseSyncClient.upsertRows(url, anonKey, "customers", customersToJson(toPushCustomers), "id")
-            syncedChanges += toPushCustomers.size
-        }
-        if (deletedCustomers.isNotEmpty()) {
-            SupabaseSyncClient.deleteByIds(url, anonKey, "customers", "id", deletedCustomers)
-            sessionPrefs.removePendingDeletedCustomers(deletedCustomers)
-            syncedChanges += deletedCustomers.size
-        }
-        val midSyncDeletedCustomers = sessionPrefs.getPendingDeletedCustomers() - deletedCustomers
-        midSyncDeletedCustomers.forEach { mergedCustomersMap.remove(it) }
-        dao.getCustomersOnce().filter {
-            it.pendingSync && it.id !in midSyncDeletedCustomers &&
-                (it.id !in pushedCustomerIds || it.updatedAtMs > syncStartedAtMs)
-        }.forEach { mergedCustomersMap[it.id] = it }
-        dao.replaceAllCustomers(mergedCustomersMap.values.toList())
-
-        // 3. Products
-        val deletedProducts = sessionPrefs.getPendingDeletedProducts()
-        val localProducts = dao.getProductsOnce()
-        val pendingProducts = localProducts.filter { it.pendingSync }
-        val pushedProductIds = pendingProducts.mapTo(HashSet()) { it.id }
-        val remoteProducts = parseProducts(SupabaseSyncClient.fetchTable(url, anonKey, "products"))
-        val mergedProductsMap = linkedMapOf<String, ProductEntity>()
-        remoteProducts.filterNot { it.id in deletedProducts }.forEach { mergedProductsMap[it.id] = it }
-        pendingProducts.forEach { mergedProductsMap[it.id] = it.copy(pendingSync = false) }
-        if (pendingProducts.isNotEmpty()) {
-            SupabaseSyncClient.upsertRows(url, anonKey, "products", productsToJson(pendingProducts), "id")
-            syncedChanges += pendingProducts.size
-        }
-        if (deletedProducts.isNotEmpty()) {
-            SupabaseSyncClient.deleteByIds(url, anonKey, "products", "id", deletedProducts)
-            sessionPrefs.removePendingDeletedProducts(deletedProducts)
-            syncedChanges += deletedProducts.size
-        }
-        val midSyncDeletedProducts = sessionPrefs.getPendingDeletedProducts() - deletedProducts
-        midSyncDeletedProducts.forEach { mergedProductsMap.remove(it) }
-        dao.getProductsOnce().filter {
-            it.pendingSync && it.id !in midSyncDeletedProducts &&
-                (it.id !in pushedProductIds || it.updatedAtMs > syncStartedAtMs)
-        }.forEach { mergedProductsMap[it.id] = it }
-        dao.replaceAllProducts(mergedProductsMap.values.toList())
-
-        // 4. Offline Reset Saldo
+        // Handle pending reset saldo first so transactions/cash_flows fetches stay consistent
         val pendingReset = sessionPrefs.isPendingResetSaldo()
         if (pendingReset) {
             SupabaseSyncClient.deleteAllRows(url, anonKey, "transactions", "id_transaksi")
             SupabaseSyncClient.deleteAllRows(url, anonKey, "cash_flows", "id_kas")
             sessionPrefs.setPendingResetSaldo(false)
-            syncedChanges += 1
+            syncedChanges.incrementAndGet()
         }
 
-        // 5. Transactions
-        val deletedTransactions = sessionPrefs.getPendingDeletedTransactions()
-        val localTransactions = dao.getTransactionsOnce()
-        val pendingTransactions = localTransactions.filter { it.pendingSync }
-        val pushedTransactionIds = pendingTransactions.mapTo(HashSet()) { it.idTransaksi }
-        val remoteTransactions = if (pendingReset) {
-            emptyList()
-        } else {
-            parseTransactions(SupabaseSyncClient.fetchTable(url, anonKey, "transactions"))
-        }
-        val mergedTrxMap = linkedMapOf<String, TransactionEntity>()
-        remoteTransactions.filterNot { it.idTransaksi in deletedTransactions }.forEach {
-            mergedTrxMap[it.idTransaksi] = it
-        }
-        pendingTransactions.forEach { mergedTrxMap[it.idTransaksi] = it.copy(pendingSync = false) }
-        if (pendingTransactions.isNotEmpty()) {
-            SupabaseSyncClient.upsertRows(
-                url, anonKey, "transactions", transactionsToJson(pendingTransactions), "id_transaksi"
-            )
-            syncedChanges += pendingTransactions.size
-        }
-        if (deletedTransactions.isNotEmpty()) {
-            SupabaseSyncClient.deleteByIds(url, anonKey, "transactions", "id_transaksi", deletedTransactions)
-            sessionPrefs.removePendingDeletedTransactions(deletedTransactions)
-            syncedChanges += deletedTransactions.size
-        }
-        val midSyncDeletedTrx = sessionPrefs.getPendingDeletedTransactions() - deletedTransactions
-        midSyncDeletedTrx.forEach { mergedTrxMap.remove(it) }
-        dao.getTransactionsOnce().filter {
-            it.pendingSync && it.idTransaksi !in midSyncDeletedTrx &&
-                (it.idTransaksi !in pushedTransactionIds || it.updatedAtMs > syncStartedAtMs)
-        }.forEach { mergedTrxMap[it.idTransaksi] = it }
-        val mergedTrxList = mergedTrxMap.values.toList()
-        val mergedTrxItems = mergedTrxList.flatMap { entity ->
-            entity.toDomain().parseItems().map { item ->
-                TransactionItemEntity.fromCartItem(entity.idTransaksi, item)
-            }
-        }
-        dao.replaceAllTransactionsWithItems(mergedTrxList, mergedTrxItems)
+        val jobs = listOf(
+            // 1. Users
+            async(Dispatchers.IO) {
+                syncedChanges.addAndGet(syncUsersOnly(dao, sessionPrefs, url, anonKey))
+            },
 
-        // 6. Cash Flows
-        val deletedCashFlows = sessionPrefs.getPendingDeletedCashFlows()
-        val localCashFlows = dao.getCashFlowsOnce()
-        val pendingCashFlows = localCashFlows.filter { it.pendingSync }
-        val pushedCashFlowIds = pendingCashFlows.mapTo(HashSet()) { it.idKas }
-        val remoteCashFlows = if (pendingReset) {
-            emptyList()
-        } else {
-            parseCashFlows(SupabaseSyncClient.fetchTable(url, anonKey, "cash_flows"))
-        }
-        val mergedKasMap = linkedMapOf<String, CashFlowEntity>()
-        remoteCashFlows.filterNot { it.idKas in deletedCashFlows }.forEach { mergedKasMap[it.idKas] = it }
-        pendingCashFlows.forEach { mergedKasMap[it.idKas] = it.copy(pendingSync = false) }
-        if (pendingCashFlows.isNotEmpty()) {
-            SupabaseSyncClient.upsertRows(
-                url, anonKey, "cash_flows", cashFlowsToJson(pendingCashFlows), "id_kas"
-            )
-            syncedChanges += pendingCashFlows.size
-        }
-        if (deletedCashFlows.isNotEmpty()) {
-            SupabaseSyncClient.deleteByIds(url, anonKey, "cash_flows", "id_kas", deletedCashFlows)
-            sessionPrefs.removePendingDeletedCashFlows(deletedCashFlows)
-            syncedChanges += deletedCashFlows.size
-        }
-        val midSyncDeletedKas = sessionPrefs.getPendingDeletedCashFlows() - deletedCashFlows
-        midSyncDeletedKas.forEach { mergedKasMap.remove(it) }
-        dao.getCashFlowsOnce().filter {
-            it.pendingSync && it.idKas !in pushedCashFlowIds && it.idKas !in midSyncDeletedKas
-        }.forEach { mergedKasMap[it.idKas] = it }
-        dao.replaceAllCashFlows(mergedKasMap.values.toList())
-
-        // 7. Store Settings
-        val localSettings = dao.getStoreSettingsOnce()
-        if (localSettings?.pendingSync == true) {
-            SupabaseSyncClient.upsertRows(
-                url, anonKey, "store_settings", storeSettingsToJson(localSettings), "id"
-            )
-            dao.markStoreSettingsSynced()
-            syncedChanges += 1
-        } else {
-            parseStoreSettings(SupabaseSyncClient.fetchTable(url, anonKey, "store_settings"))?.let { remoteSettings ->
-                val freshSettings = dao.getStoreSettingsOnce()
-                if (freshSettings?.pendingSync != true) {
-                    dao.upsertStoreSettings(remoteSettings)
+            // 2. Customers
+            async(Dispatchers.IO) {
+                val deletedCustomers = sessionPrefs.getPendingDeletedCustomers()
+                val localCustomers = dao.getCustomersOnce()
+                val pendingCustomers = localCustomers.filter { it.pendingSync }
+                val remoteCustomers = parseCustomers(SupabaseSyncClient.fetchTable(url, anonKey, "customers"))
+                val mergedCustomersMap = linkedMapOf<String, CustomerEntity>()
+                remoteCustomers.filterNot { it.id in deletedCustomers }.forEach { mergedCustomersMap[it.id] = it }
+                val toPushCustomers = mutableListOf<CustomerEntity>()
+                pendingCustomers.forEach { local ->
+                    val remote = mergedCustomersMap[local.id]
+                    val winner = if (remote != null && remote.updatedAtMs > local.updatedAtMs) {
+                        remote.copy(pendingSync = false)
+                    } else {
+                        toPushCustomers.add(local.copy(pendingSync = false))
+                        local.copy(pendingSync = false)
+                    }
+                    mergedCustomersMap[local.id] = winner
                 }
-            }
-        }
+                val pushedCustomerIds = toPushCustomers.mapTo(HashSet()) { it.id }
+                if (toPushCustomers.isNotEmpty()) {
+                    SupabaseSyncClient.upsertRows(url, anonKey, "customers", customersToJson(toPushCustomers), "id")
+                    syncedChanges.addAndGet(toPushCustomers.size)
+                }
+                if (deletedCustomers.isNotEmpty()) {
+                    SupabaseSyncClient.deleteByIds(url, anonKey, "customers", "id", deletedCustomers)
+                    sessionPrefs.removePendingDeletedCustomers(deletedCustomers)
+                    syncedChanges.addAndGet(deletedCustomers.size)
+                }
+                val midSyncDeletedCustomers = sessionPrefs.getPendingDeletedCustomers() - deletedCustomers
+                midSyncDeletedCustomers.forEach { mergedCustomersMap.remove(it) }
+                dao.getCustomersOnce().filter {
+                    it.pendingSync && it.id !in midSyncDeletedCustomers &&
+                        (it.id !in pushedCustomerIds || it.updatedAtMs > syncStartedAtMs)
+                }.forEach { mergedCustomersMap[it.id] = it }
+                val finalCustomers = mergedCustomersMap.values.toList()
+                if (finalCustomers != localCustomers) {
+                    dao.replaceAllCustomers(finalCustomers)
+                }
+            },
 
-        // 8. Suppliers (Gudang - opsional jika tabel belum dibuat di Supabase)
-        runCatching {
-            val deletedSuppliers = sessionPrefs.getPendingDeletedSuppliers()
-            val localSuppliers = dao.getSuppliersOnce()
-            val pendingSuppliers = localSuppliers.filter { it.pendingSync }
-            val pushedSupplierIds = pendingSuppliers.mapTo(HashSet()) { it.id }
-            val remoteSuppliers = parseSuppliers(SupabaseSyncClient.fetchTable(url, anonKey, "suppliers"))
-            val mergedSuppliersMap = linkedMapOf<String, SupplierEntity>()
-            remoteSuppliers.filterNot { it.id in deletedSuppliers }.forEach { mergedSuppliersMap[it.id] = it }
-            pendingSuppliers.forEach { mergedSuppliersMap[it.id] = it.copy(pendingSync = false) }
-            if (pendingSuppliers.isNotEmpty()) {
-                SupabaseSyncClient.upsertRows(
-                    url, anonKey, "suppliers", suppliersToJson(pendingSuppliers), "id"
-                )
-                syncedChanges += pendingSuppliers.size
-            }
-            if (deletedSuppliers.isNotEmpty()) {
-                SupabaseSyncClient.deleteByIds(url, anonKey, "suppliers", "id", deletedSuppliers)
-                sessionPrefs.removePendingDeletedSuppliers(deletedSuppliers)
-                syncedChanges += deletedSuppliers.size
-            }
-            val midSyncDeletedSuppliers = sessionPrefs.getPendingDeletedSuppliers() - deletedSuppliers
-            midSyncDeletedSuppliers.forEach { mergedSuppliersMap.remove(it) }
-            dao.getSuppliersOnce().filter {
-                it.pendingSync && it.id !in midSyncDeletedSuppliers &&
-                    (it.id !in pushedSupplierIds || it.updatedAtMs > syncStartedAtMs)
-            }.forEach { mergedSuppliersMap[it.id] = it }
-            dao.replaceAllSuppliers(mergedSuppliersMap.values.toList())
-        }.onFailure { err ->
-            if (!SupabaseSyncClient.isMissingTableError(err)) throw err
-            missingOptionalTables.add("suppliers")
-        }
+            // 3. Products
+            async(Dispatchers.IO) {
+                val deletedProducts = sessionPrefs.getPendingDeletedProducts()
+                val localProducts = dao.getProductsOnce()
+                val pendingProducts = localProducts.filter { it.pendingSync }
+                val pushedProductIds = pendingProducts.mapTo(HashSet()) { it.id }
+                val remoteProducts = parseProducts(SupabaseSyncClient.fetchTable(url, anonKey, "products"))
+                val mergedProductsMap = linkedMapOf<String, ProductEntity>()
+                remoteProducts.filterNot { it.id in deletedProducts }.forEach { mergedProductsMap[it.id] = it }
+                pendingProducts.forEach { mergedProductsMap[it.id] = it.copy(pendingSync = false) }
+                if (pendingProducts.isNotEmpty()) {
+                    SupabaseSyncClient.upsertRows(url, anonKey, "products", productsToJson(pendingProducts), "id")
+                    syncedChanges.addAndGet(pendingProducts.size)
+                }
+                if (deletedProducts.isNotEmpty()) {
+                    SupabaseSyncClient.deleteByIds(url, anonKey, "products", "id", deletedProducts)
+                    sessionPrefs.removePendingDeletedProducts(deletedProducts)
+                    syncedChanges.addAndGet(deletedProducts.size)
+                }
+                val midSyncDeletedProducts = sessionPrefs.getPendingDeletedProducts() - deletedProducts
+                midSyncDeletedProducts.forEach { mergedProductsMap.remove(it) }
+                dao.getProductsOnce().filter {
+                    it.pendingSync && it.id !in midSyncDeletedProducts &&
+                        (it.id !in pushedProductIds || it.updatedAtMs > syncStartedAtMs)
+                }.forEach { mergedProductsMap[it.id] = it }
+                val finalProducts = mergedProductsMap.values.toList()
+                if (finalProducts != localProducts) {
+                    dao.replaceAllProducts(finalProducts)
+                }
+            },
 
-        // 9. Stock Movements (Kartu Stok Gudang - opsional)
-        runCatching {
-            val localMovements = dao.getStockMovementsOnce()
-            val pendingMovements = localMovements.filter { it.pendingSync }
-            val pushedMovementIds = pendingMovements.mapTo(HashSet()) { it.id }
-            val remoteMovements = parseStockMovements(SupabaseSyncClient.fetchTable(url, anonKey, "stock_movements"))
-            val mergedMovementsMap = linkedMapOf<String, StockMovementEntity>()
-            remoteMovements.forEach { mergedMovementsMap[it.id] = it }
-            pendingMovements.forEach { mergedMovementsMap[it.id] = it.copy(pendingSync = false) }
-            if (pendingMovements.isNotEmpty()) {
-                SupabaseSyncClient.upsertRows(
-                    url, anonKey, "stock_movements", stockMovementsToJson(pendingMovements), "id"
-                )
-                syncedChanges += pendingMovements.size
-            }
-            dao.getStockMovementsOnce().filter {
-                it.pendingSync && (it.id !in pushedMovementIds || it.updatedAtMs > syncStartedAtMs)
-            }.forEach { mergedMovementsMap[it.id] = it }
-            dao.replaceAllStockMovements(mergedMovementsMap.values.toList())
-        }.onFailure { err ->
-            if (!SupabaseSyncClient.isMissingTableError(err)) throw err
-            missingOptionalTables.add("stock_movements")
-        }
-
-        // 10. Stock Opname (opsional)
-        runCatching {
-            val localOpnames = dao.getStockOpnamesOnce()
-            val pendingOpnames = localOpnames.filter { it.pendingSync }
-            val pushedOpnameIds = pendingOpnames.mapTo(HashSet()) { it.id }
-            val remoteOpnames = parseStockOpnames(SupabaseSyncClient.fetchTable(url, anonKey, "stock_opname"))
-            val mergedOpnamesMap = linkedMapOf<String, StockOpnameEntity>()
-            remoteOpnames.forEach { mergedOpnamesMap[it.id] = it }
-            pendingOpnames.forEach { mergedOpnamesMap[it.id] = it.copy(pendingSync = false) }
-            if (pendingOpnames.isNotEmpty()) {
-                SupabaseSyncClient.upsertRows(
-                    url, anonKey, "stock_opname", stockOpnamesToJson(pendingOpnames), "id"
-                )
-                syncedChanges += pendingOpnames.size
-            }
-            dao.getStockOpnamesOnce().filter {
-                it.pendingSync && it.id !in pushedOpnameIds
-            }.forEach { mergedOpnamesMap[it.id] = it }
-            dao.replaceAllStockOpnames(mergedOpnamesMap.values.toList())
-        }.onFailure { err ->
-            if (!SupabaseSyncClient.isMissingTableError(err)) throw err
-            missingOptionalTables.add("stock_opname")
-        }
-
-        // 11. Product Discounts (opsional)
-        runCatching {
-            val deletedDiscounts = sessionPrefs.getPendingDeletedDiscounts()
-            val localDiscounts = dao.getProductDiscountsOnce()
-            val pendingDiscounts = localDiscounts.filter { it.pendingSync }
-            val remoteDiscounts = parseProductDiscounts(
-                SupabaseSyncClient.fetchTable(url, anonKey, "product_discounts")
-            )
-            val mergedDiscountsMap = linkedMapOf<String, ProductDiscountEntity>()
-            remoteDiscounts.filterNot { it.productId in deletedDiscounts }.forEach {
-                mergedDiscountsMap[it.productId] = it
-            }
-            val toPushDiscounts = mutableListOf<ProductDiscountEntity>()
-            pendingDiscounts.forEach { local ->
-                val remote = mergedDiscountsMap[local.productId]
-                val winner = if (remote != null && remote.updatedAtMs > local.updatedAtMs) {
-                    remote.copy(pendingSync = false)
+            // 4. Transactions
+            async(Dispatchers.IO) {
+                val deletedTransactions = sessionPrefs.getPendingDeletedTransactions()
+                val localTransactions = dao.getTransactionsOnce()
+                val pendingTransactions = localTransactions.filter { it.pendingSync }
+                val pushedTransactionIds = pendingTransactions.mapTo(HashSet()) { it.idTransaksi }
+                val remoteTransactions = if (pendingReset) {
+                    emptyList()
                 } else {
-                    toPushDiscounts.add(local.copy(pendingSync = false))
-                    local.copy(pendingSync = false)
+                    parseTransactions(SupabaseSyncClient.fetchTable(url, anonKey, "transactions"))
                 }
-                mergedDiscountsMap[local.productId] = winner
-            }
-            val pushedDiscountIds = toPushDiscounts.mapTo(HashSet()) { it.productId }
-            if (toPushDiscounts.isNotEmpty()) {
-                SupabaseSyncClient.upsertRows(
-                    url, anonKey, "product_discounts", productDiscountsToJson(toPushDiscounts), "product_id"
-                )
-                syncedChanges += toPushDiscounts.size
-            }
-            if (deletedDiscounts.isNotEmpty()) {
-                SupabaseSyncClient.deleteByIds(url, anonKey, "product_discounts", "product_id", deletedDiscounts)
-                sessionPrefs.removePendingDeletedDiscounts(deletedDiscounts)
-                syncedChanges += deletedDiscounts.size
-            }
-            val midSyncDeletedDiscounts = sessionPrefs.getPendingDeletedDiscounts() - deletedDiscounts
-            midSyncDeletedDiscounts.forEach { mergedDiscountsMap.remove(it) }
-            dao.getProductDiscountsOnce().filter {
-                it.pendingSync && it.productId !in midSyncDeletedDiscounts &&
-                    (it.productId !in pushedDiscountIds || it.updatedAtMs > syncStartedAtMs)
-            }.forEach { mergedDiscountsMap[it.productId] = it }
-            dao.replaceAllProductDiscounts(mergedDiscountsMap.values.toList())
-        }.onFailure { err ->
-            if (!SupabaseSyncClient.isMissingTableError(err)) throw err
-            missingOptionalTables.add("product_discounts")
-        }
+                val mergedTrxMap = linkedMapOf<String, TransactionEntity>()
+                remoteTransactions.filterNot { it.idTransaksi in deletedTransactions }.forEach {
+                    mergedTrxMap[it.idTransaksi] = it
+                }
+                pendingTransactions.forEach { mergedTrxMap[it.idTransaksi] = it.copy(pendingSync = false) }
+                if (pendingTransactions.isNotEmpty()) {
+                    SupabaseSyncClient.upsertRows(
+                        url, anonKey, "transactions", transactionsToJson(pendingTransactions), "id_transaksi"
+                    )
+                    syncedChanges.addAndGet(pendingTransactions.size)
+                }
+                if (deletedTransactions.isNotEmpty()) {
+                    SupabaseSyncClient.deleteByIds(url, anonKey, "transactions", "id_transaksi", deletedTransactions)
+                    sessionPrefs.removePendingDeletedTransactions(deletedTransactions)
+                    syncedChanges.addAndGet(deletedTransactions.size)
+                }
+                val midSyncDeletedTrx = sessionPrefs.getPendingDeletedTransactions() - deletedTransactions
+                midSyncDeletedTrx.forEach { mergedTrxMap.remove(it) }
+                dao.getTransactionsOnce().filter {
+                    it.pendingSync && it.idTransaksi !in midSyncDeletedTrx &&
+                        (it.idTransaksi !in pushedTransactionIds || it.updatedAtMs > syncStartedAtMs)
+                }.forEach { mergedTrxMap[it.idTransaksi] = it }
+                val mergedTrxList = mergedTrxMap.values.toList()
+                if (mergedTrxList != localTransactions) {
+                    val mergedTrxItems = mergedTrxList.flatMap { entity ->
+                        entity.toDomain().parseItems().map { item ->
+                            TransactionItemEntity.fromCartItem(entity.idTransaksi, item)
+                        }
+                    }
+                    dao.replaceAllTransactionsWithItems(mergedTrxList, mergedTrxItems)
+                }
+            },
 
-        // 12. Employee Activity Logs (opsional)
-        runCatching {
-            val localLogs = dao.getActivityLogsOnce()
-            val pendingLogs = localLogs.filter { it.pendingSync }
-            val pushedLogIds = pendingLogs.mapTo(HashSet()) { it.id }
-            val remoteLogs = parseActivityLogs(
-                SupabaseSyncClient.fetchTable(url, anonKey, "activity_logs")
-            )
-            val mergedLogsMap = linkedMapOf<String, ActivityLogEntity>()
-            remoteLogs.forEach { mergedLogsMap[it.id] = it }
-            pendingLogs.forEach { mergedLogsMap[it.id] = it.copy(pendingSync = false) }
-            if (pendingLogs.isNotEmpty()) {
-                SupabaseSyncClient.upsertRows(
-                    url, anonKey, "activity_logs", activityLogsToJson(pendingLogs), "id"
-                )
-                syncedChanges += pendingLogs.size
-            }
-            dao.getActivityLogsOnce().filter {
-                it.pendingSync && (it.id !in pushedLogIds || it.createdAtMs > syncStartedAtMs)
-            }.forEach { mergedLogsMap[it.id] = it }
-            dao.replaceAllActivityLogs(mergedLogsMap.values.sortedByDescending { it.createdAtMs }.take(500))
-        }.onFailure { err ->
-            if (!SupabaseSyncClient.isMissingTableError(err)) throw err
-            missingOptionalTables.add("activity_logs")
-        }
+            // 5. Cash Flows
+            async(Dispatchers.IO) {
+                val deletedCashFlows = sessionPrefs.getPendingDeletedCashFlows()
+                val localCashFlows = dao.getCashFlowsOnce()
+                val pendingCashFlows = localCashFlows.filter { it.pendingSync }
+                val pushedCashFlowIds = pendingCashFlows.mapTo(HashSet()) { it.idKas }
+                val remoteCashFlows = if (pendingReset) {
+                    emptyList()
+                } else {
+                    parseCashFlows(SupabaseSyncClient.fetchTable(url, anonKey, "cash_flows"))
+                }
+                val mergedKasMap = linkedMapOf<String, CashFlowEntity>()
+                remoteCashFlows.filterNot { it.idKas in deletedCashFlows }.forEach { mergedKasMap[it.idKas] = it }
+                pendingCashFlows.forEach { mergedKasMap[it.idKas] = it.copy(pendingSync = false) }
+                if (pendingCashFlows.isNotEmpty()) {
+                    SupabaseSyncClient.upsertRows(
+                        url, anonKey, "cash_flows", cashFlowsToJson(pendingCashFlows), "id_kas"
+                    )
+                    syncedChanges.addAndGet(pendingCashFlows.size)
+                }
+                if (deletedCashFlows.isNotEmpty()) {
+                    SupabaseSyncClient.deleteByIds(url, anonKey, "cash_flows", "id_kas", deletedCashFlows)
+                    sessionPrefs.removePendingDeletedCashFlows(deletedCashFlows)
+                    syncedChanges.addAndGet(deletedCashFlows.size)
+                }
+                val midSyncDeletedKas = sessionPrefs.getPendingDeletedCashFlows() - deletedCashFlows
+                midSyncDeletedKas.forEach { mergedKasMap.remove(it) }
+                dao.getCashFlowsOnce().filter {
+                    it.pendingSync && it.idKas !in pushedCashFlowIds && it.idKas !in midSyncDeletedKas
+                }.forEach { mergedKasMap[it.idKas] = it }
+                val finalKas = mergedKasMap.values.toList()
+                if (finalKas != localCashFlows) {
+                    dao.replaceAllCashFlows(finalKas)
+                }
+            },
 
-        return SyncBridgeResult(
-            syncedChanges = syncedChanges,
-            missingOptionalTables = missingOptionalTables
+            // 6. Store Settings
+            async(Dispatchers.IO) {
+                val localSettings = dao.getStoreSettingsOnce()
+                if (localSettings?.pendingSync == true) {
+                    SupabaseSyncClient.upsertRows(
+                        url, anonKey, "store_settings", storeSettingsToJson(localSettings), "id"
+                    )
+                    dao.markStoreSettingsSynced()
+                    syncedChanges.incrementAndGet()
+                    sessionPrefs.saveStoreProfileBackup(
+                        localSettings.namaWarung,
+                        localSettings.alamat,
+                        localSettings.noTelepon,
+                        localSettings.catatanStruk
+                    )
+                } else {
+                    parseStoreSettings(SupabaseSyncClient.fetchTable(url, anonKey, "store_settings"))?.let { remoteSettings ->
+                        val freshSettings = dao.getStoreSettingsOnce()
+                        if (freshSettings?.pendingSync != true && freshSettings != remoteSettings) {
+                            dao.upsertStoreSettings(remoteSettings)
+                            sessionPrefs.saveStoreProfileBackup(
+                                remoteSettings.namaWarung,
+                                remoteSettings.alamat,
+                                remoteSettings.noTelepon,
+                                remoteSettings.catatanStruk
+                            )
+                        }
+                    }
+                }
+            },
+
+            // 7. Suppliers (Gudang - opsional)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val deletedSuppliers = sessionPrefs.getPendingDeletedSuppliers()
+                    val localSuppliers = dao.getSuppliersOnce()
+                    val pendingSuppliers = localSuppliers.filter { it.pendingSync }
+                    val pushedSupplierIds = pendingSuppliers.mapTo(HashSet()) { it.id }
+                    val remoteSuppliers = parseSuppliers(SupabaseSyncClient.fetchTable(url, anonKey, "suppliers"))
+                    val mergedSuppliersMap = linkedMapOf<String, SupplierEntity>()
+                    remoteSuppliers.filterNot { it.id in deletedSuppliers }.forEach { mergedSuppliersMap[it.id] = it }
+                    pendingSuppliers.forEach { mergedSuppliersMap[it.id] = it.copy(pendingSync = false) }
+                    if (pendingSuppliers.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(
+                            url, anonKey, "suppliers", suppliersToJson(pendingSuppliers), "id"
+                        )
+                        syncedChanges.addAndGet(pendingSuppliers.size)
+                    }
+                    if (deletedSuppliers.isNotEmpty()) {
+                        SupabaseSyncClient.deleteByIds(url, anonKey, "suppliers", "id", deletedSuppliers)
+                        sessionPrefs.removePendingDeletedSuppliers(deletedSuppliers)
+                        syncedChanges.addAndGet(deletedSuppliers.size)
+                    }
+                    val midSyncDeletedSuppliers = sessionPrefs.getPendingDeletedSuppliers() - deletedSuppliers
+                    midSyncDeletedSuppliers.forEach { mergedSuppliersMap.remove(it) }
+                    dao.getSuppliersOnce().filter {
+                        it.pendingSync && it.id !in midSyncDeletedSuppliers &&
+                            (it.id !in pushedSupplierIds || it.updatedAtMs > syncStartedAtMs)
+                    }.forEach { mergedSuppliersMap[it.id] = it }
+                    val finalSuppliers = mergedSuppliersMap.values.toList()
+                    if (finalSuppliers != localSuppliers) {
+                        dao.replaceAllSuppliers(finalSuppliers)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("suppliers")
+                }
+            },
+
+            // 8. Stock Movements (opsional)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val localMovements = dao.getStockMovementsOnce()
+                    val pendingMovements = localMovements.filter { it.pendingSync }
+                    val pushedMovementIds = pendingMovements.mapTo(HashSet()) { it.id }
+                    val remoteMovements = parseStockMovements(SupabaseSyncClient.fetchTable(url, anonKey, "stock_movements"))
+                    val mergedMovementsMap = linkedMapOf<String, StockMovementEntity>()
+                    remoteMovements.forEach { mergedMovementsMap[it.id] = it }
+                    pendingMovements.forEach { mergedMovementsMap[it.id] = it.copy(pendingSync = false) }
+                    if (pendingMovements.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(
+                            url, anonKey, "stock_movements", stockMovementsToJson(pendingMovements), "id"
+                        )
+                        syncedChanges.addAndGet(pendingMovements.size)
+                    }
+                    dao.getStockMovementsOnce().filter {
+                        it.pendingSync && (it.id !in pushedMovementIds || it.updatedAtMs > syncStartedAtMs)
+                    }.forEach { mergedMovementsMap[it.id] = it }
+                    val finalMovements = mergedMovementsMap.values.toList()
+                    if (finalMovements != localMovements) {
+                        dao.replaceAllStockMovements(finalMovements)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("stock_movements")
+                }
+            },
+
+            // 9. Stock Opname (opsional)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val localOpnames = dao.getStockOpnamesOnce()
+                    val pendingOpnames = localOpnames.filter { it.pendingSync }
+                    val pushedOpnameIds = pendingOpnames.mapTo(HashSet()) { it.id }
+                    val remoteOpnames = parseStockOpnames(SupabaseSyncClient.fetchTable(url, anonKey, "stock_opname"))
+                    val mergedOpnamesMap = linkedMapOf<String, StockOpnameEntity>()
+                    remoteOpnames.forEach { mergedOpnamesMap[it.id] = it }
+                    pendingOpnames.forEach { mergedOpnamesMap[it.id] = it.copy(pendingSync = false) }
+                    if (pendingOpnames.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(
+                            url, anonKey, "stock_opname", stockOpnamesToJson(pendingOpnames), "id"
+                        )
+                        syncedChanges.addAndGet(pendingOpnames.size)
+                    }
+                    dao.getStockOpnamesOnce().filter {
+                        it.pendingSync && it.id !in pushedOpnameIds
+                    }.forEach { mergedOpnamesMap[it.id] = it }
+                    val finalOpnames = mergedOpnamesMap.values.toList()
+                    if (finalOpnames != localOpnames) {
+                        dao.replaceAllStockOpnames(finalOpnames)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("stock_opname")
+                }
+            },
+
+            // 10. Product Discounts (opsional)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val deletedDiscounts = sessionPrefs.getPendingDeletedDiscounts()
+                    val localDiscounts = dao.getProductDiscountsOnce()
+                    val pendingDiscounts = localDiscounts.filter { it.pendingSync }
+                    val remoteDiscounts = parseProductDiscounts(
+                        SupabaseSyncClient.fetchTable(url, anonKey, "product_discounts")
+                    )
+                    val mergedDiscountsMap = linkedMapOf<String, ProductDiscountEntity>()
+                    remoteDiscounts.filterNot { it.productId in deletedDiscounts }.forEach {
+                        mergedDiscountsMap[it.productId] = it
+                    }
+                    val toPushDiscounts = mutableListOf<ProductDiscountEntity>()
+                    pendingDiscounts.forEach { local ->
+                        val remote = mergedDiscountsMap[local.productId]
+                        val winner = if (remote != null && remote.updatedAtMs > local.updatedAtMs) {
+                            remote.copy(pendingSync = false)
+                        } else {
+                            toPushDiscounts.add(local.copy(pendingSync = false))
+                            local.copy(pendingSync = false)
+                        }
+                        mergedDiscountsMap[local.productId] = winner
+                    }
+                    val pushedDiscountIds = toPushDiscounts.mapTo(HashSet()) { it.productId }
+                    if (toPushDiscounts.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(
+                            url, anonKey, "product_discounts", productDiscountsToJson(toPushDiscounts), "product_id"
+                        )
+                        syncedChanges.addAndGet(toPushDiscounts.size)
+                    }
+                    if (deletedDiscounts.isNotEmpty()) {
+                        SupabaseSyncClient.deleteByIds(url, anonKey, "product_discounts", "product_id", deletedDiscounts)
+                        sessionPrefs.removePendingDeletedDiscounts(deletedDiscounts)
+                        syncedChanges.addAndGet(deletedDiscounts.size)
+                    }
+                    val midSyncDeletedDiscounts = sessionPrefs.getPendingDeletedDiscounts() - deletedDiscounts
+                    midSyncDeletedDiscounts.forEach { mergedDiscountsMap.remove(it) }
+                    dao.getProductDiscountsOnce().filter {
+                        it.pendingSync && it.productId !in midSyncDeletedDiscounts &&
+                            (it.productId !in pushedDiscountIds || it.updatedAtMs > syncStartedAtMs)
+                    }.forEach { mergedDiscountsMap[it.productId] = it }
+                    val finalDiscounts = mergedDiscountsMap.values.toList()
+                    if (finalDiscounts != localDiscounts) {
+                        dao.replaceAllProductDiscounts(finalDiscounts)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("product_discounts")
+                }
+            },
+
+            // 11. Employee Activity Logs (opsional)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val localLogs = dao.getActivityLogsOnce()
+                    val pendingLogs = localLogs.filter { it.pendingSync }
+                    val pushedLogIds = pendingLogs.mapTo(HashSet()) { it.id }
+                    val remoteLogs = parseActivityLogs(
+                        SupabaseSyncClient.fetchTable(url, anonKey, "activity_logs")
+                    )
+                    val mergedLogsMap = linkedMapOf<String, ActivityLogEntity>()
+                    remoteLogs.forEach { mergedLogsMap[it.id] = it }
+                    pendingLogs.forEach { mergedLogsMap[it.id] = it.copy(pendingSync = false) }
+                    if (pendingLogs.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(
+                            url, anonKey, "activity_logs", activityLogsToJson(pendingLogs), "id"
+                        )
+                        syncedChanges.addAndGet(pendingLogs.size)
+                    }
+                    dao.getActivityLogsOnce().filter {
+                        it.pendingSync && (it.id !in pushedLogIds || it.createdAtMs > syncStartedAtMs)
+                    }.forEach { mergedLogsMap[it.id] = it }
+                    val finalLogs = mergedLogsMap.values.sortedByDescending { it.createdAtMs }.take(500)
+                    if (finalLogs != localLogs) {
+                        dao.replaceAllActivityLogs(finalLogs)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("activity_logs")
+                }
+            },
+
+            // 12. Tutup Kasir / Shift Closing (opsional)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val localClosings = dao.getTutupKasirOnce()
+                    val pendingClosings = localClosings.filter { it.pendingSync }
+                    val pushedClosingIds = pendingClosings.mapTo(HashSet()) { it.id }
+                    val remoteClosings = parseTutupKasir(
+                        SupabaseSyncClient.fetchTable(url, anonKey, "tutup_kasir")
+                    )
+                    val mergedMap = linkedMapOf<String, TutupKasirEntity>()
+                    remoteClosings.forEach { mergedMap[it.id] = it }
+                    pendingClosings.forEach { mergedMap[it.id] = it.copy(pendingSync = false) }
+                    if (pendingClosings.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(
+                            url, anonKey, "tutup_kasir", tutupKasirToJson(pendingClosings), "id"
+                        )
+                        syncedChanges.addAndGet(pendingClosings.size)
+                    }
+                    dao.getTutupKasirOnce().filter {
+                        it.pendingSync && (it.id !in pushedClosingIds || it.createdAtMs > syncStartedAtMs)
+                    }.forEach { mergedMap[it.id] = it }
+                    val finalClosings = mergedMap.values.sortedByDescending { it.createdAtMs }.take(300)
+                    if (finalClosings != localClosings) {
+                        dao.replaceAllTutupKasir(finalClosings)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("tutup_kasir")
+                }
+            },
+
+            // 13. Promo Vouchers (opsional)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val deletedVouchers = sessionPrefs.getPendingDeletedVouchers()
+                    val localVouchers = dao.getPromoVouchersOnce()
+                    val pendingVouchers = localVouchers.filter { it.pendingSync }
+                    val remoteVouchers = parsePromoVouchers(
+                        SupabaseSyncClient.fetchTable(url, anonKey, "promo_vouchers")
+                    )
+                    val mergedMap = linkedMapOf<String, PromoVoucherEntity>()
+                    remoteVouchers.filterNot { it.id in deletedVouchers }.forEach { mergedMap[it.id] = it }
+                    val toPush = mutableListOf<PromoVoucherEntity>()
+                    pendingVouchers.forEach { local ->
+                        val remote = mergedMap[local.id]
+                        val winner = if (remote != null && remote.updatedAtMs > local.updatedAtMs) {
+                            remote.copy(pendingSync = false)
+                        } else {
+                            toPush.add(local.copy(pendingSync = false))
+                            local.copy(pendingSync = false)
+                        }
+                        mergedMap[local.id] = winner
+                    }
+                    val pushedIds = toPush.mapTo(HashSet()) { it.id }
+                    if (toPush.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(
+                            url, anonKey, "promo_vouchers", promoVouchersToJson(toPush), "id"
+                        )
+                        syncedChanges.addAndGet(toPush.size)
+                    }
+                    if (deletedVouchers.isNotEmpty()) {
+                        SupabaseSyncClient.deleteByIds(url, anonKey, "promo_vouchers", "id", deletedVouchers)
+                        sessionPrefs.removePendingDeletedVouchers(deletedVouchers)
+                        syncedChanges.addAndGet(deletedVouchers.size)
+                    }
+                    val midSyncDeleted = sessionPrefs.getPendingDeletedVouchers() - deletedVouchers
+                    midSyncDeleted.forEach { mergedMap.remove(it) }
+                    dao.getPromoVouchersOnce().filter {
+                        it.pendingSync && it.id !in midSyncDeleted &&
+                            (it.id !in pushedIds || it.updatedAtMs > syncStartedAtMs)
+                    }.forEach { mergedMap[it.id] = it }
+                    val finalVouchers = mergedMap.values.toList()
+                    if (finalVouchers != localVouchers) {
+                        dao.replaceAllPromoVouchers(finalVouchers)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("promo_vouchers")
+                }
+            },
+
+            // 14. Sales Returns (opsional)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val deletedReturns = sessionPrefs.getPendingDeletedReturns()
+                    val localReturns = dao.getSalesReturnsOnce()
+                    val pendingReturns = localReturns.filter { it.pendingSync }
+                    val pushedIds = pendingReturns.mapTo(HashSet()) { it.id }
+                    val remoteReturns = parseSalesReturns(
+                        SupabaseSyncClient.fetchTable(url, anonKey, "sales_returns")
+                    )
+                    val mergedMap = linkedMapOf<String, SalesReturnEntity>()
+                    remoteReturns.filterNot { it.id in deletedReturns }.forEach { mergedMap[it.id] = it }
+                    pendingReturns.forEach { mergedMap[it.id] = it.copy(pendingSync = false) }
+                    if (pendingReturns.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(
+                            url, anonKey, "sales_returns", salesReturnsToJson(pendingReturns), "id"
+                        )
+                        syncedChanges.addAndGet(pendingReturns.size)
+                    }
+                    if (deletedReturns.isNotEmpty()) {
+                        SupabaseSyncClient.deleteByIds(url, anonKey, "sales_returns", "id", deletedReturns)
+                        sessionPrefs.removePendingDeletedReturns(deletedReturns)
+                        syncedChanges.addAndGet(deletedReturns.size)
+                    }
+                    val midSyncDeleted = sessionPrefs.getPendingDeletedReturns() - deletedReturns
+                    midSyncDeleted.forEach { mergedMap.remove(it) }
+                    dao.getSalesReturnsOnce().filter {
+                        it.pendingSync && it.id !in midSyncDeleted &&
+                            (it.id !in pushedIds || it.updatedAtMs > syncStartedAtMs)
+                    }.forEach { mergedMap[it.id] = it }
+                    val finalReturns = mergedMap.values.sortedByDescending { it.createdAtMs }
+                    if (finalReturns != localReturns) {
+                        dao.replaceAllSalesReturns(finalReturns)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("sales_returns")
+                }
+            }
+        )
+
+        jobs.awaitAll()
+
+        SyncBridgeResult(
+            syncedChanges = syncedChanges.get(),
+            missingOptionalTables = missingOptionalTables.toSet()
         )
     }
 
@@ -453,6 +682,9 @@ object SupabaseSyncBridge {
                 totalTransaksi = o.optInt("total_transaksi", 0),
                 totalBelanja = o.optLong("total_belanja", 0L),
                 totalHutang = o.optLong("total_hutang", 0L),
+                loyaltyPoints = o.optInt("loyalty_points", 0),
+                creditBalance = o.optLong("credit_balance", 0L),
+                tierOverride = o.optString("tier_override", ""),
                 updatedAtMs = o.optLong("updated_at_ms", System.currentTimeMillis()),
                 pendingSync = false
             )
@@ -469,6 +701,9 @@ object SupabaseSyncBridge {
                 put("total_transaksi", c.totalTransaksi)
                 put("total_belanja", c.totalBelanja)
                 put("total_hutang", c.totalHutang)
+                put("loyalty_points", c.loyaltyPoints)
+                put("credit_balance", c.creditBalance)
+                put("tier_override", c.tierOverride)
                 put("updated_at_ms", c.updatedAtMs)
             })
         }
@@ -489,6 +724,7 @@ object SupabaseSyncBridge {
                 stok = o.optInt("stok", 0),
                 satuan = o.optString("satuan", "pcs").ifBlank { "pcs" },
                 fotoUrl = o.optString("foto_url", ""),
+                expiredDate = o.optString("expired_date", "").takeIf { it != "null" }.orEmpty(),
                 updatedAtMs = o.optLong("updated_at_ms", System.currentTimeMillis()),
                 pendingSync = false
             )
@@ -506,6 +742,7 @@ object SupabaseSyncBridge {
                 put("stok", p.stok)
                 put("satuan", p.satuan)
                 put("foto_url", p.fotoUrl)
+                put("expired_date", p.expiredDate)
                 put("updated_at_ms", p.updatedAtMs)
             })
         }
@@ -818,6 +1055,153 @@ object SupabaseSyncBridge {
                 put("tanggal", a.tanggal)
                 put("waktu", a.waktu)
                 put("created_at_ms", a.createdAtMs)
+            })
+        }
+    }
+
+    private fun parseTutupKasir(arr: JSONArray): List<TutupKasirEntity> =
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) return@mapNotNull null
+            TutupKasirEntity(
+                id = id,
+                tanggal = o.optString("tanggal", ""),
+                waktu = o.optString("waktu", ""),
+                kasir = o.optString("kasir", ""),
+                modalAwal = o.optLong("modal_awal", 0L),
+                penjualanTunai = o.optLong("penjualan_tunai", 0L),
+                penjualanNonTunai = o.optLong("penjualan_non_tunai", 0L),
+                kasMasukTunai = o.optLong("kas_masuk_tunai", 0L),
+                kasKeluarTunai = o.optLong("kas_keluar_tunai", 0L),
+                kasSeharusnya = o.optLong("kas_seharusnya", 0L),
+                kasFisik = o.optLong("kas_fisik", 0L),
+                selisih = o.optLong("selisih", 0L),
+                totalTransaksi = o.optInt("total_transaksi", 0),
+                catatan = o.optString("catatan", ""),
+                createdAtMs = o.optLong("created_at_ms", System.currentTimeMillis()),
+                pendingSync = false
+            )
+        }
+
+    private fun tutupKasirToJson(list: List<TutupKasirEntity>): JSONArray = JSONArray().apply {
+        list.forEach { r ->
+            put(JSONObject().apply {
+                put("id", r.id)
+                put("tanggal", r.tanggal)
+                put("waktu", r.waktu)
+                put("kasir", r.kasir)
+                put("modal_awal", r.modalAwal)
+                put("penjualan_tunai", r.penjualanTunai)
+                put("penjualan_non_tunai", r.penjualanNonTunai)
+                put("kas_masuk_tunai", r.kasMasukTunai)
+                put("kas_keluar_tunai", r.kasKeluarTunai)
+                put("kas_seharusnya", r.kasSeharusnya)
+                put("kas_fisik", r.kasFisik)
+                put("selisih", r.selisih)
+                put("total_transaksi", r.totalTransaksi)
+                put("catatan", r.catatan)
+                put("created_at_ms", r.createdAtMs)
+            })
+        }
+    }
+
+    private fun parsePromoVouchers(arr: JSONArray): List<PromoVoucherEntity> =
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) return@mapNotNull null
+            PromoVoucherEntity(
+                id = id,
+                code = o.optString("code", "").trim().uppercase(),
+                name = o.optString("name", ""),
+                discountType = o.optString("discount_type", "PERCENT"),
+                discountValue = o.optLong("discount_value", 0L),
+                minPurchase = o.optLong("min_purchase", 0L),
+                maxDiscount = o.optLong("max_discount", 0L),
+                quota = o.optInt("quota", 0),
+                usedCount = o.optInt("used_count", 0),
+                expiryDate = o.optString("expiry_date", "").takeIf { it != "null" }.orEmpty(),
+                minTier = o.optString("min_tier", "REGULER").ifBlank { "REGULER" },
+                active = o.optBoolean("active", true),
+                updatedAtMs = o.optLong("updated_at_ms", System.currentTimeMillis()),
+                pendingSync = false
+            )
+        }
+
+    private fun promoVouchersToJson(list: List<PromoVoucherEntity>): JSONArray = JSONArray().apply {
+        list.forEach { v ->
+            put(JSONObject().apply {
+                put("id", v.id)
+                put("code", v.code)
+                put("name", v.name)
+                put("discount_type", v.discountType)
+                put("discount_value", v.discountValue)
+                put("min_purchase", v.minPurchase)
+                put("max_discount", v.maxDiscount)
+                put("quota", v.quota)
+                put("used_count", v.usedCount)
+                put("expiry_date", v.expiryDate)
+                put("min_tier", v.minTier)
+                put("active", v.active)
+                put("updated_at_ms", v.updatedAtMs)
+            })
+        }
+    }
+
+    private fun parseSalesReturns(arr: JSONArray): List<SalesReturnEntity> =
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id", "").trim()
+            if (id.isEmpty()) return@mapNotNull null
+            SalesReturnEntity(
+                id = id,
+                transactionId = o.optString("transaction_id", ""),
+                customerId = o.optString("customer_id", "").takeIf { it.isNotBlank() && it != "null" },
+                customerName = o.optString("customer_name", ""),
+                customerPhone = o.optString("customer_phone", ""),
+                tanggal = o.optString("tanggal", ""),
+                waktu = o.optString("waktu", ""),
+                kasir = o.optString("kasir", ""),
+                resolutionMode = o.optString("resolution_mode", "REFUND_CASH"),
+                paymentMethod = o.optString("payment_method", "Tunai"),
+                alasan = o.optString("alasan", ""),
+                catatan = o.optString("catatan", ""),
+                returnedItemsJson = o.optString("returned_items_json", "[]"),
+                exchangeItemsJson = o.optString("exchange_items_json", "[]"),
+                totalReturnValue = o.optLong("total_return_value", 0L),
+                totalExchangeValue = o.optLong("total_exchange_value", 0L),
+                netAdjustmentAmount = o.optLong("net_adjustment_amount", 0L),
+                stockRestoredCount = o.optInt("stock_restored_count", 0),
+                createdAtMs = o.optLong("created_at_ms", System.currentTimeMillis()),
+                updatedAtMs = o.optLong("updated_at_ms", System.currentTimeMillis()),
+                pendingSync = false
+            )
+        }
+
+    private fun salesReturnsToJson(list: List<SalesReturnEntity>): JSONArray = JSONArray().apply {
+        list.forEach { r ->
+            put(JSONObject().apply {
+                put("id", r.id)
+                put("transaction_id", r.transactionId)
+                put("customer_id", r.customerId ?: JSONObject.NULL)
+                put("customer_name", r.customerName)
+                put("customer_phone", r.customerPhone)
+                put("tanggal", r.tanggal)
+                put("waktu", r.waktu)
+                put("kasir", r.kasir)
+                put("resolution_mode", r.resolutionMode)
+                put("payment_method", r.paymentMethod)
+                put("alasan", r.alasan)
+                put("catatan", r.catatan)
+                put("returned_items_json", r.returnedItemsJson)
+                put("exchange_items_json", r.exchangeItemsJson)
+                put("total_return_value", r.totalReturnValue)
+                put("total_exchange_value", r.totalExchangeValue)
+                put("net_adjustment_amount", r.netAdjustmentAmount)
+                put("stock_restored_count", r.stockRestoredCount)
+                put("created_at_ms", r.createdAtMs)
+                put("updated_at_ms", r.updatedAtMs)
             })
         }
     }

@@ -402,4 +402,168 @@ class ExampleUnitTest {
         val pgrstMsg = """{"code":"PGRST204","message":"Could not find the 'service_fee_enabled' column of 'store_settings' in the schema cache"}"""
         assertEquals("service_fee_enabled", SupabaseSyncClient.extractMissingColumnName(pgrstMsg))
     }
+
+    @Test
+    fun expiryDateHelpersWorkAccurately() {
+        assertEquals(-2, com.example.domain.model.computeExpiryDaysRemaining("2026-12-04", "2026-12-06"))
+        assertEquals(5, com.example.domain.model.computeExpiryDaysRemaining("2026-12-11", "2026-12-06"))
+        assertEquals(20, com.example.domain.model.computeExpiryDaysRemaining("2026-12-26", "2026-12-06"))
+        assertEquals(60, com.example.domain.model.computeExpiryDaysRemaining("2027-02-04", "2026-12-06"))
+        assertNull(com.example.domain.model.computeExpiryDaysRemaining("", "2026-12-06"))
+
+        assertEquals(com.example.domain.model.ProductExpiryState.EXPIRED, com.example.domain.model.resolveProductExpiryState(-1))
+        assertEquals(com.example.domain.model.ProductExpiryState.NEAR_EXPIRY, com.example.domain.model.resolveProductExpiryState(7))
+        assertEquals(com.example.domain.model.ProductExpiryState.WARNING, com.example.domain.model.resolveProductExpiryState(15))
+        assertEquals(com.example.domain.model.ProductExpiryState.SAFE, com.example.domain.model.resolveProductExpiryState(45))
+        assertEquals(com.example.domain.model.ProductExpiryState.NONE, com.example.domain.model.resolveProductExpiryState(null))
+    }
+
+    @Test
+    fun transactionHistoryStatusFilterSeparatesLunasBelumLunasAndExcludesMerged() {
+        val tLunas = TransactionRecord("T1", "2026-12-06", "09:00", "Owner", "Bayar Langsung", "Tunai", 50000L, 50000L, 0L, "Selesai", "[]")
+        val tPending = TransactionRecord("T2", "2026-12-06", "10:00", "Kasir", "Buat Pesanan", "-", 40000L, 0L, 0L, "Pending", "[]")
+        val tHutang = TransactionRecord("T3", "2026-12-06", "11:00", "Kasir", "Hutang", "-", 30000L, 10000L, 0L, "Hutang", "[]")
+        val tMerged = TransactionRecord("T4", "2026-12-06", "12:00", "Kasir", "Gabungkan Pesanan", "-", 20000L, 0L, 0L, "Digabung", "[]")
+        val allTrx = listOf(tLunas, tPending, tHutang, tMerged)
+
+        val lunasOnly = com.example.ui.screens.TransactionHistoryHelper.buildCombinedHistoryWithStatus(
+            transactions = allTrx,
+            cashFlows = emptyList(),
+            filterMode = com.example.ui.screens.HistoryFilterMode.SEMUA,
+            typeFilter = com.example.ui.screens.HistoryTypeFilter.PENJUALAN,
+            statusFilter = com.example.ui.screens.SalesStatusFilter.LUNAS,
+            specificDate = "2026-12-06",
+            startDate = "2026-12-06",
+            endDate = "2026-12-06"
+        )
+        assertEquals(1, lunasOnly.size)
+        assertEquals("T1", lunasOnly.first().rawId)
+
+        val belumLunasOnly = com.example.ui.screens.TransactionHistoryHelper.buildCombinedHistoryWithStatus(
+            transactions = allTrx,
+            cashFlows = emptyList(),
+            filterMode = com.example.ui.screens.HistoryFilterMode.SEMUA,
+            typeFilter = com.example.ui.screens.HistoryTypeFilter.PENJUALAN,
+            statusFilter = com.example.ui.screens.SalesStatusFilter.BELUM_LUNAS,
+            specificDate = "2026-12-06",
+            startDate = "2026-12-06",
+            endDate = "2026-12-06"
+        )
+        assertEquals(setOf("T2", "T3"), belumLunasOnly.map { it.rawId }.toSet())
+
+        val semuaAktif = com.example.ui.screens.TransactionHistoryHelper.buildCombinedHistoryWithStatus(
+            transactions = allTrx,
+            cashFlows = emptyList(),
+            filterMode = com.example.ui.screens.HistoryFilterMode.SEMUA,
+            typeFilter = com.example.ui.screens.HistoryTypeFilter.PENJUALAN,
+            statusFilter = com.example.ui.screens.SalesStatusFilter.SEMUA,
+            specificDate = "2026-12-06",
+            startDate = "2026-12-06",
+            endDate = "2026-12-06"
+        )
+        assertEquals(3, semuaAktif.size)
+        assertFalse(semuaAktif.any { it.rawId == "T4" })
+    }
+
+    @Test
+    fun shiftClosingVarianceCalculationIsExact() {
+        val modalAwal = 150_000L
+        val penjualanTunai = 420_000L
+        val kasMasukTunai = 50_000L
+        val kasKeluarTunai = 70_000L
+        val kasSeharusnya = modalAwal + penjualanTunai + kasMasukTunai - kasKeluarTunai
+        val kasFisik = 545_000L
+        val selisih = kasFisik - kasSeharusnya
+
+        assertEquals(550_000L, kasSeharusnya)
+        assertEquals(-5_000L, selisih)
+    }
+
+    @Test
+    fun reportExcelCodecParsesNumbersDatesMonthsAndMatchesTemplateHeaders() {
+        assertEquals(50_000L, com.example.util.ReportExcelCodec.parseLongCell("50000.0"))
+        assertEquals(25_000L, com.example.util.ReportExcelCodec.parseLongCell("Rp 25.000"))
+        assertEquals(-5_000L, com.example.util.ReportExcelCodec.parseLongCell("-5.000"))
+        assertEquals(-12, com.example.util.ReportExcelCodec.parseSignedIntCell("-12.0"))
+
+        assertEquals("2026-12-06", com.example.util.ReportExcelCodec.normalizeDateCell("2026-12-06"))
+        assertEquals("2026-12-06", com.example.util.ReportExcelCodec.normalizeDateCell("06/12/2026"))
+        // Excel serial 46362 -> 2026-12-06
+        assertEquals("2026-12-06", com.example.util.ReportExcelCodec.normalizeDateCell("46362"))
+        assertEquals("2026-12", com.example.util.ReportExcelCodec.normalizeMonthCell("12/2026"))
+        assertEquals("2026-11", com.example.util.ReportExcelCodec.normalizeMonthCell("2026-11-15"))
+
+        // Template headers must strictly equal Export headers across schemas
+        val monthlyTpl = com.example.util.ReportExcelCodec.buildTemplateRows(com.example.util.ReportExcelType.OMZET_PER_BULAN)
+        val monthlyExp = com.example.util.ReportExcelCodec.buildMonthlyOmzetExportRows(
+            listOf(com.example.util.MonthlyOmzetExportRow("2026-12", 10, 500_000L, 300_000L, 50_000L, 200_000L))
+        )
+        assertEquals(monthlyTpl.first(), monthlyExp.first())
+        assertEquals(6, monthlyTpl.first().size)
+
+        val gudangTpl = com.example.util.ReportExcelCodec.buildTemplateRows(com.example.util.ReportExcelType.GUDANG)
+        val sampleProd = Product("PRD-1", "8991001", "Kopi Tubruk", "Minuman", 4000L, 10000L, 25, "cup", "", "2027-06-30")
+        val gudangExp = com.example.util.ReportExcelCodec.buildWarehouseProductsExportRows(listOf(sampleProd))
+        assertEquals(gudangTpl.first(), gudangExp.first())
+        val parsedProds = com.example.util.ReportExcelCodec.parseProducts(gudangExp)
+        assertEquals(1, parsedProds.size)
+        assertEquals("Kopi Tubruk", parsedProds[0].namaProduk)
+        assertEquals("2027-06-30", parsedProds[0].expiredDate)
+
+        val stokTpl = com.example.util.ReportExcelCodec.buildTemplateRows(com.example.util.ReportExcelType.RIWAYAT_STOK)
+        val stokExp = com.example.util.ReportExcelCodec.buildStockHistoryExportRows(
+            movements = listOf(
+                com.example.domain.model.StockMovement(
+                    id = "M1",
+                    productId = "PRD-1",
+                    namaProduk = "Kopi Tubruk",
+                    jenis = "MASUK",
+                    qtyPerubahan = 10,
+                    stokSebelum = 15,
+                    stokSesudah = 25,
+                    hargaSatuan = 4000L,
+                    supplierNama = "PT Kopi",
+                    noReferensi = "PO-1",
+                    catatan = "Restock",
+                    tanggal = "2026-12-06",
+                    waktu = "09:00",
+                    petugas = "Owner"
+                )
+            ),
+            opnames = emptyList()
+        )
+        assertEquals(stokTpl.first(), stokExp.first())
+        val parsedStok = com.example.util.ReportExcelCodec.parseStockMovements(stokExp, listOf(sampleProd))
+        assertEquals(1, parsedStok.size)
+        assertEquals("PRD-1", parsedStok[0].productId)
+        assertEquals(10, parsedStok[0].qtyPerubahan)
+
+        val expTpl = com.example.util.ReportExcelCodec.buildTemplateRows(com.example.util.ReportExcelType.MASA_BERLAKU)
+        val expExp = com.example.util.ReportExcelCodec.buildProductExpiryExportRows(listOf(sampleProd))
+        assertEquals(expTpl.first(), expExp.first())
+        val parsedExp = com.example.util.ReportExcelCodec.parseProductExpiryUpdates(expExp, listOf(sampleProd))
+        assertEquals(1, parsedExp.size)
+        assertEquals("2027-06-30", parsedExp[0].expiredDate)
+
+        val kasTpl = com.example.util.ReportExcelCodec.buildTemplateRows(com.example.util.ReportExcelType.ARUS_KAS)
+        val kasExp = com.example.util.ReportExcelCodec.buildCashFlowExportRows(
+            listOf(CashFlowRecord("KAS-1", "2026-12-06", "08:00", "Keluar", "Tunai", 35_000L, "Beli es batu", "Kasir 1"))
+        )
+        assertEquals(kasTpl.first(), kasExp.first())
+        val parsedKas = com.example.util.ReportExcelCodec.parseCashFlows(kasExp)
+        assertEquals(1, parsedKas.size)
+        assertEquals("Keluar", parsedKas[0].jenisTransaksi)
+        assertEquals(35_000L, parsedKas[0].nominal)
+
+        val tutupTpl = com.example.util.ReportExcelCodec.buildTemplateRows(com.example.util.ReportExcelType.RIWAYAT_TUTUP_KASIR)
+        val tutupExp = com.example.util.ReportExcelCodec.buildShiftClosingExportRows(
+            listOf(com.example.domain.model.ShiftClosingRecord("TK-1", "2026-12-06", "21:30", "Kasir 1", 100_000L, 450_000L, 200_000L, 50_000L, 25_000L, 575_000L, 570_000L, -5_000L, 18, "Aman"))
+        )
+        assertEquals(tutupTpl.first(), tutupExp.first())
+        val parsedTutup = com.example.util.ReportExcelCodec.parseShiftClosings(tutupExp)
+        assertEquals(1, parsedTutup.size)
+        assertEquals(-5_000L, parsedTutup[0].selisih)
+    }
 }
+
+
