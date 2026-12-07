@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -102,6 +103,7 @@ enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
     MANAJEMEN_KASIR("Daftar Karyawan", true),
     LAPORAN("Laporan", true),
     TAMBAHAN("Tambahan", true),
+    PUSAT_COIN("Pusat Coin", true),
     ATUR_AKSES_CEPAT("Atur Akses Cepat", true),
     PENGATURAN("Pengaturan", true),
     CHECKOUT("Pembayaran", false)
@@ -112,8 +114,7 @@ enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
 fun OwnerMainScreen(
     viewModel: KasirViewModel,
     onLogout: () -> Unit,
-    onExitDemoToSetup: () -> Unit = {},
-    onOpenDeveloperMode: () -> Unit = {}
+    onExitDemoToSetup: () -> Unit = {}
 ) {
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
@@ -123,6 +124,7 @@ fun OwnerMainScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val profileSetupCompleted by viewModel.profileSetupCompleted.collectAsStateWithLifecycle()
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
+    val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -168,14 +170,15 @@ fun OwnerMainScreen(
                         .statusBarsPadding()
                         .padding(20.dp)
                 ) {
+                    val resolvedOwnerName = currentUser?.nama.orEmpty().ifBlank { savedOwnerProfile.first }
                     UserAvatar(
                         fotoUrl = currentUser?.fotoUrl.orEmpty().ifBlank { savedOwnerProfile.second },
-                        name = currentUser?.nama?.ifBlank { savedOwnerProfile.first.ifBlank { "Owner" } } ?: "Owner",
+                        name = resolvedOwnerName.ifBlank { "?" },
                         sizeDp = 62
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = currentUser?.nama?.ifBlank { savedOwnerProfile.first.ifBlank { "Owner" } } ?: "Owner",
+                        text = resolvedOwnerName.ifBlank { "Nama Belum Diatur" },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = SlateTextPrimary
@@ -198,10 +201,24 @@ fun OwnerMainScreen(
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = "MODE DEMO (FULL AKSES)",
+                                text = "MODE DEMO (DATA TIDAK DISIMPAN)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = WarningAmber,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else if (session.isLocalLimitedMode) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            color = PrimaryBlueContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "LOKAL ($localDailyUsed/20 TRX HARI INI)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -221,6 +238,7 @@ fun OwnerMainScreen(
                     Triple(OwnerPage.MANAJEMEN_KASIR, Icons.Default.Group, "drawer_manajemen_kasir"),
                     Triple(OwnerPage.LAPORAN, Icons.Default.Assessment, "drawer_laporan"),
                     Triple(OwnerPage.TAMBAHAN, Icons.Default.Apps, "drawer_tambahan"),
+                    Triple(OwnerPage.PUSAT_COIN, Icons.Default.MonetizationOn, "drawer_pusat_coin"),
                     Triple(OwnerPage.ATUR_AKSES_CEPAT, Icons.Default.DashboardCustomize, "drawer_atur_akses_cepat"),
                     Triple(OwnerPage.PENGATURAN, Icons.Default.Settings, "drawer_pengaturan")
                 )
@@ -339,7 +357,7 @@ fun OwnerMainScreen(
                         }
                     },
                     actions = {
-                        if (!session.isDemoMode) {
+                        if (session.isCloudDatabase) {
                             SyncStatusPill(
                                 syncStatus = syncStatus,
                                 pendingCount = pendingSyncCount,
@@ -359,7 +377,9 @@ fun OwnerMainScreen(
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
-                    isDemoMode = session.isDemoMode
+                    isDemoMode = session.isDemoMode,
+                    isLocalLimitedMode = session.isLocalLimitedMode,
+                    localDailyUsed = localDailyUsed
                 )
                 AnimatedContent(
                     targetState = currentPage,
@@ -434,8 +454,12 @@ fun OwnerMainScreen(
                                         tambahanNavNonce++
                                         currentPage = OwnerPage.TAMBAHAN
                                     }
+                                    DashboardQuickMenu.PUSAT_COIN -> {
+                                        currentPage = OwnerPage.PUSAT_COIN
+                                    }
                                 }
-                            }
+                            },
+                            onOpenPusatCoin = { currentPage = OwnerPage.PUSAT_COIN }
                         )
                         OwnerPage.POS -> PosScreen(
                             viewModel = viewModel,
@@ -465,12 +489,12 @@ fun OwnerMainScreen(
                             requestedSubPage = tambahanInitialSubPage,
                             navigationNonce = tambahanNavNonce
                         )
+                        OwnerPage.PUSAT_COIN -> PusatCoinScreen(viewModel = viewModel)
                         OwnerPage.ATUR_AKSES_CEPAT -> AturAksesCepatScreen(viewModel = viewModel)
                         OwnerPage.PENGATURAN -> SettingsScreen(
                             viewModel = viewModel,
                             onLogout = { viewModel.logout(onLogout) },
-                            onExitDemoToSetup = onExitDemoToSetup,
-                            onOpenDeveloperMode = onOpenDeveloperMode
+                            onExitDemoToSetup = onExitDemoToSetup
                         )
                     }
                 }

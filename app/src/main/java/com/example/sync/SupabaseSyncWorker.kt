@@ -21,11 +21,7 @@ class SupabaseSyncWorker(
     override suspend fun doWork(): Result {
         val sessionPrefs = SessionPreferences(applicationContext)
         val session = sessionPrefs.sessionFlow.first()
-        if (!session.isDatabaseConnected ||
-            session.databaseId.isBlank() ||
-            session.isDemoMode ||
-            session.databaseId == KasirRepository.DEMO_DB_ID
-        ) {
+        if (!session.isCloudDatabase) {
             return Result.success()
         }
 

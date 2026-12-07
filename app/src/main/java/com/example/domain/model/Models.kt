@@ -563,7 +563,8 @@ enum class DashboardQuickMenu(val id: String, val label: String) {
     LAYANAN("LAYANAN", "Layanan"),
     AI_PRODUK("AI_PRODUK", "AI Produk"),
     RETUR_PENJUALAN("RETUR_PENJUALAN", "Retur"),
-    LOYALTY_VOUCHER("LOYALTY_VOUCHER", "Poin & Promo");
+    LOYALTY_VOUCHER("LOYALTY_VOUCHER", "Poin & Promo"),
+    PUSAT_COIN("PUSAT_COIN", "Pusat Coin");
 
     companion object {
         const val MAX_QUICK_ACCESS_MENUS = 4
@@ -604,7 +605,26 @@ data class SessionState(
     val databaseId: String = "",
     val loggedInUserId: String = "",
     val loggedInUserRole: String = "",
-    val isDemoMode: Boolean = false
+    val isDemoMode: Boolean = false,
+    val isLocalLimitedMode: Boolean = false
+) {
+    val isCloudDatabase: Boolean
+        get() = isDatabaseConnected &&
+            databaseId.isNotBlank() &&
+            !isDemoMode &&
+            !isLocalLimitedMode &&
+            databaseId != "DEMO_MODE_DB" &&
+            databaseId != "LOCAL_LIMITED_DB"
+}
+
+data class DemoAccountProfile(
+    val id: String,
+    val role: String,
+    val displayName: String,
+    val subtitle: String,
+    val username: String,
+    val accessBadge: String,
+    val highlights: List<String>
 )
 
 data class Supplier(
@@ -700,16 +720,41 @@ data class ActivityLog(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
-data class DevCodeConfig(
-    val code: String = "000000",
-    val intervalMinutes: Long = 60L,
-    val generatedAtMs: Long = 0L,
-    val expiresAtMs: Long = 0L,
-    val setupYoutubeUrl: String = ""
-) {
-    val intervalHoursPart: Int get() = (intervalMinutes / 60L).toInt()
-    val intervalMinutesPart: Int get() = (intervalMinutes % 60L).toInt()
+enum class OneClickSetupStage(val stepNumber: Int, val label: String) {
+    AUTH(1, "Autentikasi"),
+    PROJECT(2, "Cek / Buat Project"),
+    SCHEMA_INIT(3, "Inisialisasi DB"),
+    READY(4, "Terhubung")
 }
+
+data class SupabaseOrgInfo(
+    val id: String,
+    val name: String
+)
+
+data class SupabaseProjectInfo(
+    val ref: String,
+    val name: String,
+    val organizationId: String = "",
+    val region: String = "",
+    val status: String = ""
+) {
+    val supabaseUrl: String get() = "https://$ref.supabase.co"
+    val isHealthy: Boolean get() = status.equals("ACTIVE_HEALTHY", ignoreCase = true)
+}
+
+data class OneClickWizardState(
+    val stage: OneClickSetupStage = OneClickSetupStage.AUTH,
+    val email: String = "",
+    val isLoading: Boolean = false,
+    val progressLabel: String = "",
+    val errorMessage: String = "",
+    val organizations: List<SupabaseOrgInfo> = emptyList(),
+    val projects: List<SupabaseProjectInfo> = emptyList(),
+    val selectedProjectRef: String = "",
+    val connectedUrl: String = "",
+    val connectedAnonKey: String = ""
+)
 
 data class ShiftClosingRecord(
     val id: String,

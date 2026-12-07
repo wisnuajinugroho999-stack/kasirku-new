@@ -256,6 +256,19 @@ interface KasirDao {
         }
     }
 
+    @Transaction
+    suspend fun upsertDeltaTransactionsWithItems(
+        transactions: List<TransactionEntity>,
+        items: List<TransactionItemEntity>
+    ) {
+        if (transactions.isEmpty()) return
+        insertTransactions(transactions)
+        transactions.forEach { deleteTransactionItems(it.idTransaksi) }
+        if (items.isNotEmpty()) {
+            insertTransactionItems(items)
+        }
+    }
+
     // Cash Flows
     @Query("SELECT * FROM cash_flows ORDER BY tanggal DESC, waktu DESC, idKas DESC")
     fun observeCashFlows(): Flow<List<CashFlowEntity>>

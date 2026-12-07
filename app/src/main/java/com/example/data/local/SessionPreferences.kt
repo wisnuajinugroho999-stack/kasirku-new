@@ -12,7 +12,6 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.DashboardQuickMenu
-import com.example.domain.model.DevCodeConfig
 import com.example.domain.model.LoyaltyConfig
 import com.example.domain.model.ScannerMode
 import com.example.domain.model.ScannerSettings
@@ -22,7 +21,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlin.random.Random
 
 private val Context.kasirDataStore: DataStore<Preferences> by preferencesDataStore(name = "kasir_ku_prefs")
 
@@ -53,13 +51,10 @@ class SessionPreferences(private val context: Context) {
         val SUPABASE_URL = stringPreferencesKey("supabase_url")
         val SUPABASE_ANON_KEY = stringPreferencesKey("supabase_anon_key")
         val PENDING_DELETED_SUPPLIERS = stringSetPreferencesKey("pending_deleted_suppliers")
-        val HAS_COMPLETED_ROLE_ONBOARDING = booleanPreferencesKey("has_completed_role_onboarding")
-        val ONBOARDED_DEVICE_ROLE = stringPreferencesKey("onboarded_device_role")
-        val DEV_SETUP_CODE = stringPreferencesKey("dev_setup_code")
-        val DEV_SETUP_CODE_GENERATED_MS = longPreferencesKey("dev_setup_code_generated_ms")
-        val DEV_SETUP_CODE_INTERVAL_MINUTES = longPreferencesKey("dev_setup_code_interval_minutes")
-        val SETUP_GUIDE_YOUTUBE_URL = stringPreferencesKey("setup_guide_youtube_url")
         val WEB_APP_URL = stringPreferencesKey("web_app_url")
+        val LAST_DELTA_SYNC_DB_ID = stringPreferencesKey("last_delta_sync_db_id")
+        val LAST_DELTA_SYNC_MS = longPreferencesKey("last_delta_sync_ms")
+        val LAST_FULL_RECONCILE_MS = longPreferencesKey("last_full_reconcile_ms")
         val PENDING_DELETED_DISCOUNTS = stringSetPreferencesKey("pending_deleted_discounts")
         val QUICK_ACCESS_MENU_IDS = stringPreferencesKey("quick_access_menu_ids")
         val SAVED_OWNER_NAME = stringPreferencesKey("saved_owner_name")
@@ -92,17 +87,21 @@ class SessionPreferences(private val context: Context) {
         val LOYALTY_SILVER_DISC = intPreferencesKey("loyalty_silver_disc")
         val LOYALTY_GOLD_DISC = intPreferencesKey("loyalty_gold_disc")
         val LOYALTY_PLATINUM_DISC = intPreferencesKey("loyalty_platinum_disc")
+        val LOCAL_DAILY_TRX_DATE = stringPreferencesKey("local_daily_trx_date")
+        val LOCAL_DAILY_TRX_COUNT = intPreferencesKey("local_daily_trx_count")
+        val COIN_WA_PHONE = stringPreferencesKey("coin_wa_phone")
+        val COIN_STATUS_CACHE_JSON = stringPreferencesKey("coin_status_cache_json")
     }
 
     companion object {
-        const val DEFAULT_DEV_CODE_INTERVAL_MINUTES = 60L
         const val DEFAULT_WEB_APP_URL = "https://ais-pre-6cq4lv4lfaeyrjoabj3oke-94195315362.asia-northeast1.run.app"
     }
 
     val sessionFlow: Flow<SessionState> = context.kasirDataStore.data.map { prefs ->
         val rawDbId = prefs[Keys.DATABASE_ID] ?: ""
         val validDb = rawDbId.isNotBlank() && rawDbId != "LOCAL_OFFLINE_DB"
-        val isDemo = validDb && ((prefs[Keys.IS_DEMO_MODE] ?: false) || rawDbId == "DEMO_MODE_DB")
+        val isLocalLimited = validDb && rawDbId == "LOCAL_LIMITED_DB"
+        val isDemo = validDb && !isLocalLimited && ((prefs[Keys.IS_DEMO_MODE] ?: false) || rawDbId == "DEMO_MODE_DB")
         SessionState(
             isDatabaseConnected = (prefs[Keys.IS_CONNECTED] ?: false) && validDb,
             connectionLabel = if (validDb) (prefs[Keys.CONNECTION_LABEL] ?: "") else "",
@@ -111,8 +110,18 @@ class SessionPreferences(private val context: Context) {
             databaseId = if (validDb) rawDbId else "",
             loggedInUserId = if (validDb) (prefs[Keys.LOGGED_IN_USER_ID] ?: "") else "",
             loggedInUserRole = if (validDb) (prefs[Keys.LOGGED_IN_USER_ROLE] ?: "") else "",
-            isDemoMode = isDemo
+            isDemoMode = isDemo,
+            isLocalLimitedMode = isLocalLimited
         )
+    }.distinctUntilChanged()
+
+    val localDailyTransactionCountFlow: Flow<Int> = context.kasirDataStore.data.map { prefs ->
+        val today = com.example.util.Formatters.todayDate()
+        if ((prefs[Keys.LOCAL_DAILY_TRX_DATE] ?: "") == today) {
+            (prefs[Keys.LOCAL_DAILY_TRX_COUNT] ?: 0).coerceAtLeast(0)
+        } else {
+            0
+        }
     }.distinctUntilChanged()
 
     val printerConfigFlow: Flow<Triple<String, String, Boolean>> = context.kasirDataStore.data.map { prefs ->
@@ -142,10 +151,6 @@ class SessionPreferences(private val context: Context) {
         prefs[Keys.CONSECUTIVE_SYNC_FAILURES] ?: 0
     }.distinctUntilChanged()
 
-    val setupGuideYoutubeUrlFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
-        prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
-    }.distinctUntilChanged()
-
     val webAppUrlFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
         (prefs[Keys.WEB_APP_URL] ?: "").ifBlank { DEFAULT_WEB_APP_URL }
     }.distinctUntilChanged()
@@ -157,21 +162,6 @@ class SessionPreferences(private val context: Context) {
         } else {
             DashboardQuickMenu.normalizeIds(raw.split(","))
         }
-    }.distinctUntilChanged()
-
-    val devCodeConfigFlow: Flow<DevCodeConfig> = context.kasirDataStore.data.map { prefs ->
-        val intervalMinutes = (prefs[Keys.DEV_SETUP_CODE_INTERVAL_MINUTES] ?: DEFAULT_DEV_CODE_INTERVAL_MINUTES)
-            .coerceAtLeast(1L)
-        val generatedAt = prefs[Keys.DEV_SETUP_CODE_GENERATED_MS] ?: 0L
-        val code = prefs[Keys.DEV_SETUP_CODE].orEmpty()
-        val expiresAt = if (generatedAt > 0L) generatedAt + intervalMinutes * 60_000L else 0L
-        DevCodeConfig(
-            code = code,
-            intervalMinutes = intervalMinutes,
-            generatedAtMs = generatedAt,
-            expiresAtMs = expiresAt,
-            setupYoutubeUrl = prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
-        )
     }.distinctUntilChanged()
 
     val profileSetupCompletedFlow: Flow<Boolean> = context.kasirDataStore.data.map { prefs ->
@@ -218,6 +208,14 @@ class SessionPreferences(private val context: Context) {
             goldDiscountPercent = (prefs[Keys.LOYALTY_GOLD_DISC] ?: 5).coerceIn(0, 50),
             platinumDiscountPercent = (prefs[Keys.LOYALTY_PLATINUM_DISC] ?: 10).coerceIn(0, 50)
         )
+    }.distinctUntilChanged()
+
+    val coinWaPhoneFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
+        prefs[Keys.COIN_WA_PHONE] ?: ""
+    }.distinctUntilChanged()
+
+    val coinStatusCacheFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
+        prefs[Keys.COIN_STATUS_CACHE_JSON] ?: ""
     }.distinctUntilChanged()
 
     suspend fun saveDatabaseConnection(
@@ -271,6 +269,9 @@ class SessionPreferences(private val context: Context) {
             prefs.remove(Keys.PENDING_RESET_SALDO)
             prefs.remove(Keys.CONSECUTIVE_SYNC_FAILURES)
             prefs.remove(Keys.LAST_SYNC_WARNING_NOTIFIED_MS)
+            prefs.remove(Keys.LAST_DELTA_SYNC_DB_ID)
+            prefs.remove(Keys.LAST_DELTA_SYNC_MS)
+            prefs.remove(Keys.LAST_FULL_RECONCILE_MS)
         }
     }
 
@@ -525,100 +526,36 @@ class SessionPreferences(private val context: Context) {
         }
     }
 
-    suspend fun isRoleOnboardingCompleted(): Boolean =
-        context.kasirDataStore.data.first()[Keys.HAS_COMPLETED_ROLE_ONBOARDING] ?: false
-
-    suspend fun getOnboardedDeviceRole(): String =
-        context.kasirDataStore.data.first()[Keys.ONBOARDED_DEVICE_ROLE] ?: ""
-
-    suspend fun completeRoleOnboarding(role: String) {
-        context.kasirDataStore.edit { prefs ->
-            prefs[Keys.HAS_COMPLETED_ROLE_ONBOARDING] = true
-            prefs[Keys.ONBOARDED_DEVICE_ROLE] = role.trim().uppercase()
-        }
+    suspend fun getDeltaSyncState(databaseId: String): Pair<Long, Long> {
+        val prefs = context.kasirDataStore.data.first()
+        val savedDbId = prefs[Keys.LAST_DELTA_SYNC_DB_ID] ?: ""
+        if (savedDbId != databaseId) return 0L to 0L
+        val deltaMs = prefs[Keys.LAST_DELTA_SYNC_MS] ?: 0L
+        val fullMs = prefs[Keys.LAST_FULL_RECONCILE_MS] ?: 0L
+        return deltaMs to fullMs
     }
 
-    @androidx.annotation.VisibleForTesting
-    internal suspend fun resetOnboardingForTest() {
+    suspend fun recordDeltaSyncCursor(
+        databaseId: String,
+        cursorMs: Long,
+        fullReconciledAtMs: Long? = null
+    ) {
         context.kasirDataStore.edit { prefs ->
-            prefs.remove(Keys.HAS_COMPLETED_ROLE_ONBOARDING)
-            prefs.remove(Keys.ONBOARDED_DEVICE_ROLE)
-        }
-    }
-
-    suspend fun getOrRotateSetupActivationCode(nowMs: Long = System.currentTimeMillis()): DevCodeConfig {
-        var result = DevCodeConfig()
-        context.kasirDataStore.edit { prefs ->
-            val intervalMinutes = (prefs[Keys.DEV_SETUP_CODE_INTERVAL_MINUTES] ?: DEFAULT_DEV_CODE_INTERVAL_MINUTES)
-                .coerceAtLeast(1L)
-            val intervalMs = intervalMinutes * 60_000L
-            val currentCode = prefs[Keys.DEV_SETUP_CODE].orEmpty()
-            val generatedAt = prefs[Keys.DEV_SETUP_CODE_GENERATED_MS] ?: 0L
-            val isExpired = currentCode.length != 6 ||
-                generatedAt <= 0L ||
-                (nowMs - generatedAt) >= intervalMs
-
-            val activeCode: String
-            val activeGeneratedAt: Long
-            if (isExpired) {
-                activeCode = Random.nextInt(100_000, 1_000_000).toString()
-                activeGeneratedAt = nowMs
-                prefs[Keys.DEV_SETUP_CODE] = activeCode
-                prefs[Keys.DEV_SETUP_CODE_GENERATED_MS] = activeGeneratedAt
-            } else {
-                activeCode = currentCode
-                activeGeneratedAt = generatedAt
+            prefs[Keys.LAST_DELTA_SYNC_DB_ID] = databaseId
+            prefs[Keys.LAST_DELTA_SYNC_MS] = cursorMs
+            if (fullReconciledAtMs != null) {
+                prefs[Keys.LAST_FULL_RECONCILE_MS] = fullReconciledAtMs
             }
-            result = DevCodeConfig(
-                code = activeCode,
-                intervalMinutes = intervalMinutes,
-                generatedAtMs = activeGeneratedAt,
-                expiresAtMs = activeGeneratedAt + intervalMs,
-                setupYoutubeUrl = prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
-            )
         }
-        return result
     }
 
-    suspend fun regenerateSetupActivationCode(nowMs: Long = System.currentTimeMillis()): DevCodeConfig {
-        var result = DevCodeConfig()
+    suspend fun clearDeltaSyncState() {
         context.kasirDataStore.edit { prefs ->
-            val intervalMinutes = (prefs[Keys.DEV_SETUP_CODE_INTERVAL_MINUTES] ?: DEFAULT_DEV_CODE_INTERVAL_MINUTES)
-                .coerceAtLeast(1L)
-            val intervalMs = intervalMinutes * 60_000L
-            val newCode = Random.nextInt(100_000, 1_000_000).toString()
-            prefs[Keys.DEV_SETUP_CODE] = newCode
-            prefs[Keys.DEV_SETUP_CODE_GENERATED_MS] = nowMs
-            result = DevCodeConfig(
-                code = newCode,
-                intervalMinutes = intervalMinutes,
-                generatedAtMs = nowMs,
-                expiresAtMs = nowMs + intervalMs,
-                setupYoutubeUrl = prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
-            )
-        }
-        return result
-    }
-
-    suspend fun setDevCodeIntervalMinutes(
-        minutes: Long,
-        nowMs: Long = System.currentTimeMillis()
-    ): DevCodeConfig {
-        val safeMinutes = minutes.coerceAtLeast(1L)
-        context.kasirDataStore.edit { prefs ->
-            prefs[Keys.DEV_SETUP_CODE_INTERVAL_MINUTES] = safeMinutes
-        }
-        return getOrRotateSetupActivationCode(nowMs)
-    }
-
-    suspend fun saveSetupGuideYoutubeUrl(url: String) {
-        context.kasirDataStore.edit { prefs ->
-            prefs[Keys.SETUP_GUIDE_YOUTUBE_URL] = url.trim()
+            prefs.remove(Keys.LAST_DELTA_SYNC_DB_ID)
+            prefs.remove(Keys.LAST_DELTA_SYNC_MS)
+            prefs.remove(Keys.LAST_FULL_RECONCILE_MS)
         }
     }
-
-    suspend fun getSetupGuideYoutubeUrl(): String =
-        context.kasirDataStore.data.first()[Keys.SETUP_GUIDE_YOUTUBE_URL] ?: ""
 
     suspend fun saveWebAppUrl(url: String) {
         context.kasirDataStore.edit { prefs ->
@@ -800,6 +737,49 @@ class SessionPreferences(private val context: Context) {
             val remaining = prefs[Keys.PENDING_DELETED_RETURNS].orEmpty() - ids.toSet()
             if (remaining.isEmpty()) prefs.remove(Keys.PENDING_DELETED_RETURNS)
             else prefs[Keys.PENDING_DELETED_RETURNS] = remaining
+        }
+    }
+
+    suspend fun getLocalDailyTransactionCount(todayDate: String): Int {
+        val prefs = context.kasirDataStore.data.first()
+        return if ((prefs[Keys.LOCAL_DAILY_TRX_DATE] ?: "") == todayDate) {
+            (prefs[Keys.LOCAL_DAILY_TRX_COUNT] ?: 0).coerceAtLeast(0)
+        } else {
+            0
+        }
+    }
+
+    suspend fun incrementLocalDailyTransactionCount(todayDate: String): Int {
+        var updatedCount = 1
+        context.kasirDataStore.edit { prefs ->
+            val current = if ((prefs[Keys.LOCAL_DAILY_TRX_DATE] ?: "") == todayDate) {
+                (prefs[Keys.LOCAL_DAILY_TRX_COUNT] ?: 0).coerceAtLeast(0)
+            } else {
+                0
+            }
+            updatedCount = current + 1
+            prefs[Keys.LOCAL_DAILY_TRX_DATE] = todayDate
+            prefs[Keys.LOCAL_DAILY_TRX_COUNT] = updatedCount
+        }
+        return updatedCount
+    }
+
+    suspend fun getCoinWaPhone(): String =
+        context.kasirDataStore.data.first()[Keys.COIN_WA_PHONE] ?: ""
+
+    suspend fun saveCoinWaPhone(phone08: String) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.COIN_WA_PHONE] = phone08.trim()
+        }
+    }
+
+    suspend fun saveCoinStatusCacheJson(rawJson: String) {
+        context.kasirDataStore.edit { prefs ->
+            if (rawJson.isBlank()) {
+                prefs.remove(Keys.COIN_STATUS_CACHE_JSON)
+            } else {
+                prefs[Keys.COIN_STATUS_CACHE_JSON] = rawJson
+            }
         }
     }
 }

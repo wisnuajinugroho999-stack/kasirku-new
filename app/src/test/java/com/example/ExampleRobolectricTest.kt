@@ -509,12 +509,11 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `supabase quick config parser, dev token 130592, and schema cover all 9 tables`() {
+    fun `supabase quick config parser and schema cover all required tables`() {
         assertEquals(
             "https://supabase.com/dashboard/project/rbcpjgppwyohfnsawpxi/sql/new",
             com.example.data.remote.SupabaseSyncClient.SUPABASE_SQL_EDITOR_URL
         )
-        assertEquals("130592", KasirRepository.DEV_ACTIVATION_CODE)
         assertEquals(9, com.example.data.remote.SupabaseSyncClient.ALL_REQUIRED_TABLES.size)
         com.example.data.remote.SupabaseSyncClient.ALL_REQUIRED_TABLES.forEach { table ->
             assertTrue(
@@ -624,7 +623,7 @@ class ExampleRobolectricTest {
             // Simulate process restart after swipe-kill
             KasirApplication.isActiveProcessDemoSession = false
             val dest = repo.resolveStartupDestination()
-            assertEquals(com.example.data.remote.StartupDestination.SETUP, dest)
+            assertEquals(com.example.data.remote.StartupDestination.MODE_SELECT, dest)
             assertTrue(dao.getProductsOnce().isEmpty())
         } finally {
             KasirApplication.isActiveProcessDemoSession = false
@@ -735,7 +734,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `one-time welcome onboarding routes new user once then remembers owner or kasir choice`() = kotlinx.coroutines.runBlocking {
+    fun `disconnected database always routes directly to MODE_SELECT landing page`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = com.example.data.local.KasirDatabase.getInstance(context)
         val prefs = com.example.data.local.SessionPreferences(context)
@@ -746,29 +745,15 @@ class ExampleRobolectricTest {
         )
         try {
             prefs.disconnectDatabase()
-            prefs.resetOnboardingForTest()
+            assertEquals(com.example.data.remote.StartupDestination.MODE_SELECT, repo.resolveStartupDestination())
 
-            // Fresh install: welcome screen appears once
-            assertFalse(prefs.isRoleOnboardingCompleted())
-            assertEquals(com.example.data.remote.StartupDestination.WELCOME_ROLE, repo.resolveStartupDestination())
+            val validKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.customkey.sig123"
+            assertTrue(repo.saveSupabaseManualCredentials("https://rbcpjgppwyohfnsawpxi.supabase.co", validKey).isSuccess)
+            assertEquals(com.example.data.remote.StartupDestination.LOGIN, repo.resolveStartupDestination())
 
-            // Selecting Kasir persists onboarding & routes directly to KASIR_SETUP on future launches
-            prefs.completeRoleOnboarding("KASIR")
-            assertTrue(prefs.isRoleOnboardingCompleted())
-            assertEquals(com.example.data.remote.StartupDestination.KASIR_SETUP, repo.resolveStartupDestination())
-
-            // Selecting Owner routes to OWNER_KEY_SETUP (same clean URL + Anon Key screen)
-            prefs.completeRoleOnboarding("OWNER")
-            assertEquals(com.example.data.remote.StartupDestination.OWNER_KEY_SETUP, repo.resolveStartupDestination())
-
-            // Selecting Setup routes to full SETUP; disconnecting DB never re-triggers WELCOME_ROLE
-            prefs.completeRoleOnboarding("SETUP")
-            assertEquals(com.example.data.remote.StartupDestination.SETUP, repo.resolveStartupDestination())
             repo.disconnectDatabase()
-            assertTrue(prefs.isRoleOnboardingCompleted())
-            assertEquals(com.example.data.remote.StartupDestination.SETUP, repo.resolveStartupDestination())
+            assertEquals(com.example.data.remote.StartupDestination.MODE_SELECT, repo.resolveStartupDestination())
         } finally {
-            prefs.resetOnboardingForTest()
             repo.disconnectDatabase()
         }
     }
@@ -869,14 +854,12 @@ class ExampleRobolectricTest {
             KasirApplication.isActiveProcessDemoSession = false
             repo.disconnectDatabase()
 
-            // Manual Supabase connection with Karyawan onboarding skips KASIR_SETUP/SETUP completely on future launches
-            prefs.completeRoleOnboarding("KASIR")
+            // Manual Supabase connection routes to LOGIN when no active user session exists
             val validKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.karyawankey.sig123"
             assertTrue(repo.saveSupabaseManualCredentials("https://rbcpjgppwyohfnsawpxi.supabase.co", validKey).isSuccess)
             assertEquals(com.example.data.remote.StartupDestination.LOGIN, repo.resolveStartupDestination())
         } finally {
             KasirApplication.isActiveProcessDemoSession = false
-            prefs.resetOnboardingForTest()
             repo.disconnectDatabase()
         }
     }
@@ -949,7 +932,6 @@ class ExampleRobolectricTest {
             assertEquals(url, prefs.getSupabaseUrl())
             assertEquals(anonKey, prefs.getSupabaseAnonKey())
         } finally {
-            prefs.resetOnboardingForTest()
             repo.disconnectDatabase()
         }
     }
@@ -1016,7 +998,6 @@ class ExampleRobolectricTest {
             assertTrue(dao.getProductsOnce().none { it.id == "PRD-KARYAWAN-1" })
         } finally {
             KasirApplication.isActiveProcessDemoSession = false
-            prefs.resetOnboardingForTest()
             repo.disconnectDatabase()
         }
     }
@@ -1053,33 +1034,55 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `developer activation code rotates after configured interval and expires old code`() = kotlinx.coroutines.runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = com.example.data.local.SessionPreferences(context)
-        try {
-            val t0 = 1_700_000_000_000L
-            val initial = prefs.setDevCodeIntervalMinutes(60L, nowMs = t0)
-            assertEquals(60L, initial.intervalMinutes)
-            assertEquals(6, initial.code.length)
-            assertTrue(initial.code.all { it.isDigit() })
+    fun `one-click wizard parsers exclude service_role keys, extract projects, and sanitize noll ping errors`() {
+        val orgJson = """[{"id":"org_1","name":"Toko Saya"}]"""
+        val orgs = com.example.data.remote.SupabaseSyncClient.parseOrganizationsJson(orgJson)
+        assertEquals(1, orgs.size)
+        assertEquals("org_1", orgs[0].id)
+        assertEquals("Toko Saya", orgs[0].name)
 
-            // Within interval: code remains stable
-            val sameWindow = prefs.getOrRotateSetupActivationCode(nowMs = t0 + 30L * 60_000L)
-            assertEquals(initial.code, sameWindow.code)
+        val projJson = """
+            [
+              {"id":"proj123","organization_id":"org_1","name":"kasir-ku-cloud","region":"ap-southeast-1","status":"ACTIVE_HEALTHY"}
+            ]
+        """.trimIndent()
+        val projects = com.example.data.remote.SupabaseSyncClient.parseProjectsListJson(projJson)
+        assertEquals(1, projects.size)
+        assertEquals("https://proj123.supabase.co", projects[0].supabaseUrl)
+        assertTrue(projects[0].isHealthy)
 
-            // Update interval to 2 hours 15 minutes (135 minutes) and verify expiration rotation
-            val updatedConfig = prefs.setDevCodeIntervalMinutes(135L, nowMs = t0 + 40L * 60_000L)
-            assertEquals(2, updatedConfig.intervalHoursPart)
-            assertEquals(15, updatedConfig.intervalMinutesPart)
+        val apiKeysJson = """
+            [
+              {"name":"service_role","api_key":"eyJhbGciOiJIUzI1NiJ9.secretrole.xyz"},
+              {"name":"secret","api_key":"sb_secret_forbidden_123"},
+              {"name":"anon","api_key":"eyJhbGciOiJIUzI1NiJ9.publicanon.abc"}
+            ]
+        """.trimIndent()
+        val safeAnonKey = com.example.data.remote.SupabaseSyncClient.extractAnonKeyFromApiKeysJson(
+            keysJson = apiKeysJson,
+            projectRef = "proj123"
+        )
+        assertEquals("eyJhbGciOiJIUzI1NiJ9.publicanon.abc", safeAnonKey)
 
-            val expiredWindow = prefs.getOrRotateSetupActivationCode(
-                nowMs = updatedConfig.expiresAtMs + 1_000L
-            )
-            assertEquals(6, expiredWindow.code.length)
-            assertTrue(expiredWindow.generatedAtMs >= updatedConfig.expiresAtMs)
-        } finally {
-            prefs.disconnectDatabase()
-        }
+        // Null / "noll" errors are sanitized into human-readable Indonesian messages
+        assertFalse(
+            com.example.data.remote.SupabaseSyncClient.extractReadableError(RuntimeException("noll")).equals("noll", true)
+        )
+        assertFalse(
+            com.example.data.remote.SupabaseSyncClient.extractReadableError(RuntimeException("null")).equals("null", true)
+        )
+
+        // Delta fetch URL uses explicit column projection and updated_at_ms filter
+        val deltaUrl = com.example.data.remote.SupabaseSyncClient.buildFetchUrl(
+            baseUrl = "https://proj123.supabase.co",
+            table = "products",
+            columns = "id,nama_produk,updated_at_ms",
+            deltaColumn = "updated_at_ms",
+            sinceMs = 1700000000000L
+        )
+        val decodedUrl = java.net.URLDecoder.decode(deltaUrl, "UTF-8")
+        assertTrue(decodedUrl.contains("select=id,nama_produk,updated_at_ms"))
+        assertTrue(decodedUrl.contains("updated_at_ms=gt.1700000000000"))
     }
 
     @Test
@@ -1730,5 +1733,258 @@ class ExampleRobolectricTest {
             db.close()
         }
     }
+
+    @Test
+    fun `custom owner name persists across disconnect and receipt PNG renders store logo cleanly`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.local.SessionPreferences(context)
+        try {
+            // Blank seed owner has no forced "Owner" default name
+            assertFalse(
+                com.example.data.remote.SupabaseSyncClient.SUPABASE_SCHEMA_SQL.contains("'Owner Pemilik'")
+            )
+            prefs.saveOwnerProfileBackup(
+                name = "Pak Budi Santoso",
+                photoUrl = ""
+            )
+            prefs.disconnectDatabase()
+            val (savedOwnerName, _) = prefs.getSavedOwnerProfileBackup()
+            assertEquals("Pak Budi Santoso", savedOwnerName)
+
+            // WhatsApp receipt PNG renders logo header when tampilLogo = true
+            val trx = TransactionRecord(
+                idTransaksi = "TRX-LOGO-1",
+                tanggal = "2026-12-07",
+                waktu = "10:00",
+                kasir = "Pak Budi Santoso",
+                metodePesanan = "Bayar Langsung",
+                metodeBayar = "Tunai",
+                totalHarga = 15000L,
+                bayar = 20000L,
+                kembalian = 5000L,
+                status = "Selesai",
+                detailItemJson = TransactionRecord.encodeDetailJson(
+                    listOf(CartItem("PRD-1", "8991", "Teh Tarik", 15000L, 1, "cup"))
+                )
+            )
+            val pngFile = WhatsAppManager.renderReceiptPngFile(
+                context = context,
+                transaction = trx,
+                settings = StoreSettings(namaWarung = "Warung Budi", tampilLogo = true)
+            )
+            assertTrue(pngFile.exists())
+            assertTrue(pngFile.length() > 100L)
+        } finally {
+            prefs.disconnectDatabase()
+        }
+    }
+
+    @Test
+    fun `local limited database enforces 20 transactions per day and structured demo accounts wipe on exit`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = com.example.data.local.KasirDatabase.getInstance(context)
+        val dao = db.kasirDao()
+        val prefs = com.example.data.local.SessionPreferences(context)
+        val repo = KasirRepository(
+            context = context,
+            dao = dao,
+            sessionPrefs = prefs
+        )
+        try {
+            // 1. Verify structured 1-click Demo Accounts exist and never persist on exit
+            assertEquals(2, KasirRepository.DEMO_ACCOUNTS.size)
+            assertEquals("Owner", KasirRepository.DEMO_ACCOUNTS[0].role)
+            assertEquals("Karyawan", KasirRepository.DEMO_ACCOUNTS[1].role)
+
+            val demoOwnerDest = repo.startDemoDatabase("Owner", freshSession = true).getOrThrow()
+            assertEquals(com.example.data.remote.StartupDestination.OWNER_MAIN, demoOwnerDest)
+            assertTrue(prefs.sessionFlow.first().isDemoMode)
+            assertFalse(prefs.sessionFlow.first().isCloudDatabase)
+
+            repo.upsertProduct(Product("PRD-DEMO-TEMP", "9001", "Roti Demo", "Roti", 4000L, 8000L, 10, "pcs"))
+            assertTrue(dao.getProductsOnce().any { it.id == "PRD-DEMO-TEMP" })
+
+            // Exiting demo immediately wipes all demo rows & returns to MODE_SELECT
+            repo.exitDemoMode()
+            assertTrue(dao.getProductsOnce().isEmpty())
+            assertTrue(dao.getUsersOnce().isEmpty())
+            assertEquals(com.example.data.remote.StartupDestination.MODE_SELECT, repo.resolveStartupDestination())
+
+            // 1-click Karyawan Demo works cleanly
+            val demoKasirDest = repo.startDemoDatabase("Karyawan", freshSession = true).getOrThrow()
+            assertEquals(com.example.data.remote.StartupDestination.KASIR_MAIN, demoKasirDest)
+            assertEquals("Karyawan", prefs.sessionFlow.first().loggedInUserRole)
+            repo.exitDemoMode()
+
+            // 2. Local Limited DB activates offline storage and enforces 20 transactions/day cap
+            val localDest = repo.startLocalLimitedDatabase().getOrThrow()
+            assertEquals(com.example.data.remote.StartupDestination.OWNER_MAIN, localDest)
+            val localSession = prefs.sessionFlow.first()
+            assertTrue(localSession.isLocalLimitedMode)
+            assertFalse(localSession.isCloudDatabase)
+            assertFalse(localSession.isDemoMode)
+
+            val today = com.example.util.Formatters.todayDate()
+            for (i in 1..KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS) {
+                val trx = TransactionRecord(
+                    idTransaksi = "TRX-LOC-$i",
+                    tanggal = today,
+                    waktu = "10:00",
+                    kasir = "Owner",
+                    metodePesanan = "Bayar Langsung",
+                    metodeBayar = "Tunai",
+                    totalHarga = 10_000L,
+                    bayar = 10_000L,
+                    kembalian = 0L,
+                    status = "Selesai",
+                    detailItemJson = TransactionRecord.encodeDetailJson(
+                        listOf(CartItem("PRD-LOC", "100", "Item Lokal", 10_000L, 1, "pcs"))
+                    )
+                )
+                assertTrue("Transaction $i should succeed", repo.saveTransaction(trx, deductStock = false).isSuccess)
+            }
+            assertEquals(KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS, prefs.getLocalDailyTransactionCount(today))
+
+            val trx21 = TransactionRecord(
+                idTransaksi = "TRX-LOC-21",
+                tanggal = today,
+                waktu = "10:05",
+                kasir = "Owner",
+                metodePesanan = "Bayar Langsung",
+                metodeBayar = "Tunai",
+                totalHarga = 10_000L,
+                bayar = 10_000L,
+                kembalian = 0L,
+                status = "Selesai",
+                detailItemJson = TransactionRecord.encodeDetailJson(
+                    listOf(CartItem("PRD-LOC", "100", "Item Lokal", 10_000L, 1, "pcs"))
+                )
+            )
+            val limitResult = repo.saveTransaction(trx21, deductStock = false)
+            assertTrue("21st transaction today must be blocked", limitResult.isFailure)
+        } finally {
+            KasirApplication.isActiveProcessDemoSession = false
+            repo.disconnectDatabase()
+        }
+    }
+
+    @Test
+    fun `coin server phone normalization converts 62 and 8 prefixes and rejects invalid phones`() {
+        assertEquals("081234567890", com.example.data.remote.CoinServerClient.normalizePhone08("+62 812-3456-7890"))
+        assertEquals("081234567890", com.example.data.remote.CoinServerClient.normalizePhone08("6281234567890"))
+        assertEquals("081234567890", com.example.data.remote.CoinServerClient.normalizePhone08("81234567890"))
+        assertEquals("081234567890", com.example.data.remote.CoinServerClient.normalizePhone08("081234567890"))
+
+        val invalidResult = runCatching {
+            com.example.data.remote.CoinServerClient.normalizePhone08("12345")
+        }
+        assertTrue(invalidResult.isFailure)
+        val ex = invalidResult.exceptionOrNull() as? com.example.domain.model.CoinServerException
+        assertEquals(com.example.domain.model.CoinErrorType.INVALID_PHONE, ex?.errorType)
+    }
+
+    @Test
+    fun `coin server parses status consume and order JSON payloads cleanly`() {
+        val statusJson = org.json.JSONObject(
+            """
+            {
+              "client": {
+                "no_wa": "081234567890",
+                "coin_free": 10,
+                "coin_reguler": 0,
+                "coin_cadangan": 5,
+                "total_coins": 15,
+                "is_unlimited": false,
+                "low_coin_warning": true,
+                "cadangan_terpakai": 95,
+                "stop_next_day": false,
+                "is_blocked_next_day": false
+              },
+              "payment_info": {
+                "admin_wa": "081234567890",
+                "bank_name": "BCA",
+                "bank_account_no": "1234567890",
+                "bank_account_name": "PT Coin Server Nusantara",
+                "default_free_coins": 300,
+                "default_cadangan_coins": 100
+              },
+              "recent_orders": [],
+              "server_time_jakarta": "2026-12-07 19:18:45"
+            }
+            """.trimIndent()
+        )
+        val snap = com.example.data.remote.CoinServerClient.parseStatusSnapshot(statusJson)
+        assertEquals("081234567890", snap.client.noWa)
+        assertEquals(10, snap.client.coinFree)
+        assertEquals(5, snap.client.coinCadangan)
+        assertEquals(15, snap.client.usableCoins)
+        assertTrue(snap.client.isLowWarning)
+        assertFalse(snap.client.isExhaustedOrBlocked)
+        assertEquals("BCA", snap.paymentInfo.bankName)
+
+        val consumeRes = com.example.data.remote.CoinServerClient.parseConsumeResult(
+            """
+            {
+              "success": true,
+              "coins_charged": 50,
+              "client": {
+                "no_wa": "081234567890",
+                "coin_free": 0,
+                "coin_reguler": 100,
+                "coin_cadangan": 100,
+                "total_coins": 200,
+                "is_unlimited": false
+              }
+            }
+            """.trimIndent(),
+            actionType = "EKSPOR"
+        )
+        assertTrue(consumeRes.success)
+        assertEquals(50, consumeRes.coinsCharged)
+        assertEquals(200, consumeRes.client?.usableCoins)
+
+        val orderRes = com.example.data.remote.CoinServerClient.parseCreateOrderResult(
+            """
+            {
+              "order": {
+                "order_code": "ORD-20261207-0042",
+                "package_id": "pkg-600",
+                "package_name": "Paket 600 Coin",
+                "amount_idr": 49000,
+                "status": "PENDING"
+              },
+              "payment_info": {
+                "admin_wa": "081234567890",
+                "bank_name": "BCA",
+                "bank_account_no": "1234567890",
+                "bank_account_name": "PT Coin Server Nusantara"
+              }
+            }
+            """.trimIndent(),
+            fallbackPackageId = "pkg-600"
+        )
+        assertEquals("ORD-20261207-0042", orderRes.order.orderCode)
+        assertEquals(49_000L, orderRes.order.amountIdr)
+        assertTrue(orderRes.order.qrPayload.contains("ORD-20261207-0042"))
+
+        assertEquals(
+            com.example.domain.model.CoinErrorType.MAINTENANCE,
+            com.example.data.remote.CoinServerClient.classifyMessage("Server maintenance").errorType
+        )
+        assertEquals(
+            com.example.domain.model.CoinErrorType.CLIENT_BLOCKED,
+            com.example.data.remote.CoinServerClient.classifyMessage("Client blocked by admin").errorType
+        )
+    }
+
+    @Test
+    fun `session preferences persists confirmed coin whatsapp phone locally`() = kotlinx.coroutines.test.runTest {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val prefs = com.example.data.local.SessionPreferences(app)
+        prefs.saveCoinWaPhone("081299887766")
+        assertEquals("081299887766", prefs.getCoinWaPhone())
+        prefs.saveCoinWaPhone("")
+    }
 }
+
 

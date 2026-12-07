@@ -178,16 +178,21 @@ fun WarehouseScreen(viewModel: KasirViewModel) {
                         activeTab = WarehouseTab.BARANG_MASUK
                     },
                     onExportPdf = {
-                        val file = PdfExporter.exportWarehouseReportPdf(
-                            context = context,
-                            storeName = storeSettings.namaWarung,
-                            summary = summary,
-                            products = products,
-                            movements = movements
-                        )
-                        PdfExporter.shareOrOpenFile(
-                            context, file, "application/pdf", "Laporan Gudang PDF"
-                        )
+                        viewModel.runExportWithCoinCharge(
+                            refCode = "PDF-GUDANG-${System.currentTimeMillis()}",
+                            exportLabel = "Ekspor PDF Gudang"
+                        ) {
+                            val file = PdfExporter.exportWarehouseReportPdf(
+                                context = context,
+                                storeName = storeSettings.namaWarung,
+                                summary = summary,
+                                products = products,
+                                movements = movements
+                            )
+                            PdfExporter.shareOrOpenFile(
+                                context, file, "application/pdf", "Laporan Gudang PDF"
+                            )
+                        }
                     }
                 )
 

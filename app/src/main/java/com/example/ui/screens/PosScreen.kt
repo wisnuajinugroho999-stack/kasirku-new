@@ -402,15 +402,19 @@ fun PosScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(
                             onClick = { showSplitItemDialog = true },
                             modifier = Modifier
+                                .weight(1f)
                                 .height(48.dp)
                                 .testTag("pos_split_pay_button"),
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.2.dp, PrimaryBlue),
-                            contentPadding = PaddingValues(horizontal = 12.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp)
                         ) {
                             Icon(
                                 Icons.Default.Group,
@@ -419,19 +423,26 @@ fun PosScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("Terpisah", color = PrimaryBlue, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(
+                                "Terpisah",
+                                color = PrimaryBlue,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Button(
                             onClick = onNavigateToCheckout,
                             enabled = totalItems > 0,
                             modifier = Modifier
+                                .weight(1f)
                                 .height(48.dp)
                                 .testTag("pos_beli_button"),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            contentPadding = PaddingValues(horizontal = 20.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp)
                         ) {
-                            Text("Beli", fontWeight = FontWeight.Bold)
+                            Text("Beli", fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }

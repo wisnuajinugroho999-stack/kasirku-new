@@ -23,7 +23,7 @@ class SupabaseKeepAliveWorker(
     override suspend fun doWork(): Result {
         val sessionPrefs = SessionPreferences(applicationContext)
         val session = sessionPrefs.sessionFlow.first()
-        if (session.isDemoMode && session.databaseId == KasirRepository.DEMO_DB_ID) {
+        if (!session.isCloudDatabase) {
             return Result.success()
         }
 
@@ -35,14 +35,15 @@ class SupabaseKeepAliveWorker(
         val key = SupabaseSyncClient.normalizeAnonKey(sessionPrefs.getSupabaseAnonKey())
             .ifBlank { SupabaseSyncClient.normalizeAnonKey(BuildConfig.SUPABASE_ANON_KEY) }
 
+        val nowMs = System.currentTimeMillis()
         if (url.isBlank() || !url.startsWith("https://") || key.isBlank() || SupabaseSyncClient.isManagementToken(key)) {
             return Result.success()
         }
         if (!NetworkConnectivityMonitor.isNetworkAvailable(applicationContext)) {
+            sessionPrefs.recordKeepAlivePing(nowMs, false, "Menunggu koneksi internet untuk ping harian")
             return Result.retry()
         }
 
-        val nowMs = System.currentTimeMillis()
         val pingRes = runCatching { SupabaseSyncClient.pingProject(url, key) }
         return pingRes.fold(
             onSuccess = { latencyMs ->
@@ -58,7 +59,7 @@ class SupabaseKeepAliveWorker(
                 sessionPrefs.recordKeepAlivePing(
                     timestampMs = nowMs,
                     success = false,
-                    message = "Ping gagal: ${readable.take(100)}"
+                    message = "Ping gagal: ${readable.take(120)}"
                 )
                 if (err is IOException || err.cause is IOException || runAttemptCount < 3) {
                     Result.retry()

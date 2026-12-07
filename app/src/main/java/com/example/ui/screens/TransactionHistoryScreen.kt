@@ -23,16 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Receipt
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,7 +33,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -61,8 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.TransactionRecord
-import com.example.ui.components.EditCashFlowDialog
-import com.example.ui.components.EditTransactionDialog
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.ReportExcelActionBar
 import com.example.ui.theme.DangerRed
@@ -197,8 +187,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val cashFlows by viewModel.cashFlows.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
-    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
-    val isOwner = currentUser?.isOwner == true
 
     var filterMode by remember { mutableStateOf(HistoryFilterMode.SEMUA) }
     var typeFilter by remember { mutableStateOf(HistoryTypeFilter.SEMUA) }
@@ -208,13 +196,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
     var endDate by remember { mutableStateOf(Formatters.todayDate()) }
     var activeDateTarget by remember { mutableStateOf<String?>(null) } // "specific", "start", "end"
     var selectedReceipt by remember { mutableStateOf<TransactionRecord?>(null) }
-
-    // Owner-only selection & edit/delete state (keys prefixed with TRX: or KAS:)
-    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var editingTransaction by remember { mutableStateOf<TransactionRecord?>(null) }
-    var editingCashFlow by remember { mutableStateOf<CashFlowRecord?>(null) }
-    var deletingSingleEntry by remember { mutableStateOf<HistoryEntry?>(null) }
-    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
 
     // Entries filtered by date + status (for summary totals) and by date+type+status (for list)
     val periodEntries = remember(transactions, cashFlows, filterMode, statusFilter, specificDate, startDate, endDate) {
@@ -269,12 +250,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
             .filter { it.cashFlow.jenisTransaksi.equals("Keluar", true) }
             .sumOf { it.cashFlow.nominal }
     }
-
-    val visibleKeys = remember(filteredEntries) { filteredEntries.map { it.uniqueKey }.toSet() }
-    val selectedVisibleCount = remember(selectedKeys, visibleKeys) {
-        selectedKeys.count { it in visibleKeys }
-    }
-    val isAllSelected = visibleKeys.isNotEmpty() && visibleKeys.all { it in selectedKeys }
 
     Column(
         modifier = Modifier
@@ -527,50 +502,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                         ReportExcelCodec.buildTransactionsExportRows(periodSales)
                     }
                 )
-
-                // Owner-only Select All + Bulk Delete Bar
-                if (isOwner && filteredEntries.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clickable {
-                                    selectedKeys = if (isAllSelected) selectedKeys - visibleKeys else selectedKeys + visibleKeys
-                                }
-                                .testTag("history_select_all_row")
-                        ) {
-                            Checkbox(
-                                checked = isAllSelected,
-                                onCheckedChange = { checked ->
-                                    selectedKeys = if (checked) selectedKeys + visibleKeys else selectedKeys - visibleKeys
-                                },
-                                modifier = Modifier.testTag("history_select_all_checkbox")
-                            )
-                            Text(
-                                text = "Pilih Semua (${filteredEntries.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = SlateTextPrimary
-                            )
-                        }
-                        if (selectedVisibleCount > 0) {
-                            Button(
-                                onClick = { showBulkDeleteConfirm = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("history_bulk_delete_button")
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Hapus ($selectedVisibleCount)")
-                            }
-                        }
-                    }
-                }
             }
         }
 
@@ -596,7 +527,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                 }
             } else {
                 items(filteredEntries, key = { it.uniqueKey }) { entry ->
-                    val isSelected = entry.uniqueKey in selectedKeys
                     when (entry) {
                         is HistoryEntry.Sale -> {
                             val trx = entry.transaction
@@ -607,10 +537,7 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                             Card(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = PureWhite),
-                                border = BorderStroke(
-                                    width = if (isOwner && isSelected) 2.dp else 1.dp,
-                                    color = if (isOwner && isSelected) PrimaryBlue else SlateBorder
-                                ),
+                                border = BorderStroke(1.dp, SlateBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { selectedReceipt = trx }
@@ -620,33 +547,19 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (isOwner) {
-                                        Checkbox(
-                                            checked = isSelected,
-                                            onCheckedChange = { checked ->
-                                                selectedKeys = if (checked) {
-                                                    selectedKeys + entry.uniqueKey
-                                                } else {
-                                                    selectedKeys - entry.uniqueKey
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("history_checkbox_${trx.idTransaksi}")
+                                    Surface(
+                                        color = statusBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Receipt,
+                                            contentDescription = "Penjualan",
+                                            tint = statusColor,
+                                            modifier = Modifier.padding(10.dp)
                                         )
-                                    } else {
-                                        Surface(
-                                            color = statusBg,
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.size(44.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Receipt,
-                                                contentDescription = "Penjualan",
-                                                tint = statusColor,
-                                                modifier = Modifier.padding(10.dp)
-                                            )
-                                        }
-                                        Spacer(Modifier.width(10.dp))
                                     }
+                                    Spacer(Modifier.width(10.dp))
 
                                     Column(modifier = Modifier.weight(1f)) {
                                         val customerLabel = trx.parseCustomerName()
@@ -713,22 +626,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                             fontWeight = FontWeight.Bold,
                                             color = statusColor
                                         )
-                                        if (isOwner) {
-                                            Row {
-                                                IconButton(
-                                                    onClick = { editingTransaction = trx },
-                                                    modifier = Modifier.size(36.dp).testTag("history_edit_${trx.idTransaksi}")
-                                                ) {
-                                                    Icon(Icons.Default.Edit, contentDescription = "Edit Transaksi", tint = PrimaryBlue, modifier = Modifier.size(18.dp))
-                                                }
-                                                IconButton(
-                                                    onClick = { deletingSingleEntry = entry },
-                                                    modifier = Modifier.size(36.dp).testTag("history_delete_${trx.idTransaksi}")
-                                                ) {
-                                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus Transaksi", tint = DangerRed, modifier = Modifier.size(18.dp))
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -744,10 +641,7 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                             Card(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = PureWhite),
-                                border = BorderStroke(
-                                    width = if (isOwner && isSelected) 2.dp else 1.dp,
-                                    color = if (isOwner && isSelected) PrimaryBlue else SlateBorder
-                                ),
+                                border = BorderStroke(1.dp, SlateBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("history_item_${kas.idKas}")
@@ -756,19 +650,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (isOwner) {
-                                        Checkbox(
-                                            checked = isSelected,
-                                            onCheckedChange = { checked ->
-                                                selectedKeys = if (checked) {
-                                                    selectedKeys + entry.uniqueKey
-                                                } else {
-                                                    selectedKeys - entry.uniqueKey
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("history_checkbox_${kas.idKas}")
-                                        )
-                                    }
                                     Surface(
                                         color = badgeBg,
                                         shape = RoundedCornerShape(10.dp),
@@ -828,22 +709,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
                                             fontWeight = FontWeight.Bold,
                                             color = accentColor
                                         )
-                                        if (isOwner) {
-                                            Row {
-                                                IconButton(
-                                                    onClick = { editingCashFlow = kas },
-                                                    modifier = Modifier.size(36.dp).testTag("history_edit_${kas.idKas}")
-                                                ) {
-                                                    Icon(Icons.Default.Edit, contentDescription = "Edit Catatan Kas", tint = PrimaryBlue, modifier = Modifier.size(18.dp))
-                                                }
-                                                IconButton(
-                                                    onClick = { deletingSingleEntry = entry },
-                                                    modifier = Modifier.size(36.dp).testTag("history_delete_${kas.idKas}")
-                                                ) {
-                                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus Catatan Kas", tint = DangerRed, modifier = Modifier.size(18.dp))
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -879,87 +744,6 @@ fun TransactionHistoryScreen(viewModel: KasirViewModel) {
         ) {
             DatePicker(state = state)
         }
-    }
-
-    if (editingTransaction != null && isOwner) {
-        EditTransactionDialog(
-            transaction = editingTransaction!!,
-            onDismiss = { editingTransaction = null },
-            onSave = { updated ->
-                viewModel.updateTransactionOwnerOnly(updated) {
-                    editingTransaction = null
-                }
-            }
-        )
-    }
-
-    if (editingCashFlow != null && isOwner) {
-        EditCashFlowDialog(
-            cashFlow = editingCashFlow!!,
-            onDismiss = { editingCashFlow = null },
-            onSave = { updated ->
-                viewModel.updateCashFlowOwnerOnly(updated) {
-                    editingCashFlow = null
-                }
-            }
-        )
-    }
-
-    if (deletingSingleEntry != null && isOwner) {
-        val target = deletingSingleEntry!!
-        val (titleText, bodyText) = when (target) {
-            is HistoryEntry.Sale -> "Hapus Transaksi?" to
-                "Transaksi '${target.transaction.idTransaksi}' sebesar ${Formatters.rupiah(target.transaction.totalHarga)} akan dihapus permanen."
-            is HistoryEntry.CashFlow -> "Hapus Catatan Kas?" to
-                "Catatan Kas ${target.cashFlow.jenisTransaksi} '${target.cashFlow.keterangan}' sebesar ${Formatters.rupiah(target.cashFlow.nominal)} akan dihapus permanen."
-        }
-        AlertDialog(
-            onDismissRequest = { deletingSingleEntry = null },
-            title = { Text(titleText) },
-            text = { Text(bodyText) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trxIds = if (target is HistoryEntry.Sale) setOf(target.rawId) else emptySet()
-                        val kasIds = if (target is HistoryEntry.CashFlow) setOf(target.rawId) else emptySet()
-                        viewModel.deleteHistoryEntriesOwnerOnly(trxIds, kasIds) {
-                            selectedKeys = selectedKeys - target.uniqueKey
-                            deletingSingleEntry = null
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) { Text("Hapus") }
-            },
-            dismissButton = {
-                TextButton(onClick = { deletingSingleEntry = null }) { Text("Batal") }
-            }
-        )
-    }
-
-    if (showBulkDeleteConfirm && isOwner) {
-        val visibleSelected = selectedKeys.filter { it in visibleKeys }
-        val trxIds = visibleSelected.filter { it.startsWith("TRX:") }.map { it.removePrefix("TRX:") }.toSet()
-        val kasIds = visibleSelected.filter { it.startsWith("KAS:") }.map { it.removePrefix("KAS:") }.toSet()
-        AlertDialog(
-            onDismissRequest = { showBulkDeleteConfirm = false },
-            title = { Text("Hapus ${visibleSelected.size} Riwayat?") },
-            text = { Text("${visibleSelected.size} item riwayat (transaksi/arus kas) yang dipilih akan dihapus permanen secara lokal dan otomatis disinkronkan ke Supabase.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showBulkDeleteConfirm = false
-                        viewModel.deleteHistoryEntriesOwnerOnly(trxIds, kasIds) {
-                            selectedKeys = selectedKeys - visibleSelected.toSet()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
-                    modifier = Modifier.testTag("history_confirm_bulk_delete")
-                ) { Text("Hapus Semua Terpilih") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBulkDeleteConfirm = false }) { Text("Batal") }
-            }
-        )
     }
 
     if (selectedReceipt != null) {

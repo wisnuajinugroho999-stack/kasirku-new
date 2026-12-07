@@ -1,5 +1,7 @@
 package com.example.data.remote
 
+import com.example.domain.model.SupabaseOrgInfo
+import com.example.domain.model.SupabaseProjectInfo
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -27,6 +29,8 @@ object SupabaseSyncClient {
         "https://supabase.com/dashboard/project/rbcpjgppwyohfnsawpxi/settings/api"
     const val SUPABASE_TOKENS_URL =
         "https://supabase.com/dashboard/account/tokens"
+    const val SUPABASE_SIGNUP_URL =
+        "https://supabase.com/dashboard/sign-up"
     const val STORAGE_BUCKET_IMAGES = "kasir-images"
 
     val ALL_REQUIRED_TABLES = listOf(
@@ -320,9 +324,9 @@ object SupabaseSyncClient {
         ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS tax_name TEXT NOT NULL DEFAULT 'Pajak';
         ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS tax_percent DOUBLE PRECISION NOT NULL DEFAULT 0;
 
-        -- Seed akun Owner default & Pengaturan Toko awal
+        -- Seed akun Owner default & Pengaturan Toko awal (nama owner kosong agar custom user tidak tertimpa)
         INSERT INTO public.users (id, nama, username, password, role, email, foto_url)
-        VALUES ('USR-OWNER', 'Owner', 'owner', 'owner123', 'Owner', 'supabase@kasirku.app', '')
+        VALUES ('USR-OWNER', '', 'owner', 'owner123', 'Owner', 'supabase@kasirku.app', '')
         ON CONFLICT (id) DO NOTHING;
 
         INSERT INTO public.store_settings (id, nama_warung, catatan_struk)
@@ -390,18 +394,36 @@ object SupabaseSyncClient {
             throw IllegalStateException("Anon Key Supabase belum dikonfigurasi.")
         }
         val startMs = System.currentTimeMillis()
-        val req = Request.Builder()
-            .url("$url/rest/v1/store_settings?select=id&limit=1")
-            .addSupabaseAuthHeaders(cleanKey)
-            .get()
-            .build()
-        executeWithRetry(req, maxRetries = 1).use { resp ->
-            if (!resp.isSuccessful) {
-                val body = resp.body?.string().orEmpty()
-                throw buildReadableSupabaseError(resp.code, "store_settings", body)
+        val probes = listOf(
+            "$url/rest/v1/store_settings?select=id&limit=1",
+            "$url/rest/v1/users?select=id&limit=1",
+            "$url/rest/v1/products?select=id&limit=1",
+            "$url/rest/v1/"
+        )
+        var lastError: Exception? = null
+        for ((idx, probeUrl) in probes.withIndex()) {
+            val req = Request.Builder()
+                .url(probeUrl)
+                .addSupabaseAuthHeaders(cleanKey)
+                .get()
+                .build()
+            try {
+                executeWithRetry(req, maxRetries = 1).use { resp ->
+                    if (resp.isSuccessful) {
+                        return (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                    }
+                    val body = resp.body?.string().orEmpty()
+                    val err = buildReadableSupabaseError(resp.code, if (idx < 3) "database" else "rest", body)
+                    if (resp.code == 401 || resp.code == 403) {
+                        throw err
+                    }
+                    lastError = err
+                }
+            } catch (io: IOException) {
+                throw io
             }
         }
-        return (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        throw lastError ?: IOException("Server Supabase tidak merespons ping.")
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -607,17 +629,267 @@ object SupabaseSyncClient {
         )
     }
 
+    internal fun parseOrganizationsJson(rawJson: String): List<SupabaseOrgInfo> {
+        val arr = runCatching { JSONArray(rawJson.trim()) }.getOrElse {
+            throw IllegalStateException("Respons organisasi Supabase tidak valid.")
+        }
+        return (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = obj.optString("id").trim()
+            if (id.isBlank()) return@mapNotNull null
+            SupabaseOrgInfo(
+                id = id,
+                name = obj.optString("name", id).ifBlank { id }
+            )
+        }
+    }
+
+    internal fun parseProjectsListJson(rawJson: String): List<SupabaseProjectInfo> {
+        val arr = runCatching { JSONArray(rawJson.trim()) }.getOrElse {
+            throw IllegalStateException("Respons daftar project Supabase tidak valid.")
+        }
+        return (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val ref = obj.optString("id").trim()
+            if (ref.isBlank()) return@mapNotNull null
+            SupabaseProjectInfo(
+                ref = ref,
+                name = obj.optString("name", ref).ifBlank { ref },
+                organizationId = obj.optString("organization_id", ""),
+                region = obj.optString("region", ""),
+                status = obj.optString("status", "")
+            )
+        }
+    }
+
+    internal fun extractAnonKeyFromApiKeysJson(keysJson: String, projectRef: String): String {
+        val apiKeys = runCatching { JSONArray(keysJson.trim()) }.getOrElse {
+            throw IllegalStateException("Respons API Key Supabase tidak valid.")
+        }
+        val keyObjects = (0 until apiKeys.length()).mapNotNull { idx ->
+            apiKeys.optJSONObject(idx)
+        }.filter { obj ->
+            val key = obj.optString("api_key").trim()
+            val name = obj.optString("name").lowercase()
+            val type = obj.optString("type").lowercase()
+            val isPrivate = name.contains("service") || name.contains("secret") ||
+                type.contains("service") || type.contains("secret")
+            !isPrivate &&
+                key.isNotBlank() &&
+                !key.contains("••••") &&
+                !key.contains("...") &&
+                !key.contains("****")
+        }
+        val chosen = keyObjects.firstOrNull {
+            it.optString("name").equals("anon", ignoreCase = true)
+        } ?: keyObjects.firstOrNull {
+            it.optString("type").equals("publishable", ignoreCase = true)
+        } ?: keyObjects.firstOrNull { obj ->
+            val name = obj.optString("name").lowercase()
+            name.contains("anon") || name.contains("publishable")
+        } ?: throw IllegalStateException(
+            "Anon / Publishable Key lengkap untuk project '$projectRef' tidak ditemukan."
+        )
+        return chosen.optString("api_key").trim()
+    }
+
+    fun fetchOrganizations(managementToken: String): List<SupabaseOrgInfo> {
+        val cleanToken = managementToken.trim()
+        if (!isManagementToken(cleanToken)) {
+            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        }
+        val req = Request.Builder()
+            .url("https://api.supabase.com/v1/organizations")
+            .addHeader("Authorization", "Bearer $cleanToken")
+            .addHeader("Accept", "application/json")
+            .get()
+            .build()
+        executeWithRetry(req, maxRetries = 1).use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401 || resp.code == 403) {
+                throw IllegalStateException("Access Token Supabase (sbp_...) tidak valid atau izin ditolak.")
+            }
+            if (!resp.isSuccessful) {
+                throw IOException("Gagal membaca organisasi Supabase (HTTP ${resp.code}): ${body.take(180)}")
+            }
+            return parseOrganizationsJson(body)
+        }
+    }
+
+    fun fetchProjects(managementToken: String): List<SupabaseProjectInfo> {
+        val cleanToken = managementToken.trim()
+        if (!isManagementToken(cleanToken)) {
+            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        }
+        val req = Request.Builder()
+            .url("https://api.supabase.com/v1/projects")
+            .addHeader("Authorization", "Bearer $cleanToken")
+            .addHeader("Accept", "application/json")
+            .get()
+            .build()
+        executeWithRetry(req, maxRetries = 1).use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401 || resp.code == 403) {
+                throw IllegalStateException("Access Token Supabase (sbp_...) tidak valid atau kedaluwarsa.")
+            }
+            if (!resp.isSuccessful) {
+                throw IOException("Gagal membaca daftar project Supabase (HTTP ${resp.code}): ${body.take(180)}")
+            }
+            return parseProjectsListJson(body)
+        }
+    }
+
+    fun createProject(
+        managementToken: String,
+        name: String,
+        organizationId: String,
+        region: String,
+        dbPassword: String
+    ): SupabaseProjectInfo {
+        val cleanToken = managementToken.trim()
+        val cleanName = name.trim()
+        val cleanOrg = organizationId.trim()
+        val cleanRegion = region.trim().ifBlank { "ap-southeast-1" }
+        if (!isManagementToken(cleanToken)) {
+            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        }
+        if (cleanName.length < 3) {
+            throw IllegalArgumentException("Nama project minimal 3 karakter.")
+        }
+        if (cleanOrg.isBlank()) {
+            throw IllegalArgumentException("Pilih organisasi Supabase terlebih dahulu.")
+        }
+        if (dbPassword.length < 6) {
+            throw IllegalArgumentException("Password database minimal 6 karakter.")
+        }
+        val payload = JSONObject().apply {
+            put("name", cleanName)
+            put("organization_id", cleanOrg)
+            put("region", cleanRegion)
+            put("db_pass", dbPassword)
+        }
+        val req = Request.Builder()
+            .url("https://api.supabase.com/v1/projects")
+            .addHeader("Authorization", "Bearer $cleanToken")
+            .addHeader("Accept", "application/json")
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401 || resp.code == 403) {
+                throw IllegalStateException("Izin pembuatan project ditolak oleh Supabase. Periksa scope token sbp_...")
+            }
+            if (!resp.isSuccessful) {
+                val msg = runCatching {
+                    JSONObject(body).optString("message").takeIf { !it.isNullOrBlank() && it != "null" }
+                }.getOrNull() ?: body.take(180)
+                throw IllegalStateException("Gagal membuat project Supabase (HTTP ${resp.code}): $msg")
+            }
+            val obj = runCatching { JSONObject(body) }.getOrElse {
+                throw IllegalStateException("Respons pembuatan project tidak valid.")
+            }
+            val ref = obj.optString("id").trim()
+            if (ref.isBlank()) throw IllegalStateException("Project ref kosong dari Supabase.")
+            return SupabaseProjectInfo(
+                ref = ref,
+                name = obj.optString("name", cleanName).ifBlank { cleanName },
+                organizationId = obj.optString("organization_id", cleanOrg),
+                region = obj.optString("region", cleanRegion),
+                status = obj.optString("status", "COMING_UP")
+            )
+        }
+    }
+
+    fun getProjectStatus(managementToken: String, projectRef: String): SupabaseProjectInfo {
+        val cleanToken = managementToken.trim()
+        val req = Request.Builder()
+            .url("https://api.supabase.com/v1/projects/${projectRef.trim()}")
+            .addHeader("Authorization", "Bearer $cleanToken")
+            .addHeader("Accept", "application/json")
+            .get()
+            .build()
+        executeWithRetry(req, maxRetries = 1).use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException("Gagal memeriksa status project (HTTP ${resp.code}): ${body.take(150)}")
+            }
+            val obj = JSONObject(body)
+            return SupabaseProjectInfo(
+                ref = obj.optString("id", projectRef),
+                name = obj.optString("name", projectRef),
+                organizationId = obj.optString("organization_id", ""),
+                region = obj.optString("region", ""),
+                status = obj.optString("status", "")
+            )
+        }
+    }
+
+    fun executeDatabaseQuery(managementToken: String, projectRef: String, sql: String) {
+        val cleanToken = managementToken.trim()
+        if (!isManagementToken(cleanToken)) {
+            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        }
+        val payload = JSONObject().apply {
+            put("query", sql)
+        }
+        val req = Request.Builder()
+            .url("https://api.supabase.com/v1/projects/${projectRef.trim()}/database/query")
+            .addHeader("Authorization", "Bearer $cleanToken")
+            .addHeader("Accept", "application/json")
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        executeWithRetry(req, maxRetries = 1).use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401 || resp.code == 403) {
+                throw IllegalStateException("Token Supabase tidak diizinkan menjalankan inisialisasi skema database.")
+            }
+            if (!resp.isSuccessful) {
+                val msg = runCatching {
+                    JSONObject(body).optString("message").takeIf { !it.isNullOrBlank() && it != "null" }
+                }.getOrNull() ?: body.take(200)
+                throw IllegalStateException("Inisialisasi tabel otomatis gagal (HTTP ${resp.code}): $msg")
+            }
+        }
+    }
+
+    fun fetchAnonApiKeyStrict(managementToken: String, projectRef: String): String {
+        val cleanToken = managementToken.trim()
+        val req = Request.Builder()
+            .url("https://api.supabase.com/v1/projects/${projectRef.trim()}/api-keys?reveal=true")
+            .addHeader("Authorization", "Bearer $cleanToken")
+            .addHeader("Accept", "application/json")
+            .get()
+            .build()
+        executeWithRetry(req, maxRetries = 1).use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401 || resp.code == 403) {
+                throw IllegalStateException("Token tidak memiliki izin membaca Anon Key project '$projectRef'.")
+            }
+            if (!resp.isSuccessful) {
+                throw IOException("Gagal mengambil Anon Key (HTTP ${resp.code}): ${body.take(180)}")
+            }
+            return extractAnonKeyFromApiKeysJson(body, projectRef)
+        }
+    }
+
     fun buildDatabaseTag(supabaseUrl: String): String =
         "SUPABASE:${supabaseUrl.trim().trimEnd('/')}"
 
     fun extractReadableError(err: Throwable): String {
-        val msg = err.message?.trim().orEmpty()
+        val rawMsg = err.message?.trim().orEmpty()
+        val cleanMsg = if (rawMsg.equals("null", ignoreCase = true) || rawMsg.equals("noll", ignoreCase = true)) {
+            ""
+        } else {
+            rawMsg
+        }
         return when {
             err is IOException || err.cause is IOException -> {
-                msg.ifBlank { "Koneksi internet bermasalah. Periksa jaringan dan coba lagi." }
+                cleanMsg.ifBlank { "Koneksi internet bermasalah atau timeout. Periksa jaringan dan coba lagi." }
             }
-            msg.isNotBlank() -> msg
-            else -> "Terjadi kesalahan saat menghubungi server Supabase."
+            cleanMsg.isNotBlank() -> cleanMsg
+            else -> "Terjadi gangguan saat menghubungi server Supabase (${err.javaClass.simpleName})."
         }
     }
 
@@ -695,20 +967,60 @@ object SupabaseSyncClient {
         }
     }
 
-    fun fetchTable(baseUrl: String, anonKey: String, table: String): JSONArray {
+    internal fun buildFetchUrl(
+        baseUrl: String,
+        table: String,
+        columns: String = "*",
+        deltaColumn: String? = null,
+        sinceMs: Long = 0L
+    ): String {
         val url = baseUrl.trim().trimEnd('/')
+        val encodedSelect = URLEncoder.encode(columns.ifBlank { "*" }, "UTF-8")
+        return buildString {
+            append("$url/rest/v1/$table?select=$encodedSelect")
+            if (!deltaColumn.isNullOrBlank() && sinceMs > 0L) {
+                append("&${URLEncoder.encode(deltaColumn, "UTF-8")}=gt.$sinceMs")
+            }
+        }
+    }
+
+    fun fetchTable(
+        baseUrl: String,
+        anonKey: String,
+        table: String,
+        columns: String = "*",
+        deltaColumn: String? = null,
+        sinceMs: Long = 0L
+    ): JSONArray {
+        val primaryUrl = buildFetchUrl(baseUrl, table, columns, deltaColumn, sinceMs)
         val req = Request.Builder()
-            .url("$url/rest/v1/$table?select=*")
+            .url(primaryUrl)
             .addSupabaseAuthHeaders(anonKey)
             .get()
             .build()
         executeWithRetry(req).use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw buildReadableSupabaseError(resp.code, table, body)
+            if (resp.isSuccessful) {
+                val trimmed = body.trim()
+                return if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONArray()
             }
-            val trimmed = body.trim()
-            return if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONArray()
+            // Fallback gracefully if an older remote schema lacks delta/explicit column names
+            if (resp.code == 400 && (columns != "*" || (!deltaColumn.isNullOrBlank() && sinceMs > 0L))) {
+                val fallbackReq = Request.Builder()
+                    .url(buildFetchUrl(baseUrl, table, "*", null, 0L))
+                    .addSupabaseAuthHeaders(anonKey)
+                    .get()
+                    .build()
+                executeWithRetry(fallbackReq).use { fbResp ->
+                    val fbBody = fbResp.body?.string().orEmpty()
+                    if (!fbResp.isSuccessful) {
+                        throw buildReadableSupabaseError(fbResp.code, table, fbBody)
+                    }
+                    val trimmed = fbBody.trim()
+                    return if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONArray()
+                }
+            }
+            throw buildReadableSupabaseError(resp.code, table, body)
         }
     }
 
@@ -830,14 +1142,25 @@ object SupabaseSyncClient {
 
     private fun buildReadableSupabaseError(code: Int, resource: String, body: String): Exception {
         val lower = body.lowercase()
-        val detail = runCatching { JSONObject(body).optString("message", body) }.getOrDefault(body)
+        val detail = runCatching {
+            val obj = JSONObject(body)
+            val msg = if (obj.isNull("message")) "" else obj.optString("message", "")
+            val hint = if (obj.isNull("hint")) "" else obj.optString("hint", "")
+            val errStr = if (obj.isNull("error")) "" else obj.optString("error", "")
+            listOf(msg, hint, errStr).firstOrNull {
+                it.isNotBlank() && !it.equals("null", ignoreCase = true)
+            } ?: body
+        }.getOrDefault(body).trim().let {
+            if (it.equals("null", ignoreCase = true) || it.equals("noll", ignoreCase = true)) "" else it
+        }.ifBlank { "HTTP $code pada $resource" }
+
         return when {
             code == 401 || lower.contains("invalid api key") || lower.contains("jwt") ->
                 IllegalStateException("Supabase HTTP $code: Anon/Publishable Key tidak valid atau belum diisi.")
             code == 403 ->
-                IllegalStateException("Supabase HTTP 403 pada '$resource': Akses ditolak oleh RLS Policy. Jalankan ulang Script SQL di Supabase SQL Editor.")
+                IllegalStateException("Supabase HTTP 403 pada '$resource': Akses ditolak oleh RLS Policy.")
             code == 404 || lower.contains("pgrst205") || lower.contains("could not find the table") ->
-                IllegalStateException("Tabel '$resource' belum dibuat di Supabase. Buka Install Database dan pastikan skema tabel Kasir KU sudah dibuat di SQL Editor.")
+                IllegalStateException("Tabel '$resource' belum dibuat di Supabase.")
             code in 400..499 ->
                 IllegalStateException("Supabase HTTP $code ($resource): ${detail.take(220)}")
             else ->

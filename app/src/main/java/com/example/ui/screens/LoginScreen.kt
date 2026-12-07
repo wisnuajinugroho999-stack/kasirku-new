@@ -82,12 +82,13 @@ import com.example.ui.viewmodel.KasirViewModel
 fun LoginScreen(
     viewModel: KasirViewModel,
     onLoginSuccess: (UserAccount) -> Unit,
-    onSelectRole: () -> Unit,
-    onExitDemoToSetup: () -> Unit = onSelectRole
+    onOpenSetup: () -> Unit,
+    onExitDemoToSetup: () -> Unit = onOpenSetup
 ) {
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -117,6 +118,8 @@ fun LoginScreen(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
                     isDemoMode = session.isDemoMode,
+                    isLocalLimitedMode = session.isLocalLimitedMode,
+                    localDailyUsed = localDailyUsed,
                     modifier = Modifier.padding(bottom = 14.dp)
                 )
 
@@ -277,14 +280,15 @@ fun LoginScreen(
                                 "Terhubung: ${session.connectionLabel}"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextMuted
+                            color = SlateTextMuted,
+                            textAlign = TextAlign.Center
                         )
                     }
                     TextButton(
-                        onClick = onSelectRole,
-                        modifier = Modifier.testTag("login_select_role_button")
+                        onClick = onOpenSetup,
+                        modifier = Modifier.testTag("login_open_setup_button")
                     ) {
-                        Text("Pilih Role", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
+                        Text("Pengaturan Database", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

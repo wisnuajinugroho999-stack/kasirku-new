@@ -238,20 +238,25 @@ fun FinancialReportScreen(viewModel: KasirViewModel) {
                 // Export PDF & Excel (Template / Ekspor / Impor)
                 Button(
                     onClick = {
-                        val pdf = PdfExporter.exportFinancialReportPdf(
-                            context = context,
-                            storeName = storeSettings.namaWarung,
-                            periodLabel = periodLabel,
-                            summary = summary,
-                            transactions = filteredTransactions,
-                            cashFlows = filteredCashFlows
-                        )
-                        PdfExporter.shareOrOpenFile(
-                            context,
-                            pdf,
-                            "application/pdf",
-                            "Export Laporan Keuangan PDF"
-                        )
+                        viewModel.runExportWithCoinCharge(
+                            refCode = "PDF-KEUANGAN-${System.currentTimeMillis()}",
+                            exportLabel = "Ekspor PDF Laporan Total"
+                        ) {
+                            val pdf = PdfExporter.exportFinancialReportPdf(
+                                context = context,
+                                storeName = storeSettings.namaWarung,
+                                periodLabel = periodLabel,
+                                summary = summary,
+                                transactions = filteredTransactions,
+                                cashFlows = filteredCashFlows
+                            )
+                            PdfExporter.shareOrOpenFile(
+                                context,
+                                pdf,
+                                "application/pdf",
+                                "Export Laporan Keuangan PDF"
+                            )
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("report_export_pdf_button"),
                     shape = RoundedCornerShape(12.dp),
@@ -259,7 +264,7 @@ fun FinancialReportScreen(viewModel: KasirViewModel) {
                 ) {
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Export PDF Laporan Total")
+                    Text("Export PDF Laporan Total (50 Coin)")
                 }
 
                 ReportExcelActionBar(

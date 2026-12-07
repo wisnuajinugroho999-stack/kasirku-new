@@ -2035,17 +2035,33 @@ fun OfflineModeBanner(
     isOnline: Boolean,
     pendingCount: Int,
     isDemoMode: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLocalLimitedMode: Boolean = false,
+    localDailyUsed: Int = 0,
+    localDailyLimit: Int = 20
 ) {
+    val showBanner = (!isDemoMode && isLocalLimitedMode) || (!isOnline && !isDemoMode && !isLocalLimitedMode)
+    val isQuotaFull = isLocalLimitedMode && localDailyUsed >= localDailyLimit
     AnimatedVisibility(
-        visible = !isOnline && !isDemoMode,
+        visible = showBanner,
         enter = expandVertically(tween(240)) + fadeIn(tween(220)),
         exit = shrinkVertically(tween(200)) + fadeOut(tween(180)),
         modifier = modifier
     ) {
         Surface(
-            color = WarningAmberContainer,
-            border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
+            color = when {
+                isQuotaFull -> com.example.ui.theme.DangerRedContainer
+                isLocalLimitedMode -> com.example.ui.theme.InfoTealContainer
+                else -> WarningAmberContainer
+            },
+            border = BorderStroke(
+                1.dp,
+                when {
+                    isQuotaFull -> DangerRed.copy(alpha = 0.45f)
+                    isLocalLimitedMode -> com.example.ui.theme.InfoTeal.copy(alpha = 0.4f)
+                    else -> WarningAmber.copy(alpha = 0.45f)
+                }
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("auto_offline_banner")
@@ -2059,15 +2075,20 @@ fun OfflineModeBanner(
             ) {
                 Icon(
                     imageVector = Icons.Default.CloudOff,
-                    contentDescription = "Mode Offline Otomatis",
-                    tint = WarningAmber,
+                    contentDescription = if (isLocalLimitedMode) "Database Lokal" else "Mode Offline Otomatis",
+                    tint = when {
+                        isQuotaFull -> DangerRed
+                        isLocalLimitedMode -> com.example.ui.theme.InfoTeal
+                        else -> WarningAmber
+                    },
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = if (pendingCount > 0) {
-                        "Mode Offline Otomatis • Data aman tersimpan di HP ($pendingCount antrean akan sinkron saat online)"
-                    } else {
-                        "Mode Offline Otomatis • Data tetap tersimpan di HP & otomatis sinkron saat internet kembali"
+                    text = when {
+                        isQuotaFull -> "Kuota Database Lokal hari ini ($localDailyLimit/$localDailyLimit) penuh • Hubungkan Cloud Supabase untuk lanjut tanpa batas"
+                        isLocalLimitedMode -> "Database Lokal • Kuota hari ini: $localDailyUsed / $localDailyLimit transaksi"
+                        pendingCount > 0 -> "Mode Offline Otomatis • Data aman tersimpan di HP ($pendingCount antrean akan sinkron saat online)"
+                        else -> "Mode Offline Otomatis • Data tetap tersimpan di HP & otomatis sinkron saat internet kembali"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateTextPrimary,

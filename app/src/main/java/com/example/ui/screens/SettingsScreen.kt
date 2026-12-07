@@ -33,12 +33,12 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Receipt
@@ -75,8 +75,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +95,8 @@ import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.ResetSaldoDialog
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
+import com.example.ui.theme.InfoTeal
+import com.example.ui.theme.InfoTealContainer
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueContainer
 import com.example.ui.theme.PureWhite
@@ -115,8 +115,7 @@ import com.example.util.PrinterDeviceInfo
 fun SettingsScreen(
     viewModel: KasirViewModel,
     onLogout: () -> Unit,
-    onExitDemoToSetup: () -> Unit = {},
-    onOpenDeveloperMode: () -> Unit = {}
+    onExitDemoToSetup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
@@ -124,22 +123,26 @@ fun SettingsScreen(
     val savedSupabaseUrl by viewModel.supabaseUrl.collectAsStateWithLifecycle()
     val savedSupabaseKey by viewModel.supabaseAnonKey.collectAsStateWithLifecycle()
     val savedWebAppUrl by viewModel.webAppUrl.collectAsStateWithLifecycle()
+    val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
     var showResetDemoDialog by remember { mutableStateOf(false) }
     var showResetSaldoDialog by remember { mutableStateOf(false) }
-    var showDevTokenDialog by remember { mutableStateOf(false) }
-    var devTokenInput by remember { mutableStateOf("") }
-    var devTapCount by remember { mutableIntStateOf(0) }
-    var lastDevTapMs by remember { mutableLongStateOf(0L) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCropTarget by remember { mutableStateOf("") } // "owner" or "logo"
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
+    val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
     var webUrlDraft by remember(savedWebAppUrl) { mutableStateOf(savedWebAppUrl) }
 
-    // Owner Profile State
-    var ownerName by remember(currentUser) { mutableStateOf(currentUser?.nama ?: "Owner") }
-    var ownerPhotoUrl by remember(currentUser) { mutableStateOf(currentUser?.fotoUrl ?: "") }
+    // Owner Profile State (never forces "Owner" default)
+    var ownerName by remember(currentUser, savedOwnerProfile) {
+        mutableStateOf(
+            currentUser?.nama.orEmpty().ifBlank { savedOwnerProfile.first }
+        )
+    }
+    var ownerPhotoUrl by remember(currentUser, savedOwnerProfile) {
+        mutableStateOf(currentUser?.fotoUrl.orEmpty().ifBlank { savedOwnerProfile.second })
+    }
 
     // Owner Password State
     var oldPass by remember { mutableStateOf("") }
@@ -263,6 +266,7 @@ fun SettingsScreen(
                     value = ownerName,
                     onValueChange = { ownerName = it },
                     label = { Text("Nama Owner") },
+                    placeholder = { Text("Masukkan nama Owner Anda") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("settings_owner_name"),
                     shape = RoundedCornerShape(12.dp)
@@ -642,7 +646,7 @@ fun SettingsScreen(
             }
         }
 
-        if (!session.isDemoMode) {
+        if (session.isCloudDatabase) {
             item {
                 SettingsCard(title = "Penjaga Supabase Aktif (Anti-Pause)", icon = Icons.Default.CloudUpload) {
                     val lastPingLabel = remember(keepAliveStatus.lastPingMs) {
@@ -712,7 +716,7 @@ fun SettingsScreen(
             }
         }
 
-        if (!session.isDemoMode && session.isDatabaseConnected && savedSupabaseKey.isNotBlank()) {
+        if (session.isCloudDatabase && savedSupabaseKey.isNotBlank()) {
             item {
                 val activeUrl = session.supabaseUrl.ifBlank { savedSupabaseUrl }
                 SettingsCard(title = "Kode Koneksi Karyawan (Supabase)", icon = Icons.Default.CloudUpload) {
@@ -729,6 +733,48 @@ fun SettingsScreen(
                             viewModel.emitMessage("$label berhasil disalin ke clipboard!")
                         }
                     )
+                }
+            }
+        }
+
+        if (session.isLocalLimitedMode) {
+            item {
+                SettingsCard(title = "Database Lokal (Terbatas 20 Trx/Hari)", icon = Icons.Default.PhoneAndroid) {
+                    Surface(
+                        color = InfoTealContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Kuota Transaksi Hari Ini: $localDailyUsed / ${KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = InfoTeal
+                            )
+                            Text(
+                                text = "Data tersimpan aman secara lokal di perangkat tanpa internet. Beralih ke Cloud Supabase kapan saja untuk transaksi tanpa batas dan sinkronisasi multi-perangkat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateTextPrimary
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { viewModel.disconnectDatabase() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_switch_to_cloud_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                    ) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Beralih ke Cloud Supabase", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -777,9 +823,9 @@ fun SettingsScreen(
 
         if (session.isDemoMode) {
             item {
-                SettingsCard(title = "Mode Demo Full Akses", icon = Icons.Default.Science) {
+                SettingsCard(title = "Mode Demo (Data Tidak Disimpan)", icon = Icons.Default.Science) {
                     Text(
-                        text = "Anda sedang menggunakan Mode Demo lokal dengan akses penuh ke semua fitur (AI Produk, Gudang, POS tanpa batas). Data tersimpan lokal sementara dan otomatis terhapus saat keluar aplikasi.",
+                        text = "Anda sedang menggunakan Mode Demo sementara. Seluruh data produk, transaksi, dan pengaturan tidak disimpan permanen dan otomatis terhapus saat keluar aplikasi atau logout.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateTextSecondary
                     )
@@ -803,7 +849,7 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f).height(48.dp).testTag("settings_exit_demo_button"),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Keluar ke Setup")
+                            Text("Keluar Mode Demo")
                         }
                     }
                 }
@@ -812,9 +858,9 @@ fun SettingsScreen(
 
         // 4D. Versi Web Kasir KU
         item {
-            SettingsCard(title = "Versi Web Kasir KU", icon = Icons.Default.Language) {
+            SettingsCard(title = "Versi Web Kasir KU (Browser)", icon = Icons.Default.Language) {
                 Text(
-                    text = "Buka dashboard & kasir Kasir KU versi web melalui browser perangkat Anda.",
+                    text = "Aplikasi ini dilengkapi versi web standalone (/web/index.html) yang terhubung ke database Supabase Anda. Host file tersebut secara gratis (Vercel / Netlify / GitHub Pages / Cloudflare Pages) lalu simpan URL-nya di bawah untuk akses instan dari browser HP/PC.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateTextSecondary
                 )
@@ -880,23 +926,10 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Logout dari Akun (tekan 7x untuk menuju Mode Developer dengan token 130592)
+        // 5. Logout dari Akun
         item {
             Button(
-                onClick = {
-                    val now = System.currentTimeMillis()
-                    if (now - lastDevTapMs > 4000L) {
-                        devTapCount = 1
-                    } else {
-                        devTapCount += 1
-                    }
-                    lastDevTapMs = now
-                    if (devTapCount >= 7) {
-                        devTapCount = 0
-                        devTokenInput = ""
-                        showDevTokenDialog = true
-                    }
-                },
+                onClick = onLogout,
                 modifier = Modifier.fillMaxWidth().height(52.dp).testTag("settings_logout_button"),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
@@ -925,53 +958,6 @@ fun SettingsScreen(
                 } else {
                     viewModel.uploadImage(croppedUri, "owner") { url -> ownerPhotoUrl = url }
                 }
-            }
-        )
-    }
-
-    if (showDevTokenDialog) {
-        AlertDialog(
-            onDismissRequest = { showDevTokenDialog = false },
-            icon = { Icon(Icons.Default.DeveloperMode, contentDescription = null, tint = PrimaryBlue) },
-            title = { Text("Akses Mode Developer") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Masukkan token developer untuk membuka halaman pengaturan kode aktivasi setup dan panduan.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateTextSecondary
-                    )
-                    OutlinedTextField(
-                        value = devTokenInput,
-                        onValueChange = { devTokenInput = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Token Developer") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_dev_token_input"),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (devTokenInput.trim() == KasirRepository.DEV_ACTIVATION_CODE) {
-                            showDevTokenDialog = false
-                            onOpenDeveloperMode()
-                        } else {
-                            viewModel.emitMessage("Token developer salah!")
-                        }
-                    },
-                    modifier = Modifier.testTag("settings_dev_token_confirm")
-                ) {
-                    Text("Masuk Developer")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDevTokenDialog = false }) { Text("Batal") }
             }
         )
     }

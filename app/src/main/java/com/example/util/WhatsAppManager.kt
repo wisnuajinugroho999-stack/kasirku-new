@@ -5,17 +5,23 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.domain.model.RECEIPT_PROMO_FOOTER
 import com.example.domain.model.StoreSettings
 import com.example.domain.model.TransactionRecord
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class WhatsAppInstallStatus(
     val hasRegular: Boolean,
@@ -260,13 +266,13 @@ object WhatsAppManager {
         }
     }
 
-    fun sendReceiptImage(
+    fun buildReceiptImageIntent(
         context: Context,
         transaction: TransactionRecord,
         settings: StoreSettings,
         customerPhone: String,
         preferBusiness: Boolean = settings.waPreferBusiness
-    ): Result<String> = runCatching {
+    ): Intent {
         val file = renderReceiptPngFile(context, transaction, settings)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val normalized = normalizePhoneNumber(customerPhone)
@@ -282,15 +288,61 @@ object WhatsAppManager {
             if (targetPkg != null) setPackage(targetPkg)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val finalIntent = if (targetPkg != null) {
+        return if (targetPkg != null) {
             intent
         } else {
             Intent.createChooser(intent, "Kirim Gambar Struk ke WhatsApp").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
+    }
+
+    fun sendReceiptImage(
+        context: Context,
+        transaction: TransactionRecord,
+        settings: StoreSettings,
+        customerPhone: String,
+        preferBusiness: Boolean = settings.waPreferBusiness
+    ): Result<String> = runCatching {
+        val finalIntent = buildReceiptImageIntent(context, transaction, settings, customerPhone, preferBusiness)
         context.startActivity(finalIntent)
         "Mengirim gambar struk ke WhatsApp..."
+    }
+
+    fun openWhatsAppChatWithMessage(
+        context: Context,
+        rawPhone: String,
+        message: String,
+        preferBusiness: Boolean = false
+    ): Result<String> = runCatching {
+        val normalized = normalizePhoneNumber(rawPhone)
+        val targetPkg = resolvePreferredPackage(context, preferBusiness)
+        if (normalized.isNotBlank()) {
+            val encoded = Uri.encode(message)
+            val uri = Uri.parse("https://wa.me/$normalized?text=$encoded")
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                if (targetPkg != null) setPackage(targetPkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            "Membuka WhatsApp ke +$normalized..."
+        } else {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+                if (targetPkg != null) setPackage(targetPkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val finalIntent = if (targetPkg != null) {
+                intent
+            } else {
+                Intent.createChooser(intent, "Kirim Pesan via WhatsApp").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(finalIntent)
+            "Membuka WhatsApp..."
+        }
     }
 
     fun openDirectWhatsAppChat(
@@ -313,12 +365,71 @@ object WhatsAppManager {
         "Terhubung ke WhatsApp (+$normalized)!"
     }
 
-    private fun renderReceiptPngFile(
+    private fun loadReceiptLogoBitmap(context: Context, rawLogoUrl: String): Bitmap? {
+        val trimmed = rawLogoUrl.trim()
+        val decoded: Bitmap? = runCatching {
+            when {
+                trimmed.startsWith("http://", ignoreCase = true) ||
+                    trimmed.startsWith("https://", ignoreCase = true) -> {
+                    val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5_000
+                        readTimeout = 7_000
+                        instanceFollowRedirects = true
+                    }
+                    try {
+                        conn.inputStream.use { stream -> BitmapFactory.decodeStream(stream) }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+                trimmed.startsWith("content://", ignoreCase = true) -> {
+                    context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                }
+                trimmed.startsWith("file://", ignoreCase = true) -> {
+                    val path = Uri.parse(trimmed).path ?: return@runCatching null
+                    BitmapFactory.decodeFile(path)
+                }
+                trimmed.startsWith("/") -> {
+                    BitmapFactory.decodeFile(trimmed)
+                }
+                trimmed.isNotBlank() -> {
+                    context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                }
+                else -> null
+            }
+        }.getOrNull()
+
+        return decoded ?: runCatching {
+            val drawable = ContextCompat.getDrawable(context, R.drawable.logo_kasir_ku)
+            if (drawable != null) {
+                val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 120
+                val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 120
+                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bmp ->
+                    val c = Canvas(bmp)
+                    drawable.setBounds(0, 0, c.width, c.height)
+                    drawable.draw(c)
+                }
+            } else {
+                BitmapFactory.decodeResource(context.resources, R.drawable.logo_kasir_ku)
+            }
+        }.getOrNull()
+    }
+
+    internal fun renderReceiptPngFile(
         context: Context,
         transaction: TransactionRecord,
         settings: StoreSettings
     ): File {
         val width = 540
+        val logoBitmap = if (settings.tampilLogo) {
+            loadReceiptLogoBitmap(context, settings.logoUrl)
+        } else {
+            null
+        }
         val items = transaction.parseItems()
         val splits = transaction.parseSplitPayments()
         val splitMeta = transaction.parseSplitOrderMeta()
@@ -338,6 +449,7 @@ object WhatsAppManager {
         val ptsEarned = transaction.parsePointsEarned()
         val splitItemsTotal = splits.sumOf { it.items.size }
         val estHeight = 620 +
+            (if (logoBitmap != null) 128 else 0) +
             (if (hasItemizedSplit) 0 else items.size * 76) +
             (if (totalDiskon > 0L) 100 else 0) +
             (if (creditUsed > 0L) 28 else 0) +
@@ -385,7 +497,22 @@ object WhatsAppManager {
 
         val cx = width / 2f
         val pad = 28f
-        var y = 44f
+        var y = 30f
+
+        if (logoBitmap != null && logoBitmap.width > 0 && logoBitmap.height > 0) {
+            val maxLogoW = 136f
+            val maxLogoH = 88f
+            val scale = minOf(maxLogoW / logoBitmap.width.toFloat(), maxLogoH / logoBitmap.height.toFloat())
+            val drawW = (logoBitmap.width * scale).toInt().coerceAtLeast(1)
+            val drawH = (logoBitmap.height * scale).toInt().coerceAtLeast(1)
+            val left = ((width - drawW) / 2f).toInt()
+            val top = y.toInt()
+            val dstRect = Rect(left, top, left + drawW, top + drawH)
+            canvas.drawBitmap(logoBitmap, null, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
+            y += drawH + 28f
+        } else {
+            y += 14f
+        }
 
         canvas.drawText(settings.namaWarung.ifBlank { "KASIR KU" }, cx, y, titlePaint)
         y += 26f

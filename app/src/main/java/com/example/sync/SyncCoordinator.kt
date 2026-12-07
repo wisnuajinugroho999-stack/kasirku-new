@@ -50,7 +50,7 @@ sealed class SyncStatus {
  */
 object SyncCoordinator {
 
-    private const val FOREGROUND_DEBOUNCE_MS = 12_000L
+    private const val FOREGROUND_DEBOUNCE_MS = 30_000L
     private const val AUTO_RETRY_INTERVAL_MS = 8_000L
     private const val WORK_UNIQUE_NAME = "kasir_ku_supabase_sync"
     private const val PERIODIC_WORK_NAME = "kasir_ku_supabase_periodic_sync"
@@ -229,6 +229,10 @@ object SyncCoordinator {
         val appContext = context.applicationContext
         val sessionPrefs = SessionPreferences(appContext)
         val session = sessionPrefs.sessionFlow.first()
+        if (!session.isCloudDatabase) {
+            return Result.failure(IllegalStateException("Ping cloud hanya tersedia pada mode Database Cloud Supabase."))
+        }
+        val nowMs = System.currentTimeMillis()
         val url = sessionPrefs.getSupabaseUrl()
             .ifBlank { session.supabaseUrl }
             .ifBlank { session.databaseId.removePrefix("SUPABASE:") }
@@ -237,12 +241,15 @@ object SyncCoordinator {
         val key = SupabaseSyncClient.normalizeAnonKey(sessionPrefs.getSupabaseAnonKey())
             .ifBlank { SupabaseSyncClient.normalizeAnonKey(com.example.BuildConfig.SUPABASE_ANON_KEY) }
         if (url.isBlank() || !url.startsWith("https://") || key.isBlank() || SupabaseSyncClient.isManagementToken(key)) {
-            return Result.failure(IllegalStateException("URL atau Anon Key Supabase belum dikonfigurasi."))
+            val errMsg = "URL atau Anon Key Supabase belum dikonfigurasi."
+            sessionPrefs.recordKeepAlivePing(nowMs, false, errMsg)
+            return Result.failure(IllegalStateException(errMsg))
         }
         if (!NetworkConnectivityMonitor.isNetworkAvailable(appContext)) {
-            return Result.failure(IOException("Tidak ada koneksi internet untuk melakukan ping."))
+            val errMsg = "Tidak ada koneksi internet untuk melakukan ping."
+            sessionPrefs.recordKeepAlivePing(nowMs, false, errMsg)
+            return Result.failure(IOException(errMsg))
         }
-        val nowMs = System.currentTimeMillis()
         return runCatching {
             val latencyMs = SupabaseSyncClient.pingProject(url, key)
             val msg = "Ping aktif (${Formatters.currentTime()}, ${latencyMs}ms)"
@@ -251,7 +258,7 @@ object SyncCoordinator {
             msg
         }.onFailure { err ->
             val readable = SupabaseSyncClient.extractReadableError(err)
-            sessionPrefs.recordKeepAlivePing(nowMs, false, "Ping gagal: ${readable.take(100)}")
+            sessionPrefs.recordKeepAlivePing(nowMs, false, "Ping gagal: ${readable.take(120)}")
         }
     }
 
@@ -279,11 +286,7 @@ object SyncCoordinator {
                 delay(AUTO_RETRY_INTERVAL_MS)
                 val sessionPrefs = SessionPreferences(appContext)
                 val session = sessionPrefs.sessionFlow.first()
-                if (!session.isDatabaseConnected ||
-                    session.databaseId.isBlank() ||
-                    session.isDemoMode ||
-                    session.databaseId == KasirRepository.DEMO_DB_ID
-                ) {
+                if (!session.isCloudDatabase) {
                     break
                 }
                 if (!NetworkConnectivityMonitor.isNetworkAvailable(appContext)) {
@@ -346,17 +349,13 @@ object SyncCoordinator {
         return failureCount
     }
 
-    suspend fun runSyncInternal(context: Context): Result<Int> {
+    suspend fun runSyncInternal(context: Context, forceFullReconcile: Boolean = false): Result<Int> {
         return syncLock.withLock {
             val appContext = context.applicationContext
             val sessionPrefs = SessionPreferences(appContext)
             val session = sessionPrefs.sessionFlow.first()
 
-            if (!session.isDatabaseConnected ||
-                session.databaseId.isBlank() ||
-                session.isDemoMode ||
-                session.databaseId == KasirRepository.DEMO_DB_ID
-            ) {
+            if (!session.isCloudDatabase) {
                 hasQueuedFollowUpSync = false
                 autoRetryJob?.cancel()
                 return@withLock Result.success(0)
@@ -376,7 +375,7 @@ object SyncCoordinator {
                 if (_syncStatus.value != SyncStatus.Syncing) {
                     _syncStatus.value = SyncStatus.Syncing
                 }
-                val res = repo.syncBidirectionalDetailed()
+                val res = repo.syncBidirectionalDetailed(forceFullReconcile = forceFullReconcile)
                 lastResult = res.map { it.syncedChanges }
                 res.onSuccess { bridgeRes ->
                     totalSyncedChanges += bridgeRes.syncedChanges

@@ -1,0 +1,1789 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kasir KU — Web POS</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --primary: #1d4ed8;
+      --primary-soft: #dbeafe;
+      --primary-dark: #1e40af;
+      --success: #15803d;
+      --success-soft: #dcfce7;
+      --danger: #dc2626;
+      --danger-soft: #fee2e2;
+      --warn: #b45309;
+      --warn-soft: #fef3c7;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --radius: 14px;
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      min-height: 100vh;
+    }
+    button, input, select, textarea { font-family: inherit; }
+    .hidden { display: none !important; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      background: var(--surface);
+      color: var(--text);
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-dark); }
+    .btn-outline { border-color: var(--primary); color: var(--primary); background: #fff; }
+    .btn-outline:hover:not(:disabled) { background: var(--primary-soft); }
+    .btn-ghost { border-color: var(--border); color: var(--muted); background: #fff; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-sm { min-height: 36px; padding: 6px 12px; font-size: 13px; }
+    .input, .select {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff;
+      font-size: 14px;
+      color: var(--text);
+    }
+    .input:focus, .select:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .badge-success { background: var(--success-soft); color: var(--success); }
+    .badge-danger { background: var(--danger-soft); color: var(--danger); }
+    .badge-primary { background: var(--primary-soft); color: var(--primary); }
+    .badge-warn { background: var(--warn-soft); color: var(--warn); }
+    .alert {
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    .alert-error { background: var(--danger-soft); color: var(--danger); border: 1px solid #fecaca; }
+    .alert-success { background: var(--success-soft); color: var(--success); border: 1px solid #bbf7d0; }
+    .alert-info { background: var(--primary-soft); color: var(--primary); border: 1px solid #bfdbfe; }
+    .alert-warn { background: var(--warn-soft); color: var(--warn); border: 1px solid #fde68a; }
+    .coin-hero {
+      background: linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 60%, #dc2626 100%);
+      color: #ffffff;
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 18px;
+      box-shadow: 0 8px 24px rgba(29, 78, 216, 0.18);
+    }
+    .coin-pill-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .coin-pill {
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .coin-pkg-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+    }
+    .coin-pkg-card {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .coin-pkg-card.featured {
+      border: 2px solid var(--danger);
+      background: linear-gradient(180deg, #fff5f5 0%, #ffffff 45%);
+    }
+
+    /* Auth / Setup Center Layout */
+    .center-shell {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .auth-card { width: 100%; max-width: 480px; }
+    .brand-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+    .brand-logo {
+      width: 46px; height: 46px; border-radius: 12px;
+      background: var(--primary); color: #fff;
+      display: grid; place-items: center; font-weight: 800; font-size: 20px;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .field label { font-size: 13px; font-weight: 600; color: var(--muted); }
+
+    /* App Shell */
+    .app-shell { display: flex; min-height: 100vh; }
+    .sidebar {
+      width: 240px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 16px;
+      gap: 6px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+    }
+    .nav-btn {
+      justify-content: flex-start;
+      width: 100%;
+      border-radius: 10px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .nav-btn.active { background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+    .main-area { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .content { padding: 20px; max-width: 1280px; width: 100%; margin: 0 auto; flex: 1; }
+
+    /* Grids */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .stat-value { font-size: 22px; font-weight: 800; margin-top: 4px; color: var(--text); }
+    .pos-layout {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    .product-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 12px;
+    }
+    .product-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .product-card:hover { border-color: var(--primary); transform: translateY(-1px); }
+    .product-thumb {
+      width: 100%; height: 96px; border-radius: 8px;
+      background: var(--bg); object-fit: cover;
+      display: flex; align-items: center; justify-content: center;
+      color: var(--muted); font-size: 12px; font-weight: 700;
+    }
+    .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .chip {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+    tr:hover td { background: #f8fafc; }
+
+    /* Mobile Bottom Bar */
+    .mobile-nav {
+      display: none;
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 6px 8px;
+      z-index: 30;
+      justify-content: space-around;
+    }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px; z-index: 50;
+    }
+    .modal-box {
+      background: #fff; border-radius: 16px; padding: 20px;
+      width: 100%; max-width: 460px; max-height: 90vh; overflow-y: auto;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+    }
+
+    @media (max-width: 900px) {
+      .sidebar { display: none; }
+      .mobile-nav { display: flex; }
+      .content { padding: 14px 14px 80px 14px; }
+      .pos-layout { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 1. SETUP VIEW -->
+  <section id="view-setup" class="center-shell hidden">
+    <div class="card auth-card">
+      <div class="brand-head">
+        <div class="brand-logo">K</div>
+        <div>
+          <h1 style="font-size:20px;">Kasir KU Web</h1>
+          <p style="font-size:13px; color:var(--muted);">Hubungkan ke Database Supabase Anda</p>
+        </div>
+      </div>
+
+      <div id="setup-alert"></div>
+
+      <div class="alert alert-info">
+        Masukkan <strong>Project URL</strong> dan <strong>Anon / Publishable Key</strong> dari Supabase (hanya tersimpan di browser Anda). Jangan pernah memasukkan <code>service_role</code> key.
+      </div>
+
+      <div class="field">
+        <label>Tempel Cepat (URL + Anon Key atau JSON/ENV)</label>
+        <textarea id="setup-snippet" class="input" rows="2" placeholder="Opsional: tempel snippet URL & anon key di sini..." oninput="handleSnippetPaste()"></textarea>
+      </div>
+      <div class="field">
+        <label>Supabase Project URL</label>
+        <input id="setup-url" class="input" type="url" placeholder="https://xxxxx.supabase.co" />
+      </div>
+      <div class="field">
+        <label>Supabase Anon / Publishable Key</label>
+        <input id="setup-key" class="input" type="password" placeholder="eyJ... atau sb_publishable_..." />
+      </div>
+
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
+        <button id="btn-setup-connect" class="btn btn-primary" style="flex:1;" onclick="connectSupabase()">Test &amp; Hubungkan</button>
+        <a class="btn btn-ghost" href="https://supabase.com/dashboard/projects" target="_blank" rel="noopener">Buka Supabase</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. LOGIN VIEW -->
+  <section id="view-login" class="center-shell hidden">
+    <div class="card auth-card">
+      <div class="brand-head">
+        <div class="brand-logo">K</div>
+        <div>
+          <h1 id="login-store-title" style="font-size:20px;">Kasir KU</h1>
+          <p style="font-size:13px; color:var(--muted);">Masuk dengan akun Owner / Karyawan</p>
+        </div>
+      </div>
+
+      <div id="login-alert"></div>
+
+      <form onsubmit="handleLogin(event)">
+        <div class="field">
+          <label>Username</label>
+          <input id="login-username" class="input" required autocomplete="username" placeholder="Masukkan username" />
+        </div>
+        <div class="field">
+          <label>Kata Sandi</label>
+          <input id="login-password" class="input" type="password" required autocomplete="current-password" placeholder="Masukkan kata sandi" />
+        </div>
+        <button id="btn-login-submit" class="btn btn-primary" style="width:100%; margin-top:6px;" type="submit">Masuk Aplikasi</button>
+      </form>
+
+      <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center;">
+        <span id="login-db-badge" class="badge badge-success">Terhubung</span>
+        <button class="btn btn-ghost btn-sm" onclick="disconnectDatabase()">Ganti Database</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. MAIN AUTHENTICATED APP -->
+  <div id="view-app" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-head" style="padding:4px 4px 12px 4px; border-bottom:1px solid var(--border); margin-bottom:8px;">
+        <div class="brand-logo" style="width:38px; height:38px; font-size:17px;">K</div>
+        <div style="min-width:0;">
+          <div id="sidebar-store-name" style="font-weight:800; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Kasir KU</div>
+          <div id="sidebar-user-meta" style="font-size:12px; color:var(--muted);">-</div>
+        </div>
+      </div>
+
+      <button class="btn nav-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">Dashboard</button>
+      <button class="btn nav-btn" data-tab="pos" onclick="switchTab('pos')">Transaksi (POS)</button>
+      <button class="btn nav-btn" data-tab="products" onclick="switchTab('products')">Produk</button>
+      <button class="btn nav-btn" data-tab="customers" onclick="switchTab('customers')">Pelanggan</button>
+      <button class="btn nav-btn" data-tab="history" onclick="switchTab('history')">Riwayat Penjualan</button>
+      <button class="btn nav-btn" data-tab="coin" onclick="switchTab('coin')" style="color:var(--danger);">Pusat Coin</button>
+
+      <div style="margin-top:auto; display:flex; flex-direction:column; gap:8px; padding-top:12px; border-top:1px solid var(--border);">
+        <button class="btn btn-outline btn-sm" onclick="syncAll(true)">Sinkronkan Data</button>
+        <button class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="logout()">Keluar Akun</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div>
+          <h2 id="topbar-title" style="font-size:18px; font-weight:800;">Dashboard</h2>
+          <div id="sync-status-text" style="font-size:12px; color:var(--muted);">Sinkron siap</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn btn-outline btn-sm" onclick="syncAll(true)">Sinkron</button>
+          <button class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="logout()">Keluar</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div id="app-toast"></div>
+
+        <!-- TAB: DASHBOARD -->
+        <section id="tab-dashboard">
+          <!-- COIN SERVER STATUS CARD (Merah-Putih-Biru, Hemat Egress) -->
+          <div id="dash-coin-card" class="coin-hero">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+              <div>
+                <div style="font-size:12px; font-weight:700; letter-spacing:0.05em; opacity:0.9;">STATUS COIN SERVER CLIENT</div>
+                <div id="coin-hero-headline" style="font-size:24px; font-weight:800; margin-top:2px;">Memuat Saldo Coin...</div>
+                <div id="coin-hero-phone" style="font-size:12px; opacity:0.9; margin-top:2px;">Nomor WA: Belum dikonfirmasi</div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="btn-coin-refresh" type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.4);" onclick="refreshCoinStatus(true)">Segarkan</button>
+                <button type="button" class="btn btn-sm" style="background:#fff; color:var(--primary);" onclick="switchTab('coin')">Menu Pusat Coin</button>
+              </div>
+            </div>
+            <div id="coin-hero-alerts" style="margin-top:10px;"></div>
+            <div class="coin-pill-grid">
+              <div class="coin-pill">
+                <div style="font-size:11px; opacity:0.85;">Coin Free (Reset Bulanan)</div>
+                <div id="coin-free-val" style="font-size:20px; font-weight:800;">-</div>
+                <div id="coin-free-sub" style="font-size:11px; opacity:0.8;">Default 300 / bln</div>
+              </div>
+              <div class="coin-pill">
+                <div style="font-size:11px; opacity:0.85;">Coin Reguler</div>
+                <div id="coin-reguler-val" style="font-size:20px; font-weight:800;">-</div>
+                <div style="font-size:11px; opacity:0.8;">Dipakai setelah Coin Free</div>
+              </div>
+              <div class="coin-pill">
+                <div style="font-size:11px; opacity:0.85;">Coin Cadangan (3 Bulan)</div>
+                <div id="coin-cadangan-val" style="font-size:20px; font-weight:800;">-</div>
+                <div id="coin-cadangan-sub" style="font-size:11px; opacity:0.8;">100 coin • Lunas otomatis</div>
+              </div>
+              <div class="coin-pill">
+                <div style="font-size:11px; opacity:0.85;">Status Unlimited</div>
+                <div id="coin-unlimited-val" style="font-size:16px; font-weight:800;">Reguler</div>
+                <div id="coin-unlimited-sub" style="font-size:11px; opacity:0.8;">1 Trx = 1 Coin • Ekspor = 50</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="card">
+              <div class="stat-label">Omzet Hari Ini</div>
+              <div id="stat-today-revenue" class="stat-value" style="color:var(--primary);">Rp 0</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">Transaksi Hari Ini</div>
+              <div id="stat-today-count" class="stat-value">0</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">Produk Aktif</div>
+              <div id="stat-product-count" class="stat-value">0</div>
+            </div>
+            <div class="card">
+              <div class="stat-label">Total Piutang Pelanggan</div>
+              <div id="stat-debt-total" class="stat-value" style="color:var(--danger);">Rp 0</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 style="font-size:16px; margin-bottom:12px;">5 Transaksi Terakhir</h3>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID Nota</th>
+                    <th>Tanggal</th>
+                    <th>Kasir</th>
+                    <th>Metode</th>
+                    <th>Total</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="dash-recent-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: POS -->
+        <section id="tab-pos" class="hidden">
+          <div class="pos-layout">
+            <div>
+              <div class="card" style="margin-bottom:12px;">
+                <input id="pos-search" class="input" placeholder="Cari nama produk atau barcode..." oninput="renderPosCatalog()" style="margin-bottom:10px;" />
+                <div id="pos-categories" class="chips"></div>
+              </div>
+              <div id="pos-catalog" class="product-grid"></div>
+            </div>
+
+            <div class="card" style="position:sticky; top:76px;">
+              <h3 style="font-size:16px; margin-bottom:10px;">Keranjang Belanja</h3>
+              <div id="pos-cart-items" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px; max-height:260px; overflow-y:auto;"></div>
+
+              <div class="field">
+                <label>Pelanggan (Opsional)</label>
+                <select id="pos-customer" class="select"></select>
+              </div>
+              <div class="field">
+                <label>Metode Pembayaran</label>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" id="pay-method-cash" class="btn btn-primary" style="flex:1;" onclick="setPayMethod('Tunai')">Tunai</button>
+                  <button type="button" id="pay-method-noncash" class="btn btn-ghost" style="flex:1;" onclick="setPayMethod('Non-Tunai')">Non-Tunai</button>
+                </div>
+              </div>
+              <div class="field" id="pos-cash-box">
+                <label>Uang Dibayar (Rp)</label>
+                <div style="display:flex; gap:8px;">
+                  <input id="pos-paid-input" class="input" type="number" min="0" value="0" oninput="renderCartSummary()" />
+                  <button type="button" class="btn btn-outline" onclick="setExactCash()">Pas</button>
+                </div>
+              </div>
+
+              <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:6px; display:flex; flex-direction:column; gap:6px;">
+                <div style="display:flex; justify-content:space-between; font-size:14px;">
+                  <span>Total Tagihan</span>
+                  <strong id="pos-grand-total" style="font-size:18px; color:var(--primary);">Rp 0</strong>
+                </div>
+                <div style="display:flex; justify-content:space-between; font-size:14px;">
+                  <span>Kembalian</span>
+                  <strong id="pos-change-amount" style="font-size:18px; color:var(--success);">Rp 0</strong>
+                </div>
+              </div>
+
+              <button id="btn-pos-checkout" class="btn btn-primary" style="width:100%; margin-top:12px;" onclick="submitCheckout()">Bayar &amp; Simpan Transaksi</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: PRODUCTS -->
+        <section id="tab-products" class="hidden">
+          <div class="card" style="margin-bottom:14px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+            <input id="prod-search" class="input" style="max-width:340px;" placeholder="Cari produk..." oninput="renderProductsTable()" />
+            <button class="btn btn-primary" onclick="openProductModal()">+ Tambah Produk</button>
+          </div>
+          <div class="card" style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Produk</th>
+                  <th>Kategori</th>
+                  <th>Harga Jual</th>
+                  <th>Stok</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="prod-table-rows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB: CUSTOMERS -->
+        <section id="tab-customers" class="hidden">
+          <div class="card" style="margin-bottom:14px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+            <input id="cust-search" class="input" style="max-width:340px;" placeholder="Cari nama / no HP pelanggan..." oninput="renderCustomersTable()" />
+            <button class="btn btn-primary" onclick="openCustomerModal()">+ Tambah Pelanggan</button>
+          </div>
+          <div class="card" style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nama</th>
+                  <th>No. Telepon</th>
+                  <th>Transaksi</th>
+                  <th>Total Belanja</th>
+                  <th>Poin</th>
+                  <th>Hutang</th>
+                </tr>
+              </thead>
+              <tbody id="cust-table-rows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB: HISTORY (Read-Only) -->
+        <section id="tab-history" class="hidden">
+          <div class="card" style="margin-bottom:14px;">
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin-bottom:14px;">
+              <div class="field" style="margin:0; min-width:150px;">
+                <label>Dari Tanggal</label>
+                <input id="hist-start" class="input" type="date" onchange="renderHistory()" />
+              </div>
+              <div class="field" style="margin:0; min-width:150px;">
+                <label>Sampai Tanggal</label>
+                <input id="hist-end" class="input" type="date" onchange="renderHistory()" />
+              </div>
+              <div class="field" style="margin:0; min-width:150px;">
+                <label>Status</label>
+                <select id="hist-status" class="select" onchange="renderHistory()">
+                  <option value="ALL">Semua Status</option>
+                  <option value="PAID">Lunas</option>
+                  <option value="UNPAID">Belum Lunas</option>
+                </select>
+              </div>
+              <button class="btn btn-ghost" onclick="resetHistoryFilters()">Reset</button>
+              <button id="btn-export-history-csv" class="btn btn-danger" onclick="exportHistoryCsvWithCoins()" style="margin-left:auto;">Ekspor CSV (50 Coin)</button>
+            </div>
+
+            <div class="stats-grid" style="margin-bottom:0;">
+              <div style="background:var(--bg); padding:12px; border-radius:10px;">
+                <div class="stat-label">Jumlah Transaksi</div>
+                <div id="hist-sum-count" style="font-size:18px; font-weight:800;">0</div>
+              </div>
+              <div style="background:var(--bg); padding:12px; border-radius:10px;">
+                <div class="stat-label">Total Omzet</div>
+                <div id="hist-sum-omzet" style="font-size:18px; font-weight:800; color:var(--primary);">Rp 0</div>
+              </div>
+              <div style="background:var(--bg); padding:12px; border-radius:10px;">
+                <div class="stat-label">Produk Terjual</div>
+                <div id="hist-sum-qty" style="font-size:18px; font-weight:800;">0 item</div>
+              </div>
+              <div style="background:var(--bg); padding:12px; border-radius:10px;">
+                <div class="stat-label">Total Terbayar</div>
+                <div id="hist-sum-paid" style="font-size:18px; font-weight:800; color:var(--success);">Rp 0</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nota</th>
+                  <th>Tanggal / Waktu</th>
+                  <th>Kasir</th>
+                  <th>Metode</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="hist-table-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <!-- TAB: PUSAT COIN -->
+        <section id="tab-coin" class="hidden">
+          <div class="card" style="margin-bottom:16px; border-top:4px solid var(--primary);">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+              <div>
+                <h3 style="font-size:18px; color:var(--primary);">Menu Pusat Coin Client</h3>
+                <p style="font-size:13px; color:var(--muted);">Server: <strong id="coin-server-code-label">SRV-CSH-2026-MAIN</strong> • Konfirmasi nomor WhatsApp 08... untuk sinkronisasi saldo &amp; top-up.</p>
+              </div>
+              <button id="btn-coin-refresh-center" type="button" class="btn btn-outline btn-sm" onclick="refreshCoinStatus(true)">Segarkan Status</button>
+            </div>
+
+            <div id="coin-center-alert"></div>
+
+            <form onsubmit="saveCoinPhone(event)" style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
+              <div class="field" style="flex:1; min-width:220px; margin:0;">
+                <label>Nomor HP / WhatsApp Client (Format 08xxxxxxxxxx)</label>
+                <input id="coin-wa-input" class="input" placeholder="Contoh: 081234567890" />
+              </div>
+              <button id="btn-coin-save-phone" type="submit" class="btn btn-primary">Simpan &amp; Cek Saldo</button>
+            </form>
+          </div>
+
+          <div class="stats-grid" style="margin-bottom:16px;">
+            <div class="card" style="border-left:4px solid var(--primary);">
+              <div class="stat-label">Coin Free (Reset Bulanan)</div>
+              <div id="pc-free-val" class="stat-value" style="color:var(--primary);">0</div>
+              <div style="font-size:12px; color:var(--muted); margin-top:4px;">Default 300 coin/bulan, dipakai lebih dulu</div>
+            </div>
+            <div class="card" style="border-left:4px solid #0f766e;">
+              <div class="stat-label">Coin Reguler</div>
+              <div id="pc-reguler-val" class="stat-value">0</div>
+              <div style="font-size:12px; color:var(--muted); margin-top:4px;">Tidak pernah hangus, dipakai setelah Coin Free</div>
+            </div>
+            <div class="card" style="border-left:4px solid var(--danger);">
+              <div class="stat-label">Coin Cadangan (3 Bulan)</div>
+              <div id="pc-cadangan-val" class="stat-value" style="color:var(--danger);">0</div>
+              <div id="pc-cadangan-note" style="font-size:12px; color:var(--muted); margin-top:4px;">100 coin/3 bln • Dilunasi otomatis saat Coin Reguler masuk</div>
+            </div>
+            <div class="card" style="border-left:4px solid var(--success);">
+              <div class="stat-label">Status Unlimited</div>
+              <div id="pc-unlimited-val" class="stat-value" style="font-size:18px;">Tidak Aktif</div>
+              <div id="pc-unlimited-note" style="font-size:12px; color:var(--muted); margin-top:4px;">Transaksi = 1 Coin • Ekspor = 50 Coin</div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:16px;">
+            <h3 style="font-size:16px; margin-bottom:12px;">Pilih Paket Top-Up Coin &amp; Unlimited</h3>
+            <div id="coin-packages-grid" class="coin-pkg-grid"></div>
+          </div>
+
+          <div id="coin-active-order-card" class="card hidden" style="margin-bottom:16px; border:2px solid var(--primary);"></div>
+
+          <div class="card" style="overflow-x:auto;">
+            <h3 style="font-size:16px; margin-bottom:10px;">Riwayat Order Terakhir</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>Kode Order</th>
+                  <th>Paket</th>
+                  <th>Nominal</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="coin-orders-rows"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <nav id="mobile-nav" class="mobile-nav hidden">
+    <button class="btn btn-sm nav-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">Home</button>
+    <button class="btn btn-sm nav-btn" data-tab="pos" onclick="switchTab('pos')">POS</button>
+    <button class="btn btn-sm nav-btn" data-tab="products" onclick="switchTab('products')">Produk</button>
+    <button class="btn btn-sm nav-btn" data-tab="history" onclick="switchTab('history')">Riwayat</button>
+    <button class="btn btn-sm nav-btn" data-tab="coin" onclick="switchTab('coin')" style="color:var(--danger);">Coin</button>
+  </nav>
+
+  <!-- MODAL -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal()">
+    <div id="modal-content" class="modal-box"></div>
+  </div>
+
+  <script>
+    const COIN_CONFIG = {
+      serverCode: "SRV-CSH-2026-MAIN",
+      clientAccessKey: "CS-WEB-APK-2026-SIG",
+      supabaseUrl: "https://sougwmixswttcmhmpkru.supabase.co",
+      supabaseAnonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvdWd3bWl4c3d0dGNtaG1wa3J1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2MzE3NDQsImV4cCI6MjExMjIwNzc0NH0.VeNCIUmeKbXPFnsxAKqpMKjagnJKqlrkhDMKgnhQ1yM"
+    };
+
+    const FALLBACK_COIN_PACKAGES = [
+      { id: "pkg-300", name: "Paket 300 Coin", package_type: "COIN", coin_amount: 300, duration_months: 0, price_idr: 29000, description: "300 Coin Reguler aktif bulanan tanpa masa hangus" },
+      { id: "pkg-600", name: "Paket 600 Coin", package_type: "COIN", coin_amount: 600, duration_months: 0, price_idr: 49000, description: "600 Coin Reguler hemat untuk operasional rutin" },
+      { id: "pkg-1200", name: "Paket 1.200 Coin", package_type: "COIN", coin_amount: 1200, duration_months: 0, price_idr: 99000, description: "1.200 Coin Reguler kapasitas besar dan ekonomis" },
+      { id: "pkg-unl-1m", name: "Paket 1 Bulan Unlimited Coin", package_type: "UNLIMITED", coin_amount: 0, duration_months: 1, price_idr: 43000, description: "Transaksi & ekspor tanpa potong saldo selama 1 bulan" },
+      { id: "pkg-unl-3m", name: "Paket 3 Bulan Unlimited Coin", package_type: "UNLIMITED", coin_amount: 0, duration_months: 3, price_idr: 149000, description: "Transaksi & ekspor tanpa batas selama 3 bulan penuh" },
+      { id: "pkg-unl-1y", name: "Paket 1 Tahun Unlimited Coin", package_type: "NEGO", coin_amount: 0, duration_months: 12, price_idr: 0, description: "Nego langsung via WhatsApp Admin Server. Harga pasti lebih terjangkau dibanding langganan jangka pendek berulang." }
+    ];
+
+    class CoinServerConnector {
+      constructor(config) {
+        this.config = config;
+      }
+      static normalizePhone08(raw) {
+        const digits = String(raw || "").replace(/\D/g, "");
+        if (!digits) throw new Error("Nomor WhatsApp wajib diisi (format 08xxxxxxxxxx).");
+        let n = digits;
+        if (n.startsWith("62")) n = "0" + n.slice(2);
+        else if (n.startsWith("8")) n = "0" + n;
+        if (!n.startsWith("08") || n.length < 10 || n.length > 14) {
+          throw new Error("Nomor WhatsApp tidak valid. Gunakan format 08xxxxxxxxxx (10-14 digit).");
+        }
+        return n;
+      }
+      async rpc(fnName, payload) {
+        const res = await fetch(`${this.config.supabaseUrl}/rest/v1/rpc/${fnName}`, {
+          method: "POST",
+          headers: {
+            apikey: this.config.supabaseAnonKey,
+            Authorization: `Bearer ${this.config.supabaseAnonKey}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(payload)
+        });
+        const txt = await res.text();
+        let data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch { data = txt; }
+        if (!res.ok) {
+          const msg = (data && (data.message || data.hint || data.details)) || `HTTP ${res.status}`;
+          throw new Error(msg);
+        }
+        return data;
+      }
+      async getStatus(rawPhone) {
+        const phone = CoinServerConnector.normalizePhone08(rawPhone);
+        return this.rpc("rpc_client_get_status", { p_no_wa: phone, p_app_signature: this.config.clientAccessKey });
+      }
+      async getPackages() {
+        try {
+          const res = await fetch(`${this.config.supabaseUrl}/rest/v1/coin_packages?select=*&is_active=eq.true&order=sort_order.asc`, {
+            headers: {
+              apikey: this.config.supabaseAnonKey,
+              Authorization: `Bearer ${this.config.supabaseAnonKey}`
+            }
+          });
+          const data = await res.json();
+          return Array.isArray(data) && data.length ? data : FALLBACK_COIN_PACKAGES;
+        } catch {
+          return FALLBACK_COIN_PACKAGES;
+        }
+      }
+      async consumeTransaction(rawPhone, refCode = "") {
+        const phone = CoinServerConnector.normalizePhone08(rawPhone);
+        return this.rpc("rpc_client_consume_coins", {
+          p_no_wa: phone,
+          p_action_type: "TRANSAKSI",
+          p_ref_code: refCode,
+          p_app_signature: this.config.clientAccessKey
+        });
+      }
+      async consumeExport(rawPhone, refCode = "") {
+        const phone = CoinServerConnector.normalizePhone08(rawPhone);
+        return this.rpc("rpc_client_consume_coins", {
+          p_no_wa: phone,
+          p_action_type: "EKSPOR",
+          p_ref_code: refCode,
+          p_app_signature: this.config.clientAccessKey
+        });
+      }
+      async createOrder(rawPhone, packageId) {
+        const phone = CoinServerConnector.normalizePhone08(rawPhone);
+        return this.rpc("rpc_client_create_order", {
+          p_no_wa: phone,
+          p_package_id: packageId,
+          p_app_signature: this.config.clientAccessKey
+        });
+      }
+    }
+
+    const coinClient = new CoinServerConnector(COIN_CONFIG);
+
+    const STORAGE_KEYS = {
+      URL: "kasirku_web_supabase_url",
+      KEY: "kasirku_web_supabase_key",
+      SESSION: "kasirku_web_session",
+      COIN_WA: "kasirku_coin_wa_phone"
+    };
+
+    const state = {
+      url: localStorage.getItem(STORAGE_KEYS.URL) || "",
+      key: localStorage.getItem(STORAGE_KEYS.KEY) || "",
+      user: JSON.parse(localStorage.getItem(STORAGE_KEYS.SESSION) || "null"),
+      settings: { nama_warung: "Kasir KU", alamat: "", no_telepon: "", catatan_struk: "Terima kasih telah berbelanja!" },
+      products: [],
+      customers: [],
+      transactions: [],
+      cart: [],
+      selectedCategory: "Semua",
+      payMethod: "Tunai",
+      activeTab: "dashboard",
+      coinPhone: localStorage.getItem(STORAGE_KEYS.COIN_WA) || "",
+      coinStatus: null,
+      coinPackages: FALLBACK_COIN_PACKAGES,
+      coinActiveOrder: null,
+      coinBusy: false,
+      coinError: ""
+    };
+
+    const rupiah = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID");
+    const todayIso = () => new Date().toISOString().slice(0, 10);
+    const nowTime = () => new Date().toTimeString().slice(0, 5);
+
+    function esc(str) {
+      return String(str ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
+    }
+
+    function showAlert(targetId, msg, type = "info") {
+      const el = document.getElementById(targetId);
+      if (!el) return;
+      if (!msg) { el.innerHTML = ""; return; }
+      const cls = type === "error" ? "alert-error" : type === "success" ? "alert-success" : type === "warn" ? "alert-warn" : "alert-info";
+      el.innerHTML = `<div class="alert ${cls}">${esc(msg)}</div>`;
+    }
+
+    async function sbFetch(path, options = {}) {
+      const cleanUrl = state.url.replace(/\/+$/, "");
+      const headers = {
+        apikey: state.key,
+        Authorization: `Bearer ${state.key}`,
+        "Content-Type": "application/json",
+        ...(options.headers || {})
+      };
+      const res = await fetch(`${cleanUrl}/rest/v1/${path}`, { ...options, headers });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      if (!res.ok) {
+        const msg = (data && (data.message || data.hint || data.details)) || `HTTP ${res.status}`;
+        throw new Error(msg);
+      }
+      return data;
+    }
+
+    function routeViews() {
+      const vSetup = document.getElementById("view-setup");
+      const vLogin = document.getElementById("view-login");
+      const vApp = document.getElementById("view-app");
+      const mNav = document.getElementById("mobile-nav");
+      [vSetup, vLogin, vApp, mNav].forEach((e) => e.classList.add("hidden"));
+
+      if (!state.url || !state.key) {
+        vSetup.classList.remove("hidden");
+        return;
+      }
+      if (!state.user) {
+        vLogin.classList.remove("hidden");
+        loadStoreTitleForLogin();
+        return;
+      }
+      vApp.classList.remove("hidden");
+      mNav.classList.remove("hidden");
+      const coinInput = document.getElementById("coin-wa-input");
+      if (coinInput) coinInput.value = state.coinPhone || "";
+      syncAll(false);
+      refreshCoinStatus(false);
+    }
+
+    function handleSnippetPaste() {
+      const raw = document.getElementById("setup-snippet").value || "";
+      const urlMatch = raw.match(/https:\/\/[a-zA-Z0-9-]+\.supabase\.co/);
+      const jwtMatch = raw.match(/eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/);
+      const pubMatch = raw.match(/sb_publishable_[a-zA-Z0-9_-]+/);
+      if (urlMatch) document.getElementById("setup-url").value = urlMatch[0];
+      if (jwtMatch) document.getElementById("setup-key").value = jwtMatch[0];
+      else if (pubMatch) document.getElementById("setup-key").value = pubMatch[0];
+    }
+
+    async function connectSupabase() {
+      const url = document.getElementById("setup-url").value.trim().replace(/\/+$/, "");
+      const key = document.getElementById("setup-key").value.trim();
+      if (!url.startsWith("https://")) {
+        showAlert("setup-alert", "URL Supabase harus diawali https://", "error");
+        return;
+      }
+      if (!key || key.includes("service_role") || key.startsWith("sb_secret_")) {
+        showAlert("setup-alert", "Gunakan Anon / Publishable Key yang valid (bukan service_role/secret).", "error");
+        return;
+      }
+      const btn = document.getElementById("btn-setup-connect");
+      btn.disabled = true;
+      btn.textContent = "Menghubungkan...";
+      showAlert("setup-alert", "");
+      try {
+        state.url = url;
+        state.key = key;
+        await sbFetch("users?select=id&limit=1");
+        localStorage.setItem(STORAGE_KEYS.URL, url);
+        localStorage.setItem(STORAGE_KEYS.KEY, key);
+        routeViews();
+      } catch (err) {
+        state.url = "";
+        state.key = "";
+        showAlert("setup-alert", `Gagal terhubung ke Supabase: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Test & Hubungkan";
+      }
+    }
+
+    function disconnectDatabase() {
+      localStorage.removeItem(STORAGE_KEYS.URL);
+      localStorage.removeItem(STORAGE_KEYS.KEY);
+      localStorage.removeItem(STORAGE_KEYS.SESSION);
+      state.url = "";
+      state.key = "";
+      state.user = null;
+      routeViews();
+    }
+
+    async function loadStoreTitleForLogin() {
+      try {
+        const rows = await sbFetch("store_settings?select=nama_warung&limit=1");
+        if (Array.isArray(rows) && rows[0]?.nama_warung) {
+          document.getElementById("login-store-title").textContent = rows[0].nama_warung;
+        }
+      } catch (_) {}
+    }
+
+    async function handleLogin(ev) {
+      ev.preventDefault();
+      const username = document.getElementById("login-username").value.trim();
+      const password = document.getElementById("login-password").value;
+      const btn = document.getElementById("btn-login-submit");
+      btn.disabled = true;
+      btn.textContent = "Memverifikasi...";
+      showAlert("login-alert", "");
+      try {
+        const users = await sbFetch(
+          `users?select=id,nama,username,role,email&username=eq.${encodeURIComponent(username)}&password=eq.${encodeURIComponent(password)}&limit=1`
+        );
+        if (!Array.isArray(users) || users.length === 0) {
+          showAlert("login-alert", "Username atau kata sandi salah.", "error");
+          return;
+        }
+        state.user = users[0];
+        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+        routeViews();
+      } catch (err) {
+        showAlert("login-alert", `Gagal login: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Masuk Aplikasi";
+      }
+    }
+
+    function logout() {
+      state.user = null;
+      state.cart = [];
+      localStorage.removeItem(STORAGE_KEYS.SESSION);
+      routeViews();
+    }
+
+    async function syncAll(showFeedback) {
+      const statusEl = document.getElementById("sync-status-text");
+      statusEl.textContent = "Menyinkronkan data...";
+      try {
+        const [settingsRes, prodsRes, custsRes, trxRes] = await Promise.all([
+          sbFetch("store_settings?select=id,nama_warung,alamat,no_telepon,catatan_struk&limit=1"),
+          sbFetch("products?select=id,kode_barcode,nama_produk,kategori,harga_beli,harga_jual,stok,satuan,foto_url&order=nama_produk.asc"),
+          sbFetch("customers?select=id,nama,no_telepon,alamat,total_transaksi,total_belanja,total_hutang,loyalty_points&order=nama.asc"),
+          sbFetch("transactions?select=id_transaksi,tanggal,waktu,kasir,metode_pesanan,metode_bayar,total_harga,bayar,kembalian,status,detail_item_json,customer_id&order=tanggal.desc,waktu.desc&limit=250")
+        ]);
+        if (Array.isArray(settingsRes) && settingsRes[0]) state.settings = settingsRes[0];
+        state.products = Array.isArray(prodsRes) ? prodsRes : [];
+        state.customers = Array.isArray(custsRes) ? custsRes : [];
+        state.transactions = Array.isArray(trxRes) ? trxRes : [];
+
+        document.getElementById("sidebar-store-name").textContent = state.settings.nama_warung || "Kasir KU";
+        const displayUser = state.user?.nama?.trim() || state.user?.username || "-";
+        document.getElementById("sidebar-user-meta").textContent = `${displayUser} (${state.user?.role || ""})`;
+        statusEl.textContent = `Tersinkron ${nowTime()}`;
+        renderAll();
+        if (showFeedback) showAlert("app-toast", "Data berhasil disinkronkan dari Supabase.", "success");
+      } catch (err) {
+        statusEl.textContent = "Sinkron gagal";
+        showAlert("app-toast", `Gagal memuat data: ${err.message}`, "error");
+      }
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      ["dashboard", "pos", "products", "customers", "history", "coin"].forEach((t) => {
+        document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== tab);
+      });
+      document.querySelectorAll(".nav-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tab === tab);
+      });
+      const titles = {
+        dashboard: "Dashboard",
+        pos: "Transaksi (POS)",
+        products: "Manajemen Produk",
+        customers: "Pelanggan",
+        history: "Riwayat Penjualan",
+        coin: "Pusat Coin"
+      };
+      document.getElementById("topbar-title").textContent = titles[tab] || "Kasir KU";
+      if (tab === "coin" && (!state.coinPackages || !state.coinPackages.length)) {
+        refreshCoinStatus(false);
+      }
+    }
+
+    function renderAll() {
+      renderCoinSection();
+      renderDashboard();
+      renderPosCatalog();
+      renderCart();
+      renderProductsTable();
+      renderCustomersTable();
+      renderHistory();
+    }
+
+    function renderDashboard() {
+      const today = todayIso();
+      const todaySales = state.transactions.filter((t) => t.tanggal === today && t.status !== "Digabung");
+      const todayRevenue = todaySales.reduce((acc, t) => acc + Number(t.total_harga || 0), 0);
+      const totalDebt = state.customers.reduce((acc, c) => acc + Number(c.total_hutang || 0), 0);
+
+      document.getElementById("stat-today-revenue").textContent = rupiah(todayRevenue);
+      document.getElementById("stat-today-count").textContent = String(todaySales.length);
+      document.getElementById("stat-product-count").textContent = String(state.products.length);
+      document.getElementById("stat-debt-total").textContent = rupiah(totalDebt);
+
+      const recent = state.transactions.filter((t) => t.status !== "Digabung").slice(0, 5);
+      document.getElementById("dash-recent-rows").innerHTML = recent.length
+        ? recent.map((t) => {
+            const paid = t.status === "Selesai" || t.status === "Lunas";
+            return `<tr>
+              <td><strong>${esc(t.id_transaksi)}</strong></td>
+              <td>${esc(t.tanggal)} ${esc(t.waktu)}</td>
+              <td>${esc(t.kasir)}</td>
+              <td>${esc(t.metode_bayar)}</td>
+              <td><strong>${rupiah(t.total_harga)}</strong></td>
+              <td><span class="badge ${paid ? "badge-success" : "badge-danger"}">${paid ? "Lunas" : esc(t.status)}</span></td>
+            </tr>`;
+          }).join("")
+        : `<tr><td colspan="6" style="color:var(--muted);">Belum ada transaksi.</td></tr>`;
+    }
+
+    function renderPosCatalog() {
+      const cats = ["Semua", ...new Set(state.products.map((p) => p.kategori || "Umum").filter(Boolean))];
+      document.getElementById("pos-categories").innerHTML = cats.map((c) =>
+        `<button type="button" class="chip ${state.selectedCategory === c ? "active" : ""}" onclick="state.selectedCategory='${esc(c)}'; renderPosCatalog();">${esc(c)}</button>`
+      ).join("");
+
+      const q = (document.getElementById("pos-search").value || "").toLowerCase();
+      const list = state.products.filter((p) => {
+        const catOk = state.selectedCategory === "Semua" || (p.kategori || "Umum") === state.selectedCategory;
+        const qOk = !q || (p.nama_produk || "").toLowerCase().includes(q) || (p.kode_barcode || "").toLowerCase().includes(q);
+        return catOk && qOk;
+      });
+
+      document.getElementById("pos-catalog").innerHTML = list.length
+        ? list.map((p) => {
+            const unlim = Number(p.stok) < 0;
+            const stokLabel = unlim ? "Tak Terbatas" : `Stok: ${p.stok} ${esc(p.satuan || "pcs")}`;
+            const imgHtml = p.foto_url && p.foto_url.startsWith("http")
+              ? `<img class="product-thumb" src="${esc(p.foto_url)}" alt="${esc(p.nama_produk)}" />`
+              : `<div class="product-thumb">${esc((p.nama_produk || "P").slice(0, 2).toUpperCase())}</div>`;
+            return `<div class="product-card" onclick="addToCart('${esc(p.id)}')">
+              ${imgHtml}
+              <div style="font-weight:700; font-size:14px;">${esc(p.nama_produk)}</div>
+              <div style="color:var(--primary); font-weight:800; font-size:14px;">${rupiah(p.harga_jual)}</div>
+              <div style="color:var(--muted); font-size:12px;">${stokLabel}</div>
+            </div>`;
+          }).join("")
+        : `<div class="card" style="grid-column:1/-1; color:var(--muted);">Produk tidak ditemukan.</div>`;
+
+      const custSel = document.getElementById("pos-customer");
+      const currentVal = custSel.value;
+      custSel.innerHTML = `<option value="">Pelanggan Umum</option>` + state.customers.map((c) =>
+        `<option value="${esc(c.id)}">${esc(c.nama)} ${c.no_telepon ? `(${esc(c.no_telepon)})` : ""}</option>`
+      ).join("");
+      custSel.value = currentVal;
+    }
+
+    function addToCart(productId) {
+      const p = state.products.find((x) => x.id === productId);
+      if (!p) return;
+      const existing = state.cart.find((c) => c.productId === productId);
+      const currentQty = existing ? existing.qty : 0;
+      if (Number(p.stok) >= 0 && currentQty + 1 > Number(p.stok)) {
+        showAlert("app-toast", `Stok '${p.nama_produk}' tersisa ${p.stok}.`, "error");
+        return;
+      }
+      if (existing) existing.qty += 1;
+      else state.cart.push({
+        productId: p.id,
+        kodeBarcode: p.kode_barcode || "",
+        namaProduk: p.nama_produk,
+        hargaJual: Number(p.harga_jual || 0),
+        qty: 1,
+        satuan: p.satuan || "pcs"
+      });
+      renderCart();
+    }
+
+    function updateCartQty(productId, delta) {
+      const idx = state.cart.findIndex((c) => c.productId === productId);
+      if (idx < 0) return;
+      const next = state.cart[idx].qty + delta;
+      if (next <= 0) state.cart.splice(idx, 1);
+      else {
+        const p = state.products.find((x) => x.id === productId);
+        if (p && Number(p.stok) >= 0 && next > Number(p.stok)) {
+          showAlert("app-toast", `Stok maksimal ${p.stok}.`, "error");
+          return;
+        }
+        state.cart[idx].qty = next;
+      }
+      renderCart();
+    }
+
+    function setPayMethod(method) {
+      state.payMethod = method;
+      document.getElementById("pay-method-cash").className = `btn ${method === "Tunai" ? "btn-primary" : "btn-ghost"}`;
+      document.getElementById("pay-method-noncash").className = `btn ${method === "Non-Tunai" ? "btn-primary" : "btn-ghost"}`;
+      document.getElementById("pos-cash-box").classList.toggle("hidden", method !== "Tunai");
+      if (method === "Non-Tunai") setExactCash();
+      renderCartSummary();
+    }
+
+    function cartTotal() {
+      return state.cart.reduce((sum, item) => sum + item.hargaJual * item.qty, 0);
+    }
+
+    function setExactCash() {
+      document.getElementById("pos-paid-input").value = String(cartTotal());
+      renderCartSummary();
+    }
+
+    function renderCart() {
+      const el = document.getElementById("pos-cart-items");
+      el.innerHTML = state.cart.length
+        ? state.cart.map((c) => `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px; background:var(--bg); border-radius:8px;">
+            <div style="min-width:0; flex:1;">
+              <div style="font-weight:700; font-size:13px;">${esc(c.namaProduk)}</div>
+              <div style="font-size:12px; color:var(--muted);">${rupiah(c.hargaJual)} x ${c.qty} = <strong>${rupiah(c.hargaJual * c.qty)}</strong></div>
+            </div>
+            <div style="display:flex; align-items:center; gap:4px;">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="updateCartQty('${esc(c.productId)}', -1)">-</button>
+              <strong style="min-width:22px; text-align:center;">${c.qty}</strong>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="updateCartQty('${esc(c.productId)}', 1)">+</button>
+            </div>
+          </div>`).join("")
+        : `<div style="color:var(--muted); font-size:13px; padding:10px 0;">Keranjang masih kosong. Klik produk untuk menambah.</div>`;
+      renderCartSummary();
+    }
+
+    function renderCartSummary() {
+      const total = cartTotal();
+      const paid = state.payMethod === "Non-Tunai" ? total : Number(document.getElementById("pos-paid-input").value || 0);
+      const change = paid - total;
+      document.getElementById("pos-grand-total").textContent = rupiah(total);
+      const chEl = document.getElementById("pos-change-amount");
+      chEl.textContent = change < 0 ? `Kurang ${rupiah(Math.abs(change))}` : rupiah(change);
+      chEl.style.color = change < 0 ? "var(--danger)" : "var(--success)";
+    }
+
+    async function submitCheckout() {
+      if (state.coinBusy) return;
+      if (!state.cart.length) {
+        showAlert("app-toast", "Keranjang kosong.", "error");
+        return;
+      }
+      if (!state.coinPhone) {
+        showAlert("app-toast", "Konfirmasi nomor WhatsApp (08...) di Menu Pusat Coin sebelum melakukan transaksi.", "error");
+        switchTab("coin");
+        return;
+      }
+      const total = cartTotal();
+      const paid = state.payMethod === "Non-Tunai" ? total : Number(document.getElementById("pos-paid-input").value || 0);
+      if (paid < total) {
+        showAlert("app-toast", "Nominal bayar kurang dari total tagihan.", "error");
+        return;
+      }
+      const btn = document.getElementById("btn-pos-checkout");
+      state.coinBusy = true;
+      btn.disabled = true;
+      btn.textContent = "Memverifikasi Coin & Menyimpan...";
+      const customerId = document.getElementById("pos-customer").value || null;
+      const cust = state.customers.find((c) => c.id === customerId);
+      const trxId = `TRX-${Date.now()}`;
+      const kasirName = state.user?.nama?.trim() || state.user?.username || "Kasir Web";
+      const detailObj = {
+        items: state.cart.map((c) => ({
+          product_id: c.productId,
+          kode_barcode: c.kodeBarcode,
+          nama_produk: c.namaProduk,
+          harga_jual: c.hargaJual,
+          qty: c.qty,
+          satuan: c.satuan
+        })),
+        customer_name: cust ? cust.nama : "",
+        customer_phone: cust ? cust.no_telepon : ""
+      };
+      try {
+        await coinClient.consumeTransaction(state.coinPhone, trxId);
+
+        await sbFetch("transactions", {
+          method: "POST",
+          headers: { Prefer: "return=minimal" },
+          body: JSON.stringify({
+            id_transaksi: trxId,
+            tanggal: todayIso(),
+            waktu: nowTime(),
+            kasir: kasirName,
+            metode_pesanan: "Bayar Langsung",
+            metode_bayar: state.payMethod,
+            total_harga: total,
+            bayar: paid,
+            kembalian: Math.max(0, paid - total),
+            status: "Selesai",
+            detail_item_json: JSON.stringify(detailObj),
+            customer_id: customerId,
+            updated_at_ms: Date.now()
+          })
+        });
+
+        for (const item of state.cart) {
+          const prod = state.products.find((p) => p.id === item.productId);
+          if (prod && Number(prod.stok) >= 0) {
+            const newStock = Math.max(0, Number(prod.stok) - item.qty);
+            await sbFetch(`products?id=eq.${encodeURIComponent(prod.id)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ stok: newStock, updated_at_ms: Date.now() })
+            });
+          }
+        }
+
+        const savedTrx = {
+          id_transaksi: trxId,
+          tanggal: todayIso(),
+          waktu: nowTime(),
+          kasir: kasirName,
+          metode_bayar: state.payMethod,
+          total_harga: total,
+          bayar: paid,
+          kembalian: Math.max(0, paid - total),
+          items: [...state.cart]
+        };
+        state.cart = [];
+        document.getElementById("pos-paid-input").value = "0";
+        await syncAll(false);
+        await refreshCoinStatus(false);
+        openReceiptModal(savedTrx);
+      } catch (err) {
+        showAlert("app-toast", `Transaksi dibatalkan / gagal: ${err.message}`, "error");
+      } finally {
+        state.coinBusy = false;
+        btn.disabled = false;
+        btn.textContent = "Bayar & Simpan Transaksi";
+      }
+    }
+
+    function openReceiptModal(trx) {
+      const itemsHtml = (trx.items || []).map((i) => `
+        <div style="display:flex; justify-content:space-between; font-size:13px;">
+          <span>${i.qty}x ${esc(i.namaProduk)}</span>
+          <strong>${rupiah(i.hargaJual * i.qty)}</strong>
+        </div>`).join("");
+      openModal(`
+        <h3 style="text-align:center; margin-bottom:4px;">${esc(state.settings.nama_warung || "Kasir KU")}</h3>
+        <p style="text-align:center; font-size:12px; color:var(--muted); margin-bottom:12px;">${esc(state.settings.alamat || "")}</p>
+        <hr style="border:none; border-top:1px dashed var(--border); margin:8px 0;" />
+        <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+          Nota: <strong>${esc(trx.id_transaksi)}</strong><br/>
+          Tanggal: ${esc(trx.tanggal)} ${esc(trx.waktu)} • Kasir: ${esc(trx.kasir)}
+        </div>
+        <div style="display:flex; flex-direction:column; gap:4px; margin-bottom:10px;">${itemsHtml}</div>
+        <hr style="border:none; border-top:1px dashed var(--border); margin:8px 0;" />
+        <div style="display:flex; justify-content:space-between;"><span>Total</span><strong>${rupiah(trx.total_harga)}</strong></div>
+        <div style="display:flex; justify-content:space-between; font-size:13px;"><span>Bayar (${esc(trx.metode_bayar)})</span><span>${rupiah(trx.bayar)}</span></div>
+        <div style="display:flex; justify-content:space-between; font-size:13px;"><span>Kembalian</span><strong>${rupiah(trx.kembalian)}</strong></div>
+        <hr style="border:none; border-top:1px dashed var(--border); margin:10px 0;" />
+        <p style="text-align:center; font-size:11px; color:var(--muted);">Aplikasi Kasir KU, Minat?<br/>WA: 0856-9277-7761</p>
+        <button class="btn btn-primary" style="width:100%; margin-top:14px;" onclick="closeModal()">Tutup Struk</button>
+      `);
+    }
+
+    function renderProductsTable() {
+      const q = (document.getElementById("prod-search").value || "").toLowerCase();
+      const rows = state.products.filter((p) => !q || (p.nama_produk || "").toLowerCase().includes(q) || (p.kode_barcode || "").toLowerCase().includes(q));
+      document.getElementById("prod-table-rows").innerHTML = rows.length
+        ? rows.map((p) => `<tr>
+            <td><strong>${esc(p.nama_produk)}</strong><br/><span style="font-size:12px; color:var(--muted);">${esc(p.kode_barcode)}</span></td>
+            <td>${esc(p.kategori)}</td>
+            <td><strong>${rupiah(p.harga_jual)}</strong></td>
+            <td>${Number(p.stok) < 0 ? "Tak Terbatas" : `${p.stok} ${esc(p.satuan || "pcs")}`}</td>
+            <td><button class="btn btn-outline btn-sm" onclick="openProductModal('${esc(p.id)}')">Edit</button></td>
+          </tr>`).join("")
+        : `<tr><td colspan="5" style="color:var(--muted);">Belum ada produk.</td></tr>`;
+    }
+
+    function openProductModal(id = null) {
+      const p = id ? state.products.find((x) => x.id === id) : null;
+      openModal(`
+        <h3 style="margin-bottom:12px;">${p ? "Edit Produk" : "Tambah Produk"}</h3>
+        <form onsubmit="saveProduct(event, '${esc(id || "")}')">
+          <div class="field"><label>Nama Produk</label><input id="m-prod-name" class="input" required value="${esc(p?.nama_produk || "")}" /></div>
+          <div class="field"><label>Kategori</label><input id="m-prod-cat" class="input" value="${esc(p?.kategori || "Umum")}" /></div>
+          <div class="field"><label>Barcode</label><input id="m-prod-bar" class="input" value="${esc(p?.kode_barcode || String(Date.now()).slice(-12))}" /></div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div class="field"><label>Harga Beli</label><input id="m-prod-buy" type="number" class="input" value="${p ? Number(p.harga_beli || 0) : 0}" /></div>
+            <div class="field"><label>Harga Jual</label><input id="m-prod-sell" type="number" class="input" required value="${p ? Number(p.harga_jual || 0) : 0}" /></div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div class="field"><label>Stok (-1 = Tak Terbatas)</label><input id="m-prod-stock" type="number" class="input" value="${p ? Number(p.stok || 0) : 10}" /></div>
+            <div class="field"><label>Satuan</label><input id="m-prod-unit" class="input" value="${esc(p?.satuan || "pcs")}" /></div>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal()">Batal</button>
+            <button type="submit" class="btn btn-primary" style="flex:1;">Simpan</button>
+          </div>
+        </form>
+      `);
+    }
+
+    async function saveProduct(ev, existingId) {
+      ev.preventDefault();
+      const body = {
+        id: existingId || `PRD-${Date.now()}`,
+        nama_produk: document.getElementById("m-prod-name").value.trim(),
+        kategori: document.getElementById("m-prod-cat").value.trim() || "Umum",
+        kode_barcode: document.getElementById("m-prod-bar").value.trim(),
+        harga_beli: Number(document.getElementById("m-prod-buy").value || 0),
+        harga_jual: Number(document.getElementById("m-prod-sell").value || 0),
+        stok: Number(document.getElementById("m-prod-stock").value || 0),
+        satuan: document.getElementById("m-prod-unit").value.trim() || "pcs",
+        updated_at_ms: Date.now()
+      };
+      try {
+        await sbFetch("products", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(body)
+        });
+        closeModal();
+        await syncAll(false);
+        showAlert("app-toast", `Produk '${body.nama_produk}' tersimpan.`, "success");
+      } catch (err) {
+        alert("Gagal menyimpan produk: " + err.message);
+      }
+    }
+
+    function renderCustomersTable() {
+      const q = (document.getElementById("cust-search").value || "").toLowerCase();
+      const rows = state.customers.filter((c) => !q || (c.nama || "").toLowerCase().includes(q) || (c.no_telepon || "").toLowerCase().includes(q));
+      document.getElementById("cust-table-rows").innerHTML = rows.length
+        ? rows.map((c) => `<tr>
+            <td><strong>${esc(c.nama)}</strong></td>
+            <td>${esc(c.no_telepon || "-")}</td>
+            <td>${Number(c.total_transaksi || 0)}x</td>
+            <td>${rupiah(c.total_belanja)}</td>
+            <td><span class="badge badge-primary">${Number(c.loyalty_points || 0)} pts</span></td>
+            <td style="color:${Number(c.total_hutang || 0) > 0 ? "var(--danger)" : "var(--muted)"}; font-weight:700;">${rupiah(c.total_hutang)}</td>
+          </tr>`).join("")
+        : `<tr><td colspan="6" style="color:var(--muted);">Belum ada pelanggan.</td></tr>`;
+    }
+
+    function openCustomerModal() {
+      openModal(`
+        <h3 style="margin-bottom:12px;">Tambah Pelanggan</h3>
+        <form onsubmit="saveCustomer(event)">
+          <div class="field"><label>Nama Pelanggan</label><input id="m-cust-name" class="input" required /></div>
+          <div class="field"><label>No. Telepon / WA</label><input id="m-cust-phone" class="input" /></div>
+          <div class="field"><label>Alamat</label><input id="m-cust-addr" class="input" /></div>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal()">Batal</button>
+            <button type="submit" class="btn btn-primary" style="flex:1;">Simpan</button>
+          </div>
+        </form>
+      `);
+    }
+
+    async function saveCustomer(ev) {
+      ev.preventDefault();
+      const body = {
+        id: `CST-${Date.now()}`,
+        nama: document.getElementById("m-cust-name").value.trim(),
+        no_telepon: document.getElementById("m-cust-phone").value.trim(),
+        alamat: document.getElementById("m-cust-addr").value.trim(),
+        updated_at_ms: Date.now()
+      };
+      try {
+        await sbFetch("customers", {
+          method: "POST",
+          headers: { Prefer: "return=minimal" },
+          body: JSON.stringify(body)
+        });
+        closeModal();
+        await syncAll(false);
+        showAlert("app-toast", `Pelanggan '${body.nama}' ditambahkan.`, "success");
+      } catch (err) {
+        alert("Gagal menyimpan pelanggan: " + err.message);
+      }
+    }
+
+    function parseTrxItems(detailJson) {
+      try {
+        const parsed = JSON.parse(detailJson || "{}");
+        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed.items)) return parsed.items;
+      } catch (_) {}
+      return [];
+    }
+
+    function resetHistoryFilters() {
+      document.getElementById("hist-start").value = "";
+      document.getElementById("hist-end").value = "";
+      document.getElementById("hist-status").value = "ALL";
+      renderHistory();
+    }
+
+    function renderHistory() {
+      const start = document.getElementById("hist-start").value;
+      const end = document.getElementById("hist-end").value;
+      const st = document.getElementById("hist-status").value;
+
+      const list = state.transactions.filter((t) => {
+        if (t.status === "Digabung") return false;
+        const paid = t.status === "Selesai" || t.status === "Lunas";
+        if (st === "PAID" && !paid) return false;
+        if (st === "UNPAID" && paid) return false;
+        if (start && t.tanggal < start) return false;
+        if (end && t.tanggal > end) return false;
+        return true;
+      });
+
+      let omzet = 0, qty = 0, totalPaid = 0;
+      list.forEach((t) => {
+        omzet += Number(t.total_harga || 0);
+        const paid = t.status === "Selesai" || t.status === "Lunas";
+        totalPaid += paid ? Number(t.total_harga || 0) : Math.min(Number(t.bayar || 0), Number(t.total_harga || 0));
+        qty += parseTrxItems(t.detail_item_json).reduce((s, i) => s + Number(i.qty || 0), 0);
+      });
+
+      document.getElementById("hist-sum-count").textContent = String(list.length);
+      document.getElementById("hist-sum-omzet").textContent = rupiah(omzet);
+      document.getElementById("hist-sum-qty").textContent = `${qty} item`;
+      document.getElementById("hist-sum-paid").textContent = rupiah(totalPaid);
+
+      document.getElementById("hist-table-rows").innerHTML = list.length
+        ? list.map((t) => {
+            const paid = t.status === "Selesai" || t.status === "Lunas";
+            return `<tr style="cursor:pointer;" onclick='openHistoryReceipt("${esc(t.id_transaksi)}")'>
+              <td><strong>${esc(t.id_transaksi)}</strong></td>
+              <td>${esc(t.tanggal)} ${esc(t.waktu)}</td>
+              <td>${esc(t.kasir)}</td>
+              <td>${esc(t.metode_bayar)}</td>
+              <td><strong>${rupiah(t.total_harga)}</strong></td>
+              <td><span class="badge ${paid ? "badge-success" : "badge-danger"}">${paid ? "Lunas" : esc(t.status)}</span></td>
+            </tr>`;
+          }).join("")
+        : `<tr><td colspan="6" style="color:var(--muted);">Tidak ada transaksi pada filter ini.</td></tr>`;
+    }
+
+    function openHistoryReceipt(trxId) {
+      const t = state.transactions.find((x) => x.id_transaksi === trxId);
+      if (!t) return;
+      const items = parseTrxItems(t.detail_item_json).map((i) => ({
+        namaProduk: i.nama_produk || i.namaProduk || "-",
+        hargaJual: Number(i.harga_jual ?? i.hargaJual ?? 0),
+        qty: Number(i.qty || 0)
+      }));
+      openReceiptModal({ ...t, items });
+    }
+
+    function openModal(html) {
+      document.getElementById("modal-content").innerHTML = html;
+      document.getElementById("modal-backdrop").classList.remove("hidden");
+    }
+
+    function closeModal() {
+      document.getElementById("modal-backdrop").classList.add("hidden");
+    }
+
+    async function saveCoinPhone(ev) {
+      ev.preventDefault();
+      if (state.coinBusy) return;
+      const raw = document.getElementById("coin-wa-input").value;
+      try {
+        const normalized = CoinServerConnector.normalizePhone08(raw);
+        state.coinPhone = normalized;
+        localStorage.setItem(STORAGE_KEYS.COIN_WA, normalized);
+        document.getElementById("coin-wa-input").value = normalized;
+        showAlert("coin-center-alert", "");
+        await refreshCoinStatus(true);
+      } catch (err) {
+        showAlert("coin-center-alert", err.message, "error");
+      }
+    }
+
+    async function refreshCoinStatus(showFeedback = false) {
+      if (state.coinBusy) return;
+      const btnDash = document.getElementById("btn-coin-refresh");
+      const btnCenter = document.getElementById("btn-coin-refresh-center");
+      if (!state.coinPhone) {
+        state.coinStatus = null;
+        renderCoinSection();
+        return;
+      }
+      state.coinBusy = true;
+      if (btnDash) { btnDash.disabled = true; btnDash.textContent = "Memuat..."; }
+      if (btnCenter) { btnCenter.disabled = true; btnCenter.textContent = "Memuat..."; }
+      try {
+        const [statusRes, pkgRes] = await Promise.all([
+          coinClient.getStatus(state.coinPhone),
+          coinClient.getPackages()
+        ]);
+        state.coinStatus = statusRes;
+        state.coinPackages = Array.isArray(pkgRes) && pkgRes.length ? pkgRes : FALLBACK_COIN_PACKAGES;
+        state.coinError = "";
+        if (showFeedback) {
+          showAlert("coin-center-alert", "Status Coin berhasil diperbarui dari server.", "success");
+        }
+      } catch (err) {
+        state.coinError = err.message || "Gagal terhubung ke Coin Server.";
+        if (showFeedback) {
+          showAlert("coin-center-alert", state.coinError, "error");
+        }
+      } finally {
+        state.coinBusy = false;
+        if (btnDash) { btnDash.disabled = false; btnDash.textContent = "Segarkan"; }
+        if (btnCenter) { btnCenter.disabled = false; btnCenter.textContent = "Segarkan Status"; }
+        renderCoinSection();
+      }
+    }
+
+    function renderQrSvgMarkup(payload) {
+      const text = String(payload || "KASIRKU-ORDER");
+      const size = 21;
+      let hash = 2166136261;
+      for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      const isFinder = (r, c) =>
+        (r < 7 && c < 7) || (r < 7 && c >= size - 7) || (r >= size - 7 && c < 7);
+      const finderCell = (r, c) => {
+        const lr = r >= size - 7 ? r - (size - 7) : r;
+        const lc = c >= size - 7 ? c - (size - 7) : c;
+        return lr === 0 || lr === 6 || lc === 0 || lc === 6 || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4);
+      };
+      let rects = "";
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          let dark = false;
+          if (isFinder(r, c)) dark = finderCell(r, c);
+          else {
+            const idx = r * size + c;
+            const ch = text.charCodeAt(idx % text.length);
+            dark = ((hash ^ (ch * (idx + 7))) & 1) === 1;
+          }
+          if (dark) rects += `<rect x="${c * 6}" y="${r * 6}" width="6" height="6" fill="#0f172a"/>`;
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size * 6} ${size * 6}" width="150" height="150" style="background:#fff; padding:8px; border:1px solid var(--border); border-radius:10px;">${rects}</svg>`;
+    }
+
+    function openAdminWaForOrder(orderCode, pkgName, amountIdr) {
+      const payInfo = state.coinStatus?.payment_info || {};
+      const rawAdmin = payInfo.admin_wa || "081234567890";
+      const waDigits = rawAdmin.replace(/\D/g, "");
+      const waIntl = waDigits.startsWith("0") ? "62" + waDigits.slice(1) : waDigits;
+      const msg = orderCode
+        ? `Halo Admin Coin Server (${COIN_CONFIG.serverCode}), saya ingin mengirim bukti transfer untuk Order *${orderCode}* (${pkgName} - ${rupiah(amountIdr)}) dari No WA Client: *${state.coinPhone}*.`
+        : `Halo Admin Coin Server (${COIN_CONFIG.serverCode}), saya tertarik berlangganan *${pkgName}* untuk No WA Client: *${state.coinPhone || "-"}*. Mohon info harga terbaiknya.`;
+      window.open(`https://wa.me/${waIntl}?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
+    }
+
+    async function createCoinOrder(packageId) {
+      if (state.coinBusy) return;
+      if (!state.coinPhone) {
+        showAlert("coin-center-alert", "Masukkan dan simpan nomor WhatsApp (08...) terlebih dahulu.", "error");
+        return;
+      }
+      state.coinBusy = true;
+      renderCoinSection();
+      try {
+        const res = await coinClient.createOrder(state.coinPhone, packageId);
+        const order = res.order || res;
+        state.coinActiveOrder = order;
+        showAlert("coin-center-alert", `Order ${order.order_code || ""} berhasil dibuat. Silakan selesaikan pembayaran.`, "success");
+        await refreshCoinStatus(false);
+      } catch (err) {
+        showAlert("coin-center-alert", `Gagal membuat order: ${err.message}`, "error");
+      } finally {
+        state.coinBusy = false;
+        renderCoinSection();
+      }
+    }
+
+    async function exportHistoryCsvWithCoins() {
+      if (state.coinBusy) return;
+      if (!state.coinPhone) {
+        showAlert("app-toast", "Konfirmasi nomor WhatsApp (08...) di Menu Pusat Coin sebelum ekspor.", "error");
+        switchTab("coin");
+        return;
+      }
+      const btn = document.getElementById("btn-export-history-csv");
+      state.coinBusy = true;
+      if (btn) { btn.disabled = true; btn.textContent = "Memproses Ekspor..."; }
+      try {
+        await coinClient.consumeExport(state.coinPhone, `EXP-HIST-${Date.now()}`);
+        const rows = [["Nota", "Tanggal", "Waktu", "Kasir", "Metode", "Total", "Status"]];
+        state.transactions.filter((t) => t.status !== "Digabung").forEach((t) => {
+          rows.push([t.id_transaksi, t.tanggal, t.waktu, t.kasir, t.metode_bayar, String(t.total_harga || 0), t.status]);
+        });
+        const csv = "\uFEFF" + rows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `Riwayat_Penjualan_KasirKU_${todayIso()}.csv`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        await refreshCoinStatus(false);
+        showAlert("app-toast", "Ekspor CSV berhasil diunduh.", "success");
+      } catch (err) {
+        showAlert("app-toast", `Ekspor dibatalkan / gagal: ${err.message}`, "error");
+      } finally {
+        state.coinBusy = false;
+        if (btn) { btn.disabled = false; btn.textContent = "Ekspor CSV (50 Coin)"; }
+      }
+    }
+
+    function renderCoinSection() {
+      const c = state.coinStatus?.client || null;
+      const payInfo = state.coinStatus?.payment_info || { admin_wa: "081234567890", bank_name: "BCA", bank_account_no: "1234567890", bank_account_name: "PT Coin Server Nusantara" };
+      const freeCoins = c ? Number(c.coin_free || 0) : 0;
+      const regCoins = c ? Number(c.coin_reguler || 0) : 0;
+      const cadCoins = c ? Number(c.coin_cadangan || 0) : 0;
+      const totalCoins = c ? Number(c.total_coins ?? freeCoins + regCoins + cadCoins) : 0;
+      const isUnlimited = Boolean(c?.is_unlimited);
+      const isLow = Boolean(c && !isUnlimited && (c.low_coin_warning || totalCoins <= 15));
+      const isBlocked = Boolean(c && !isUnlimited && (c.is_blocked_next_day || c.stop_next_day || totalCoins <= 0));
+
+      const headlineEl = document.getElementById("coin-hero-headline");
+      const phoneEl = document.getElementById("coin-hero-phone");
+      if (headlineEl) {
+        headlineEl.textContent = !state.coinPhone
+          ? "Konfirmasi Nomor WA (08...)"
+          : isUnlimited
+            ? "Unlimited Coin Aktif"
+            : `${totalCoins.toLocaleString("id-ID")} Total Coin Tersedia`;
+      }
+      if (phoneEl) {
+        phoneEl.textContent = state.coinPhone
+          ? `No. WA Client: ${state.coinPhone}${c?.free_reset_month ? ` • Periode ${c.free_reset_month}` : ""}`
+          : "Klik Menu Pusat Coin untuk memasukkan nomor WhatsApp 08...";
+      }
+
+      const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      setText("coin-free-val", c ? String(freeCoins) : "-");
+      setText("coin-reguler-val", c ? String(regCoins) : "-");
+      setText("coin-cadangan-val", c ? String(cadCoins) : "-");
+      setText("coin-unlimited-val", isUnlimited ? "UNLIMITED" : "Reguler");
+      setText("coin-unlimited-sub", isUnlimited && c?.unlimited_until ? `Aktif s/d ${c.unlimited_until}` : "1 Trx = 1 Coin • Ekspor = 50");
+      setText("pc-free-val", String(freeCoins));
+      setText("pc-reguler-val", String(regCoins));
+      setText("pc-cadangan-val", String(cadCoins));
+      setText("pc-unlimited-val", isUnlimited ? "AKTIF" : "Tidak Aktif");
+      setText("pc-unlimited-note", isUnlimited && c?.unlimited_until ? `Berlaku sampai ${c.unlimited_until}` : "1 Transaksi = 1 Coin • 1 Ekspor = 50 Coin");
+
+      const heroAlerts = document.getElementById("coin-hero-alerts");
+      if (heroAlerts) {
+        let html = "";
+        if (!state.coinPhone) {
+          html += `<div class="alert alert-warn" style="margin-bottom:0;">Masukkan nomor WhatsApp (08...) di <strong>Pusat Coin</strong> agar saldo &amp; transaksi terhubung ke Coin Server.</div>`;
+        } else if (state.coinError) {
+          html += `<div class="alert alert-error" style="margin-bottom:0;">${esc(state.coinError)}</div>`;
+        } else if (isBlocked) {
+          html += `<div class="alert alert-error" style="margin-bottom:0;">Coin habis — transaksi hari berikutnya diblokir sampai saldo diisi ulang di Menu Pusat Coin.</div>`;
+        } else if (isLow) {
+          html += `<div class="alert alert-warn" style="margin-bottom:0;">Peringatan: Sisa Coin Anda menipis (${totalCoins} coin &le; 15). Segera top-up di Pusat Coin!</div>`;
+        }
+        heroAlerts.innerHTML = html;
+      }
+
+      const pkgGrid = document.getElementById("coin-packages-grid");
+      if (pkgGrid) {
+        pkgGrid.innerHTML = (state.coinPackages || FALLBACK_COIN_PACKAGES).map((pkg) => {
+          const isNego = pkg.package_type === "NEGO" || pkg.id === "pkg-unl-1y";
+          const badge = pkg.package_type === "UNLIMITED" ? "UNLIMITED" : isNego ? "NEGO ADMIN" : `${pkg.coin_amount} COIN`;
+          const priceLabel = isNego ? "Nego via WA Admin (Lebih Terjangkau)" : rupiah(pkg.price_idr);
+          const btnHtml = isNego
+            ? `<button type="button" class="btn btn-danger" onclick='openAdminWaForOrder("", ${JSON.stringify(pkg.name)}, 0)'>Chat Admin WA</button>`
+            : `<button type="button" class="btn btn-primary" ${state.coinBusy ? "disabled" : ""} onclick='createCoinOrder(${JSON.stringify(pkg.id)})'>${state.coinBusy ? "Memproses..." : "Buat Order"}</button>`;
+          return `<div class="coin-pkg-card ${isNego ? "featured" : ""}">
+            <div>
+              <span class="badge ${isNego ? "badge-danger" : "badge-primary"}">${esc(badge)}</span>
+              <h4 style="margin-top:8px; font-size:15px;">${esc(pkg.name)}</h4>
+              <p style="font-size:12px; color:var(--muted); margin-top:4px;">${esc(pkg.description || "")}</p>
+            </div>
+            <div>
+              <div style="font-weight:800; font-size:17px; color:${isNego ? "var(--danger)" : "var(--primary)"}; margin-bottom:8px;">${esc(priceLabel)}</div>
+              ${btnHtml}
+            </div>
+          </div>`;
+        }).join("");
+      }
+
+      const activeCard = document.getElementById("coin-active-order-card");
+      if (activeCard) {
+        const ord = state.coinActiveOrder;
+        if (!ord || !ord.order_code) {
+          activeCard.classList.add("hidden");
+        } else {
+          activeCard.classList.remove("hidden");
+          const qrSrc = ord.qr_code_url || payInfo.qr_code_url || "";
+          const qrPayload = ord.qr_payload || `${ord.order_code}|${state.coinPhone}|${ord.amount_idr || 0}`;
+          const qrVisual = qrSrc
+            ? `<img src="${esc(qrSrc)}" alt="QR Pembayaran" style="width:150px; height:150px; object-fit:contain; border-radius:10px; border:1px solid var(--border);" />`
+            : renderQrSvgMarkup(qrPayload);
+          activeCard.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+              <div>
+                <span class="badge badge-primary">ORDER AKTIF</span>
+                <h3 style="font-size:18px; margin-top:4px;">${esc(ord.order_code)}</h3>
+              </div>
+              <strong style="font-size:18px; color:var(--danger);">${rupiah(ord.amount_idr)}</strong>
+            </div>
+            <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
+              <div>${qrVisual}</div>
+              <div style="flex:1; min-width:220px; font-size:13px;">
+                <p><strong>Paket:</strong> ${esc(ord.package_name || ord.package_id)}</p>
+                <p><strong>Transfer Bank:</strong> ${esc(payInfo.bank_name || "BCA")} • ${esc(payInfo.bank_account_no || "-")}</p>
+                <p><strong>Atas Nama:</strong> ${esc(payInfo.bank_account_name || "-")}</p>
+                <p style="margin-top:6px; color:var(--muted);">Scan QR atau transfer sesuai nominal, lalu kirim bukti transfer ke WhatsApp Admin.</p>
+                <button type="button" class="btn btn-danger" style="margin-top:10px;" onclick='openAdminWaForOrder(${JSON.stringify(ord.order_code)}, ${JSON.stringify(ord.package_name || ord.package_id)}, ${Number(ord.amount_idr || 0)})'>Kirim Bukti Transfer via WhatsApp</button>
+              </div>
+            </div>`;
+        }
+      }
+
+      const ordBody = document.getElementById("coin-orders-rows");
+      if (ordBody) {
+        const list = state.coinStatus?.recent_orders || [];
+        ordBody.innerHTML = list.length
+          ? list.map((o) => `<tr>
+              <td><strong>${esc(o.order_code || o.id)}</strong></td>
+              <td>${esc(o.package_name || o.package_id)}</td>
+              <td>${rupiah(o.amount_idr ?? o.price_idr ?? 0)}</td>
+              <td><span class="badge badge-primary">${esc(o.status || "PENDING")}</span></td>
+            </tr>`).join("")
+          : `<tr><td colspan="4" style="color:var(--muted);">Belum ada riwayat order Coin.</td></tr>`;
+      }
+    }
+
+    routeViews();
+  </script>
+</body>
+</html>

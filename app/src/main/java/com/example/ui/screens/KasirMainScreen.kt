@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
@@ -119,7 +120,8 @@ private enum class KasirPage(val label: String, val shortLabel: String = label) 
     GUDANG("Gudang"),
     PELANGGAN("Pelanggan"),
     RETUR("Retur Penjualan", "Retur"),
-    GENERATE_BARCODE("Generate Barcode / QR")
+    GENERATE_BARCODE("Generate Barcode / QR"),
+    PUSAT_COIN("Pusat Coin", "Coin")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -137,6 +139,7 @@ fun KasirMainScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val profileSetupCompleted by viewModel.profileSetupCompleted.collectAsStateWithLifecycle()
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
+    val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -210,7 +213,8 @@ fun KasirMainScreen(
                     Triple(KasirPage.GUDANG, Icons.Default.LocalShipping, "kasir_drawer_gudang"),
                     Triple(KasirPage.PELANGGAN, Icons.Default.People, "kasir_drawer_pelanggan"),
                     Triple(KasirPage.RETUR, Icons.Default.AssignmentReturn, "kasir_drawer_retur"),
-                    Triple(KasirPage.GENERATE_BARCODE, Icons.Default.QrCode2, "kasir_drawer_generate_barcode")
+                    Triple(KasirPage.GENERATE_BARCODE, Icons.Default.QrCode2, "kasir_drawer_generate_barcode"),
+                    Triple(KasirPage.PUSAT_COIN, Icons.Default.MonetizationOn, "kasir_drawer_pusat_coin")
                 )
 
                 drawerItems.forEach { (page, icon, tag) ->
@@ -325,7 +329,7 @@ fun KasirMainScreen(
                         }
                     },
                     actions = {
-                        if (!session.isDemoMode) {
+                        if (session.isCloudDatabase) {
                             SyncStatusPill(
                                 syncStatus = syncStatus,
                                 pendingCount = pendingSyncCount,
@@ -422,7 +426,7 @@ fun KasirMainScreen(
                                 Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Mode Demo Full Akses • Data terhapus saat keluar aplikasi",
+                                    text = "Mode Demo (Data Tidak Disimpan) • Terhapus saat keluar",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = SlateTextPrimary
@@ -440,7 +444,9 @@ fun KasirMainScreen(
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
-                    isDemoMode = session.isDemoMode
+                    isDemoMode = session.isDemoMode,
+                    isLocalLimitedMode = session.isLocalLimitedMode,
+                    localDailyUsed = localDailyUsed
                 )
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.65f))
                 AnimatedContent(
@@ -482,6 +488,7 @@ fun KasirMainScreen(
                             KasirPage.PELANGGAN -> CustomerManagementScreen(viewModel = viewModel)
                             KasirPage.RETUR -> SalesReturnScreen(viewModel = viewModel)
                             KasirPage.GENERATE_BARCODE -> BarcodeGeneratorScreen(viewModel = viewModel)
+                            KasirPage.PUSAT_COIN -> PusatCoinScreen(viewModel = viewModel)
                         }
                     }
                 }

@@ -45,10 +45,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun SplashScreen(
     onResolveDestination: suspend () -> StartupDestination,
-    onNavigateToWelcomeRole: () -> Unit,
+    onNavigateToModeSelect: () -> Unit,
     onNavigateToSetup: () -> Unit,
-    onNavigateToOwnerKeySetup: () -> Unit,
-    onNavigateToKasirSetup: () -> Unit,
     onNavigateToLogin: () -> Unit,
     onNavigateToOwnerMain: () -> Unit,
     onNavigateToKasirMain: () -> Unit
@@ -62,10 +60,8 @@ fun SplashScreen(
         scale.animateTo(1f, animationSpec = tween(600, easing = FastOutSlowInEasing))
         delay(900)
         when (latestResolver()) {
-            StartupDestination.WELCOME_ROLE -> onNavigateToWelcomeRole()
+            StartupDestination.MODE_SELECT -> onNavigateToModeSelect()
             StartupDestination.SETUP -> onNavigateToSetup()
-            StartupDestination.OWNER_KEY_SETUP -> onNavigateToOwnerKeySetup()
-            StartupDestination.KASIR_SETUP -> onNavigateToKasirSetup()
             StartupDestination.LOGIN -> onNavigateToLogin()
             StartupDestination.OWNER_MAIN -> onNavigateToOwnerMain()
             StartupDestination.KASIR_MAIN -> onNavigateToKasirMain()

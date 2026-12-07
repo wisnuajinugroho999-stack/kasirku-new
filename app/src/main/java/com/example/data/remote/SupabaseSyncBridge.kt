@@ -39,6 +39,24 @@ data class SyncBridgeResult(
  */
 object SupabaseSyncBridge {
 
+    private const val FULL_RECONCILE_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    private const val CLOCK_SKEW_BUFFER_MS = 5_000L
+
+    private const val COLS_USERS = "id,nama,username,password,role,email,foto_url"
+    private const val COLS_CUSTOMERS = "id,nama,no_telepon,alamat,catatan,total_transaksi,total_belanja,total_hutang,loyalty_points,credit_balance,tier_override,updated_at_ms"
+    private const val COLS_PRODUCTS = "id,kode_barcode,nama_produk,kategori,harga_beli,harga_jual,stok,satuan,foto_url,expired_date,updated_at_ms"
+    private const val COLS_TRANSACTIONS = "id_transaksi,tanggal,waktu,kasir,metode_pesanan,metode_bayar,total_harga,bayar,kembalian,status,detail_item_json,customer_id,updated_at_ms"
+    private const val COLS_CASH_FLOWS = "id_kas,tanggal,waktu,jenis_transaksi,metode,nominal,keterangan,input_oleh"
+    private const val COLS_STORE_SETTINGS = "id,nama_warung,alamat,no_telepon,catatan_struk,logo_url,printer_modul,printer_tipe,kertas_ukuran,tampil_alamat,tampil_telp,service_fee_enabled,service_fee_name,service_fee_type,service_fee_value,tax_enabled,tax_name,tax_percent"
+    private const val COLS_SUPPLIERS = "id,nama,kontak,no_telepon,alamat,kategori_pasokan,catatan,updated_at_ms"
+    private const val COLS_STOCK_MOVEMENTS = "id,product_id,nama_produk,jenis,qty_perubahan,stok_sebelum,stok_sesudah,harga_satuan,supplier_id,supplier_nama,no_referensi,catatan,tanggal,waktu,petugas,updated_at_ms"
+    private const val COLS_STOCK_OPNAME = "id,tanggal,waktu,product_id,nama_produk,stok_sistem,stok_fisik,selisih,nilai_selisih,catatan,petugas"
+    private const val COLS_DISCOUNTS = "product_id,product_name,discount_type,discount_value,active,updated_at_ms"
+    private const val COLS_ACTIVITY_LOGS = "id,user_id,user_name,user_role,category,action_title,description,tanggal,waktu,created_at_ms"
+    private const val COLS_TUTUP_KASIR = "id,tanggal,waktu,kasir,modal_awal,penjualan_tunai,penjualan_non_tunai,kas_masuk_tunai,kas_keluar_tunai,kas_seharusnya,kas_fisik,selisih,total_transaksi,catatan,created_at_ms"
+    private const val COLS_VOUCHERS = "id,code,name,discount_type,discount_value,min_purchase,max_discount,quota,used_count,expiry_date,min_tier,active,updated_at_ms"
+    private const val COLS_RETURNS = "id,transaction_id,customer_id,customer_name,customer_phone,tanggal,waktu,kasir,resolution_mode,payment_method,alasan,catatan,returned_items_json,exchange_items_json,total_return_value,total_exchange_value,net_adjustment_amount,stock_restored_count,created_at_ms,updated_at_ms"
+
     suspend fun syncUsersOnly(
         dao: KasirDao,
         sessionPrefs: SessionPreferences,
@@ -54,7 +72,10 @@ object SupabaseSyncBridge {
         val localUsers = dao.getUsersOnce()
         val pendingUsers = localUsers.filter { it.pendingSync }
         val pushedUserIds = pendingUsers.mapTo(HashSet()) { it.id }
-        val remoteUsers = parseUsers(SupabaseSyncClient.fetchTable(url, anonKey, "users"), fallbackEmail)
+        val remoteUsers = parseUsers(
+            SupabaseSyncClient.fetchTable(url, anonKey, "users", columns = COLS_USERS),
+            fallbackEmail
+        )
 
         val mergedUsersMap = linkedMapOf<String, UserEntity>()
         remoteUsers.filterNot { it.id in deletedUsers }.forEach { mergedUsersMap[it.id] = it }
@@ -64,7 +85,7 @@ object SupabaseSyncBridge {
         if (mergedUsersMap.isEmpty()) {
             val ownerEntity = UserEntity(
                 id = "USR-OWNER",
-                nama = savedOwnerName.ifBlank { "Owner" },
+                nama = savedOwnerName,
                 username = "owner",
                 password = "owner123",
                 role = "Owner",
@@ -79,18 +100,20 @@ object SupabaseSyncBridge {
                 it.role.equals("Owner", ignoreCase = true)
             }
             if (ownerEntry != null) {
-                val isGenericRemoteName = ownerEntry.nama.isBlank() ||
+                val isPlaceholderName = ownerEntry.nama.isBlank() ||
                     ownerEntry.nama.equals("Owner", ignoreCase = true) ||
                     ownerEntry.nama.equals("Pengguna", ignoreCase = true)
-                if (isGenericRemoteName && savedOwnerName.isNotBlank()) {
-                    val restored = ownerEntry.copy(
+                if (isPlaceholderName) {
+                    val sanitized = ownerEntry.copy(
                         nama = savedOwnerName,
                         fotoUrl = ownerEntry.fotoUrl.ifBlank { savedOwnerPhoto },
                         pendingSync = false
                     )
-                    mergedUsersMap[restored.id] = restored
-                    extraPush.add(restored)
-                } else if (!isGenericRemoteName) {
+                    if (sanitized != ownerEntry) {
+                        mergedUsersMap[sanitized.id] = sanitized
+                        extraPush.add(sanitized)
+                    }
+                } else {
                     sessionPrefs.saveOwnerProfileBackup(ownerEntry.nama, ownerEntry.fotoUrl)
                 }
             }
@@ -124,11 +147,23 @@ object SupabaseSyncBridge {
         dao: KasirDao,
         sessionPrefs: SessionPreferences,
         url: String,
-        anonKey: String
+        anonKey: String,
+        forceFullReconcile: Boolean = false
     ): SyncBridgeResult = coroutineScope {
         val syncedChanges = AtomicInteger(0)
         val syncStartedAtMs = System.currentTimeMillis()
         val missingOptionalTables = ConcurrentHashMap.newKeySet<String>()
+
+        val session = sessionPrefs.sessionFlow.first()
+        val dbKey = session.databaseId.ifBlank { SupabaseSyncClient.buildDatabaseTag(url) }
+        val (lastDeltaMs, lastFullMs) = sessionPrefs.getDeltaSyncState(dbKey)
+        val localUsersExist = dao.getUsersOnce().isNotEmpty()
+        val useDelta = !forceFullReconcile &&
+            localUsersExist &&
+            lastDeltaMs > 0L &&
+            lastFullMs > 0L &&
+            (syncStartedAtMs - lastFullMs) < FULL_RECONCILE_INTERVAL_MS
+        val deltaSinceMs = if (useDelta) (lastDeltaMs - CLOCK_SKEW_BUFFER_MS).coerceAtLeast(1L) else 0L
 
         // Handle pending reset saldo first so transactions/cash_flows fetches stay consistent
         val pendingReset = sessionPrefs.isPendingResetSaldo()
@@ -145,18 +180,28 @@ object SupabaseSyncBridge {
                 syncedChanges.addAndGet(syncUsersOnly(dao, sessionPrefs, url, anonKey))
             },
 
-            // 2. Customers
+            // 2. Customers (Delta-capable via updated_at_ms)
             async(Dispatchers.IO) {
                 val deletedCustomers = sessionPrefs.getPendingDeletedCustomers()
                 val localCustomers = dao.getCustomersOnce()
                 val pendingCustomers = localCustomers.filter { it.pendingSync }
-                val remoteCustomers = parseCustomers(SupabaseSyncClient.fetchTable(url, anonKey, "customers"))
+                val remoteCustomers = parseCustomers(
+                    SupabaseSyncClient.fetchTable(
+                        url, anonKey, "customers",
+                        columns = COLS_CUSTOMERS,
+                        deltaColumn = if (useDelta) "updated_at_ms" else null,
+                        sinceMs = deltaSinceMs
+                    )
+                )
                 val mergedCustomersMap = linkedMapOf<String, CustomerEntity>()
+                if (useDelta) {
+                    localCustomers.filterNot { it.id in deletedCustomers }.forEach { mergedCustomersMap[it.id] = it }
+                }
                 remoteCustomers.filterNot { it.id in deletedCustomers }.forEach { mergedCustomersMap[it.id] = it }
                 val toPushCustomers = mutableListOf<CustomerEntity>()
                 pendingCustomers.forEach { local ->
                     val remote = mergedCustomersMap[local.id]
-                    val winner = if (remote != null && remote.updatedAtMs > local.updatedAtMs) {
+                    val winner = if (remote != null && !remote.pendingSync && remote.updatedAtMs > local.updatedAtMs) {
                         remote.copy(pendingSync = false)
                     } else {
                         toPushCustomers.add(local.copy(pendingSync = false))
@@ -181,19 +226,35 @@ object SupabaseSyncBridge {
                         (it.id !in pushedCustomerIds || it.updatedAtMs > syncStartedAtMs)
                 }.forEach { mergedCustomersMap[it.id] = it }
                 val finalCustomers = mergedCustomersMap.values.toList()
-                if (finalCustomers != localCustomers) {
+                if (useDelta) {
+                    val toUpsert = (remoteCustomers.filterNot { it.id in deletedCustomers } + toPushCustomers)
+                        .map { mergedCustomersMap[it.id] ?: it }
+                        .distinctBy { it.id }
+                    if (toUpsert.isNotEmpty()) dao.insertCustomers(toUpsert)
+                    if (deletedCustomers.isNotEmpty()) dao.deleteCustomersByIds(deletedCustomers.toList())
+                } else if (finalCustomers != localCustomers) {
                     dao.replaceAllCustomers(finalCustomers)
                 }
             },
 
-            // 3. Products
+            // 3. Products (Delta-capable via updated_at_ms)
             async(Dispatchers.IO) {
                 val deletedProducts = sessionPrefs.getPendingDeletedProducts()
                 val localProducts = dao.getProductsOnce()
                 val pendingProducts = localProducts.filter { it.pendingSync }
                 val pushedProductIds = pendingProducts.mapTo(HashSet()) { it.id }
-                val remoteProducts = parseProducts(SupabaseSyncClient.fetchTable(url, anonKey, "products"))
+                val remoteProducts = parseProducts(
+                    SupabaseSyncClient.fetchTable(
+                        url, anonKey, "products",
+                        columns = COLS_PRODUCTS,
+                        deltaColumn = if (useDelta) "updated_at_ms" else null,
+                        sinceMs = deltaSinceMs
+                    )
+                )
                 val mergedProductsMap = linkedMapOf<String, ProductEntity>()
+                if (useDelta) {
+                    localProducts.filterNot { it.id in deletedProducts }.forEach { mergedProductsMap[it.id] = it }
+                }
                 remoteProducts.filterNot { it.id in deletedProducts }.forEach { mergedProductsMap[it.id] = it }
                 pendingProducts.forEach { mergedProductsMap[it.id] = it.copy(pendingSync = false) }
                 if (pendingProducts.isNotEmpty()) {
@@ -212,12 +273,18 @@ object SupabaseSyncBridge {
                         (it.id !in pushedProductIds || it.updatedAtMs > syncStartedAtMs)
                 }.forEach { mergedProductsMap[it.id] = it }
                 val finalProducts = mergedProductsMap.values.toList()
-                if (finalProducts != localProducts) {
+                if (useDelta) {
+                    val toUpsert = (remoteProducts.filterNot { it.id in deletedProducts } + pendingProducts)
+                        .mapNotNull { mergedProductsMap[it.id] }
+                        .distinctBy { it.id }
+                    if (toUpsert.isNotEmpty()) dao.insertProducts(toUpsert)
+                    if (deletedProducts.isNotEmpty()) dao.deleteProductsByIds(deletedProducts.toList())
+                } else if (finalProducts != localProducts) {
                     dao.replaceAllProducts(finalProducts)
                 }
             },
 
-            // 4. Transactions
+            // 4. Transactions (Delta-capable via updated_at_ms)
             async(Dispatchers.IO) {
                 val deletedTransactions = sessionPrefs.getPendingDeletedTransactions()
                 val localTransactions = dao.getTransactionsOnce()
@@ -226,9 +293,21 @@ object SupabaseSyncBridge {
                 val remoteTransactions = if (pendingReset) {
                     emptyList()
                 } else {
-                    parseTransactions(SupabaseSyncClient.fetchTable(url, anonKey, "transactions"))
+                    parseTransactions(
+                        SupabaseSyncClient.fetchTable(
+                            url, anonKey, "transactions",
+                            columns = COLS_TRANSACTIONS,
+                            deltaColumn = if (useDelta) "updated_at_ms" else null,
+                            sinceMs = deltaSinceMs
+                        )
+                    )
                 }
                 val mergedTrxMap = linkedMapOf<String, TransactionEntity>()
+                if (useDelta) {
+                    localTransactions.filterNot { it.idTransaksi in deletedTransactions }.forEach {
+                        mergedTrxMap[it.idTransaksi] = it
+                    }
+                }
                 remoteTransactions.filterNot { it.idTransaksi in deletedTransactions }.forEach {
                     mergedTrxMap[it.idTransaksi] = it
                 }
@@ -251,7 +330,22 @@ object SupabaseSyncBridge {
                         (it.idTransaksi !in pushedTransactionIds || it.updatedAtMs > syncStartedAtMs)
                 }.forEach { mergedTrxMap[it.idTransaksi] = it }
                 val mergedTrxList = mergedTrxMap.values.toList()
-                if (mergedTrxList != localTransactions) {
+                if (useDelta) {
+                    val deltaRows = (remoteTransactions.filterNot { it.idTransaksi in deletedTransactions } + pendingTransactions)
+                        .mapNotNull { mergedTrxMap[it.idTransaksi] }
+                        .distinctBy { it.idTransaksi }
+                    if (deltaRows.isNotEmpty()) {
+                        val deltaItems = deltaRows.flatMap { entity ->
+                            entity.toDomain().parseItems().map { item ->
+                                TransactionItemEntity.fromCartItem(entity.idTransaksi, item)
+                            }
+                        }
+                        dao.upsertDeltaTransactionsWithItems(deltaRows, deltaItems)
+                    }
+                    if (deletedTransactions.isNotEmpty()) {
+                        dao.deleteTransactionsByIds(deletedTransactions.toList())
+                    }
+                } else if (mergedTrxList != localTransactions) {
                     val mergedTrxItems = mergedTrxList.flatMap { entity ->
                         entity.toDomain().parseItems().map { item ->
                             TransactionItemEntity.fromCartItem(entity.idTransaksi, item)
@@ -270,7 +364,7 @@ object SupabaseSyncBridge {
                 val remoteCashFlows = if (pendingReset) {
                     emptyList()
                 } else {
-                    parseCashFlows(SupabaseSyncClient.fetchTable(url, anonKey, "cash_flows"))
+                    parseCashFlows(SupabaseSyncClient.fetchTable(url, anonKey, "cash_flows", columns = COLS_CASH_FLOWS))
                 }
                 val mergedKasMap = linkedMapOf<String, CashFlowEntity>()
                 remoteCashFlows.filterNot { it.idKas in deletedCashFlows }.forEach { mergedKasMap[it.idKas] = it }
@@ -313,7 +407,7 @@ object SupabaseSyncBridge {
                         localSettings.catatanStruk
                     )
                 } else {
-                    parseStoreSettings(SupabaseSyncClient.fetchTable(url, anonKey, "store_settings"))?.let { remoteSettings ->
+                    parseStoreSettings(SupabaseSyncClient.fetchTable(url, anonKey, "store_settings", columns = COLS_STORE_SETTINGS))?.let { remoteSettings ->
                         val freshSettings = dao.getStoreSettingsOnce()
                         if (freshSettings?.pendingSync != true && freshSettings != remoteSettings) {
                             dao.upsertStoreSettings(remoteSettings)
@@ -328,15 +422,25 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 7. Suppliers (Gudang - opsional)
+            // 7. Suppliers (Gudang - opsional, Delta-capable via updated_at_ms)
             async(Dispatchers.IO) {
                 runCatching {
                     val deletedSuppliers = sessionPrefs.getPendingDeletedSuppliers()
                     val localSuppliers = dao.getSuppliersOnce()
                     val pendingSuppliers = localSuppliers.filter { it.pendingSync }
                     val pushedSupplierIds = pendingSuppliers.mapTo(HashSet()) { it.id }
-                    val remoteSuppliers = parseSuppliers(SupabaseSyncClient.fetchTable(url, anonKey, "suppliers"))
+                    val remoteSuppliers = parseSuppliers(
+                        SupabaseSyncClient.fetchTable(
+                            url, anonKey, "suppliers",
+                            columns = COLS_SUPPLIERS,
+                            deltaColumn = if (useDelta) "updated_at_ms" else null,
+                            sinceMs = deltaSinceMs
+                        )
+                    )
                     val mergedSuppliersMap = linkedMapOf<String, SupplierEntity>()
+                    if (useDelta) {
+                        localSuppliers.filterNot { it.id in deletedSuppliers }.forEach { mergedSuppliersMap[it.id] = it }
+                    }
                     remoteSuppliers.filterNot { it.id in deletedSuppliers }.forEach { mergedSuppliersMap[it.id] = it }
                     pendingSuppliers.forEach { mergedSuppliersMap[it.id] = it.copy(pendingSync = false) }
                     if (pendingSuppliers.isNotEmpty()) {
@@ -357,7 +461,13 @@ object SupabaseSyncBridge {
                             (it.id !in pushedSupplierIds || it.updatedAtMs > syncStartedAtMs)
                     }.forEach { mergedSuppliersMap[it.id] = it }
                     val finalSuppliers = mergedSuppliersMap.values.toList()
-                    if (finalSuppliers != localSuppliers) {
+                    if (useDelta) {
+                        val toUpsert = (remoteSuppliers.filterNot { it.id in deletedSuppliers } + pendingSuppliers)
+                            .mapNotNull { mergedSuppliersMap[it.id] }
+                            .distinctBy { it.id }
+                        if (toUpsert.isNotEmpty()) dao.insertSuppliers(toUpsert)
+                        deletedSuppliers.forEach { dao.deleteSupplierById(it) }
+                    } else if (finalSuppliers != localSuppliers) {
                         dao.replaceAllSuppliers(finalSuppliers)
                     }
                 }.onFailure { err ->
@@ -366,14 +476,24 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 8. Stock Movements (opsional)
+            // 8. Stock Movements (opsional, Delta-capable via updated_at_ms)
             async(Dispatchers.IO) {
                 runCatching {
                     val localMovements = dao.getStockMovementsOnce()
                     val pendingMovements = localMovements.filter { it.pendingSync }
                     val pushedMovementIds = pendingMovements.mapTo(HashSet()) { it.id }
-                    val remoteMovements = parseStockMovements(SupabaseSyncClient.fetchTable(url, anonKey, "stock_movements"))
+                    val remoteMovements = parseStockMovements(
+                        SupabaseSyncClient.fetchTable(
+                            url, anonKey, "stock_movements",
+                            columns = COLS_STOCK_MOVEMENTS,
+                            deltaColumn = if (useDelta) "updated_at_ms" else null,
+                            sinceMs = deltaSinceMs
+                        )
+                    )
                     val mergedMovementsMap = linkedMapOf<String, StockMovementEntity>()
+                    if (useDelta) {
+                        localMovements.forEach { mergedMovementsMap[it.id] = it }
+                    }
                     remoteMovements.forEach { mergedMovementsMap[it.id] = it }
                     pendingMovements.forEach { mergedMovementsMap[it.id] = it.copy(pendingSync = false) }
                     if (pendingMovements.isNotEmpty()) {
@@ -386,7 +506,12 @@ object SupabaseSyncBridge {
                         it.pendingSync && (it.id !in pushedMovementIds || it.updatedAtMs > syncStartedAtMs)
                     }.forEach { mergedMovementsMap[it.id] = it }
                     val finalMovements = mergedMovementsMap.values.toList()
-                    if (finalMovements != localMovements) {
+                    if (useDelta) {
+                        val toUpsert = (remoteMovements + pendingMovements)
+                            .mapNotNull { mergedMovementsMap[it.id] }
+                            .distinctBy { it.id }
+                        if (toUpsert.isNotEmpty()) dao.insertStockMovements(toUpsert)
+                    } else if (finalMovements != localMovements) {
                         dao.replaceAllStockMovements(finalMovements)
                     }
                 }.onFailure { err ->
@@ -401,7 +526,9 @@ object SupabaseSyncBridge {
                     val localOpnames = dao.getStockOpnamesOnce()
                     val pendingOpnames = localOpnames.filter { it.pendingSync }
                     val pushedOpnameIds = pendingOpnames.mapTo(HashSet()) { it.id }
-                    val remoteOpnames = parseStockOpnames(SupabaseSyncClient.fetchTable(url, anonKey, "stock_opname"))
+                    val remoteOpnames = parseStockOpnames(
+                        SupabaseSyncClient.fetchTable(url, anonKey, "stock_opname", columns = COLS_STOCK_OPNAME)
+                    )
                     val mergedOpnamesMap = linkedMapOf<String, StockOpnameEntity>()
                     remoteOpnames.forEach { mergedOpnamesMap[it.id] = it }
                     pendingOpnames.forEach { mergedOpnamesMap[it.id] = it.copy(pendingSync = false) }
@@ -424,23 +551,33 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 10. Product Discounts (opsional)
+            // 10. Product Discounts (opsional, Delta-capable via updated_at_ms)
             async(Dispatchers.IO) {
                 runCatching {
                     val deletedDiscounts = sessionPrefs.getPendingDeletedDiscounts()
                     val localDiscounts = dao.getProductDiscountsOnce()
                     val pendingDiscounts = localDiscounts.filter { it.pendingSync }
                     val remoteDiscounts = parseProductDiscounts(
-                        SupabaseSyncClient.fetchTable(url, anonKey, "product_discounts")
+                        SupabaseSyncClient.fetchTable(
+                            url, anonKey, "product_discounts",
+                            columns = COLS_DISCOUNTS,
+                            deltaColumn = if (useDelta) "updated_at_ms" else null,
+                            sinceMs = deltaSinceMs
+                        )
                     )
                     val mergedDiscountsMap = linkedMapOf<String, ProductDiscountEntity>()
+                    if (useDelta) {
+                        localDiscounts.filterNot { it.productId in deletedDiscounts }.forEach {
+                            mergedDiscountsMap[it.productId] = it
+                        }
+                    }
                     remoteDiscounts.filterNot { it.productId in deletedDiscounts }.forEach {
                         mergedDiscountsMap[it.productId] = it
                     }
                     val toPushDiscounts = mutableListOf<ProductDiscountEntity>()
                     pendingDiscounts.forEach { local ->
                         val remote = mergedDiscountsMap[local.productId]
-                        val winner = if (remote != null && remote.updatedAtMs > local.updatedAtMs) {
+                        val winner = if (remote != null && !remote.pendingSync && remote.updatedAtMs > local.updatedAtMs) {
                             remote.copy(pendingSync = false)
                         } else {
                             toPushDiscounts.add(local.copy(pendingSync = false))
@@ -467,7 +604,13 @@ object SupabaseSyncBridge {
                             (it.productId !in pushedDiscountIds || it.updatedAtMs > syncStartedAtMs)
                     }.forEach { mergedDiscountsMap[it.productId] = it }
                     val finalDiscounts = mergedDiscountsMap.values.toList()
-                    if (finalDiscounts != localDiscounts) {
+                    if (useDelta) {
+                        val toUpsert = (remoteDiscounts.filterNot { it.productId in deletedDiscounts } + toPushDiscounts)
+                            .mapNotNull { mergedDiscountsMap[it.productId] }
+                            .distinctBy { it.productId }
+                        if (toUpsert.isNotEmpty()) dao.insertProductDiscounts(toUpsert)
+                        deletedDiscounts.forEach { dao.deleteProductDiscountByProductId(it) }
+                    } else if (finalDiscounts != localDiscounts) {
                         dao.replaceAllProductDiscounts(finalDiscounts)
                     }
                 }.onFailure { err ->
@@ -476,16 +619,24 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 11. Employee Activity Logs (opsional)
+            // 11. Employee Activity Logs (opsional, Delta-capable via created_at_ms)
             async(Dispatchers.IO) {
                 runCatching {
                     val localLogs = dao.getActivityLogsOnce()
                     val pendingLogs = localLogs.filter { it.pendingSync }
                     val pushedLogIds = pendingLogs.mapTo(HashSet()) { it.id }
                     val remoteLogs = parseActivityLogs(
-                        SupabaseSyncClient.fetchTable(url, anonKey, "activity_logs")
+                        SupabaseSyncClient.fetchTable(
+                            url, anonKey, "activity_logs",
+                            columns = COLS_ACTIVITY_LOGS,
+                            deltaColumn = if (useDelta) "created_at_ms" else null,
+                            sinceMs = deltaSinceMs
+                        )
                     )
                     val mergedLogsMap = linkedMapOf<String, ActivityLogEntity>()
+                    if (useDelta) {
+                        localLogs.forEach { mergedLogsMap[it.id] = it }
+                    }
                     remoteLogs.forEach { mergedLogsMap[it.id] = it }
                     pendingLogs.forEach { mergedLogsMap[it.id] = it.copy(pendingSync = false) }
                     if (pendingLogs.isNotEmpty()) {
@@ -498,7 +649,12 @@ object SupabaseSyncBridge {
                         it.pendingSync && (it.id !in pushedLogIds || it.createdAtMs > syncStartedAtMs)
                     }.forEach { mergedLogsMap[it.id] = it }
                     val finalLogs = mergedLogsMap.values.sortedByDescending { it.createdAtMs }.take(500)
-                    if (finalLogs != localLogs) {
+                    if (useDelta) {
+                        val toUpsert = (remoteLogs + pendingLogs)
+                            .mapNotNull { mergedLogsMap[it.id] }
+                            .distinctBy { it.id }
+                        if (toUpsert.isNotEmpty()) dao.insertActivityLogs(toUpsert)
+                    } else if (finalLogs != localLogs) {
                         dao.replaceAllActivityLogs(finalLogs)
                     }
                 }.onFailure { err ->
@@ -507,16 +663,24 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 12. Tutup Kasir / Shift Closing (opsional)
+            // 12. Tutup Kasir / Shift Closing (opsional, Delta-capable via created_at_ms)
             async(Dispatchers.IO) {
                 runCatching {
                     val localClosings = dao.getTutupKasirOnce()
                     val pendingClosings = localClosings.filter { it.pendingSync }
                     val pushedClosingIds = pendingClosings.mapTo(HashSet()) { it.id }
                     val remoteClosings = parseTutupKasir(
-                        SupabaseSyncClient.fetchTable(url, anonKey, "tutup_kasir")
+                        SupabaseSyncClient.fetchTable(
+                            url, anonKey, "tutup_kasir",
+                            columns = COLS_TUTUP_KASIR,
+                            deltaColumn = if (useDelta) "created_at_ms" else null,
+                            sinceMs = deltaSinceMs
+                        )
                     )
                     val mergedMap = linkedMapOf<String, TutupKasirEntity>()
+                    if (useDelta) {
+                        localClosings.forEach { mergedMap[it.id] = it }
+                    }
                     remoteClosings.forEach { mergedMap[it.id] = it }
                     pendingClosings.forEach { mergedMap[it.id] = it.copy(pendingSync = false) }
                     if (pendingClosings.isNotEmpty()) {
@@ -529,7 +693,12 @@ object SupabaseSyncBridge {
                         it.pendingSync && (it.id !in pushedClosingIds || it.createdAtMs > syncStartedAtMs)
                     }.forEach { mergedMap[it.id] = it }
                     val finalClosings = mergedMap.values.sortedByDescending { it.createdAtMs }.take(300)
-                    if (finalClosings != localClosings) {
+                    if (useDelta) {
+                        val toUpsert = (remoteClosings + pendingClosings)
+                            .mapNotNull { mergedMap[it.id] }
+                            .distinctBy { it.id }
+                        if (toUpsert.isNotEmpty()) dao.insertTutupKasirList(toUpsert)
+                    } else if (finalClosings != localClosings) {
                         dao.replaceAllTutupKasir(finalClosings)
                     }
                 }.onFailure { err ->
@@ -538,21 +707,29 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 13. Promo Vouchers (opsional)
+            // 13. Promo Vouchers (opsional, Delta-capable via updated_at_ms)
             async(Dispatchers.IO) {
                 runCatching {
                     val deletedVouchers = sessionPrefs.getPendingDeletedVouchers()
                     val localVouchers = dao.getPromoVouchersOnce()
                     val pendingVouchers = localVouchers.filter { it.pendingSync }
                     val remoteVouchers = parsePromoVouchers(
-                        SupabaseSyncClient.fetchTable(url, anonKey, "promo_vouchers")
+                        SupabaseSyncClient.fetchTable(
+                            url, anonKey, "promo_vouchers",
+                            columns = COLS_VOUCHERS,
+                            deltaColumn = if (useDelta) "updated_at_ms" else null,
+                            sinceMs = deltaSinceMs
+                        )
                     )
                     val mergedMap = linkedMapOf<String, PromoVoucherEntity>()
+                    if (useDelta) {
+                        localVouchers.filterNot { it.id in deletedVouchers }.forEach { mergedMap[it.id] = it }
+                    }
                     remoteVouchers.filterNot { it.id in deletedVouchers }.forEach { mergedMap[it.id] = it }
                     val toPush = mutableListOf<PromoVoucherEntity>()
                     pendingVouchers.forEach { local ->
                         val remote = mergedMap[local.id]
-                        val winner = if (remote != null && remote.updatedAtMs > local.updatedAtMs) {
+                        val winner = if (remote != null && !remote.pendingSync && remote.updatedAtMs > local.updatedAtMs) {
                             remote.copy(pendingSync = false)
                         } else {
                             toPush.add(local.copy(pendingSync = false))
@@ -579,7 +756,13 @@ object SupabaseSyncBridge {
                             (it.id !in pushedIds || it.updatedAtMs > syncStartedAtMs)
                     }.forEach { mergedMap[it.id] = it }
                     val finalVouchers = mergedMap.values.toList()
-                    if (finalVouchers != localVouchers) {
+                    if (useDelta) {
+                        val toUpsert = (remoteVouchers.filterNot { it.id in deletedVouchers } + toPush)
+                            .mapNotNull { mergedMap[it.id] }
+                            .distinctBy { it.id }
+                        if (toUpsert.isNotEmpty()) dao.insertPromoVouchers(toUpsert)
+                        deletedVouchers.forEach { dao.deletePromoVoucherById(it) }
+                    } else if (finalVouchers != localVouchers) {
                         dao.replaceAllPromoVouchers(finalVouchers)
                     }
                 }.onFailure { err ->
@@ -588,7 +771,7 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 14. Sales Returns (opsional)
+            // 14. Sales Returns (opsional, Delta-capable via updated_at_ms)
             async(Dispatchers.IO) {
                 runCatching {
                     val deletedReturns = sessionPrefs.getPendingDeletedReturns()
@@ -596,9 +779,17 @@ object SupabaseSyncBridge {
                     val pendingReturns = localReturns.filter { it.pendingSync }
                     val pushedIds = pendingReturns.mapTo(HashSet()) { it.id }
                     val remoteReturns = parseSalesReturns(
-                        SupabaseSyncClient.fetchTable(url, anonKey, "sales_returns")
+                        SupabaseSyncClient.fetchTable(
+                            url, anonKey, "sales_returns",
+                            columns = COLS_RETURNS,
+                            deltaColumn = if (useDelta) "updated_at_ms" else null,
+                            sinceMs = deltaSinceMs
+                        )
                     )
                     val mergedMap = linkedMapOf<String, SalesReturnEntity>()
+                    if (useDelta) {
+                        localReturns.filterNot { it.id in deletedReturns }.forEach { mergedMap[it.id] = it }
+                    }
                     remoteReturns.filterNot { it.id in deletedReturns }.forEach { mergedMap[it.id] = it }
                     pendingReturns.forEach { mergedMap[it.id] = it.copy(pendingSync = false) }
                     if (pendingReturns.isNotEmpty()) {
@@ -619,7 +810,13 @@ object SupabaseSyncBridge {
                             (it.id !in pushedIds || it.updatedAtMs > syncStartedAtMs)
                     }.forEach { mergedMap[it.id] = it }
                     val finalReturns = mergedMap.values.sortedByDescending { it.createdAtMs }
-                    if (finalReturns != localReturns) {
+                    if (useDelta) {
+                        val toUpsert = (remoteReturns.filterNot { it.id in deletedReturns } + pendingReturns)
+                            .mapNotNull { mergedMap[it.id] }
+                            .distinctBy { it.id }
+                        if (toUpsert.isNotEmpty()) dao.insertSalesReturns(toUpsert)
+                        deletedReturns.forEach { dao.deleteSalesReturnById(it) }
+                    } else if (finalReturns != localReturns) {
                         dao.replaceAllSalesReturns(finalReturns)
                     }
                 }.onFailure { err ->
@@ -630,6 +827,12 @@ object SupabaseSyncBridge {
         )
 
         jobs.awaitAll()
+
+        sessionPrefs.recordDeltaSyncCursor(
+            databaseId = dbKey,
+            cursorMs = syncStartedAtMs,
+            fullReconciledAtMs = if (!useDelta) syncStartedAtMs else null
+        )
 
         SyncBridgeResult(
             syncedChanges = syncedChanges.get(),
@@ -642,9 +845,12 @@ object SupabaseSyncBridge {
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val id = o.optString("id", "").trim()
             if (id.isEmpty()) return@mapNotNull null
+            val rawNama = if (o.isNull("nama")) "" else o.optString("nama", "").trim().let {
+                if (it.equals("Owner", ignoreCase = true) || it.equals("Pengguna", ignoreCase = true)) "" else it
+            }
             UserEntity(
                 id = id,
-                nama = o.optString("nama", "Pengguna"),
+                nama = rawNama,
                 username = o.optString("username", ""),
                 password = o.optString("password", ""),
                 role = o.optString("role", "Kasir"),

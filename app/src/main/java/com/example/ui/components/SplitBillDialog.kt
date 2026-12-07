@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Remove
@@ -123,21 +122,14 @@ fun SplitBillOrderDialog(
     onConfirm: (input: SplitBillCalculationInput, customerName: String, customerPhone: String, customerNote: String) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Pesanan, 1: Ringkasan, 2: Bayar
-    var participantSeq by remember { mutableIntStateOf(2) }
+    var participantSeq by remember { mutableIntStateOf(0) }
     var lineSeq by remember { mutableIntStateOf(initialCartItems.size) }
 
     var participants by remember {
-        mutableStateOf(
-            listOf(
-                SplitOrderParticipant(id = "P1", name = "Pemesan 1", method = "Tunai"),
-                SplitOrderParticipant(id = "P2", name = "Pemesan 2", method = "Tunai")
-            )
-        )
+        mutableStateOf<List<SplitOrderParticipant>>(emptyList())
     }
-    var activeParticipantId by remember { mutableStateOf("P1") }
+    var activeParticipantId by remember { mutableStateOf("") }
     var newParticipantName by remember { mutableStateOf("") }
-    var renamingParticipant by remember { mutableStateOf<SplitOrderParticipant?>(null) }
-    var renameText by remember { mutableStateOf("") }
 
     val productById = remember(products) { products.associateBy { it.id } }
 
@@ -157,7 +149,7 @@ fun SplitBillOrderDialog(
                     fotoUrl = ci.fotoUrl,
                     maxStock = stock,
                     totalUnits = ci.qty.coerceAtLeast(1),
-                    shares = mapOf("P1" to ci.qty.coerceAtLeast(1).toDouble())
+                    shares = emptyMap()
                 )
             }
         )
@@ -493,64 +485,56 @@ fun SplitBillOrderDialog(
                                             }
                                         }
 
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            items(participants, key = { it.id }) { person ->
-                                                val isActive = person.id == activeParticipant?.id
-                                                val personAllocatedCount = lines.count { (it.shares[person.id] ?: 0.0) > 0.0001 }
-                                                val chipBg by animateColorAsState(
-                                                    targetValue = if (isActive) PrimaryBlue else SlateBackground,
-                                                    animationSpec = tween(180),
-                                                    label = "chip_bg"
-                                                )
-                                                Surface(
-                                                    color = chipBg,
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    border = BorderStroke(
-                                                        1.dp,
-                                                        if (isActive) PrimaryBlue else SlateBorder
-                                                    ),
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .clickable { activeParticipantId = person.id }
-                                                        .testTag("split_person_chip_${person.id}")
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        if (participants.isEmpty()) {
+                                            Text(
+                                                text = "Belum ada pemesan. Tambahkan nama pemesan secara manual di bawah.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateTextSecondary
+                                            )
+                                        } else {
+                                            LazyRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                items(participants, key = { it.id }) { person ->
+                                                    val isActive = person.id == activeParticipant?.id
+                                                    val personAllocatedCount = lines.count { (it.shares[person.id] ?: 0.0) > 0.0001 }
+                                                    val chipBg by animateColorAsState(
+                                                        targetValue = if (isActive) PrimaryBlue else SlateBackground,
+                                                        animationSpec = tween(180),
+                                                        label = "chip_bg"
+                                                    )
+                                                    Surface(
+                                                        color = chipBg,
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            if (isActive) PrimaryBlue else SlateBorder
+                                                        ),
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .clickable { activeParticipantId = person.id }
+                                                            .testTag("split_person_chip_${person.id}")
                                                     ) {
-                                                        if (isActive) {
-                                                            Icon(
-                                                                Icons.Default.Check,
-                                                                contentDescription = null,
-                                                                tint = PureWhite,
-                                                                modifier = Modifier.size(15.dp)
-                                                            )
-                                                        }
-                                                        Text(
-                                                            text = if (personAllocatedCount > 0) "${person.name} ($personAllocatedCount)" else person.name,
-                                                            style = MaterialTheme.typography.labelLarge,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = if (isActive) PureWhite else SlateTextPrimary
-                                                        )
-                                                        IconButton(
-                                                            onClick = {
-                                                                renamingParticipant = person
-                                                                renameText = person.name
-                                                            },
-                                                            modifier = Modifier.size(28.dp)
+                                                        Row(
+                                                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                         ) {
-                                                            Icon(
-                                                                Icons.Default.Edit,
-                                                                contentDescription = "Ubah nama ${person.name}",
-                                                                tint = if (isActive) PureWhite.copy(alpha = 0.85f) else SlateTextMuted,
-                                                                modifier = Modifier.size(14.dp)
+                                                            if (isActive) {
+                                                                Icon(
+                                                                    Icons.Default.Check,
+                                                                    contentDescription = null,
+                                                                    tint = PureWhite,
+                                                                    modifier = Modifier.size(15.dp)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = if (personAllocatedCount > 0) "${person.name} ($personAllocatedCount)" else person.name,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (isActive) PureWhite else SlateTextPrimary
                                                             )
-                                                        }
-                                                        if (participants.size > 1) {
                                                             IconButton(
                                                                 onClick = {
                                                                     participants = participants.filterNot { it.id == person.id }
@@ -1321,38 +1305,6 @@ fun SplitBillOrderDialog(
         }
     }
 
-    // Rename Participant Dialog
-    if (renamingParticipant != null) {
-        AlertDialog(
-            onDismissRequest = { renamingParticipant = null },
-            title = { Text("Ubah Nama Pemesan") },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    label = { Text("Nama Pemesan") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val target = renamingParticipant ?: return@Button
-                        val clean = renameText.trim()
-                        if (clean.isNotEmpty()) {
-                            participants = participants.map { if (it.id == target.id) it.copy(name = clean) else it }
-                        }
-                        renamingParticipant = null
-                    }
-                ) { Text("Simpan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { renamingParticipant = null }) { Text("Batal") }
-            }
-        )
-    }
-
     // Product Picker Dialog
     if (showProductPicker) {
         SplitProductPickerDialog(
@@ -1375,25 +1327,33 @@ fun SplitBillOrderDialog(
             title = { Text("Pindahkan '${targetLine.namaProduk}'") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Pilih pemesan baru untuk seluruh ${targetLine.totalUnits} ${targetLine.satuan} item ini:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateTextSecondary
-                    )
-                    participants.forEach { person ->
-                        OutlinedButton(
-                            onClick = {
-                                lines = lines.map {
-                                    if (it.lineId == targetLine.lineId) {
-                                        it.copy(shares = mapOf(person.id to it.totalUnits.toDouble()))
-                                    } else it
-                                }
-                                movingTargetLine = null
-                            },
-                            modifier = Modifier.fillMaxWidth().height(46.dp),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(person.name, fontWeight = FontWeight.SemiBold)
+                    if (participants.isEmpty()) {
+                        Text(
+                            text = "Tambahkan nama pemesan terlebih dahulu di bagian atas.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DangerRed
+                        )
+                    } else {
+                        Text(
+                            text = "Pilih pemesan baru untuk seluruh ${targetLine.totalUnits} ${targetLine.satuan} item ini:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateTextSecondary
+                        )
+                        participants.forEach { person ->
+                            OutlinedButton(
+                                onClick = {
+                                    lines = lines.map {
+                                        if (it.lineId == targetLine.lineId) {
+                                            it.copy(shares = mapOf(person.id to it.totalUnits.toDouble()))
+                                        } else it
+                                    }
+                                    movingTargetLine = null
+                                },
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(person.name, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }

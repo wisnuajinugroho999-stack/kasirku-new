@@ -11,6 +11,7 @@ import com.example.data.local.KasirDatabase
 import com.example.data.local.SessionPreferences
 import com.example.data.remote.AiGeneratedProductDraft
 import com.example.data.remote.AiProductGenerator
+import com.example.data.remote.CoinServerClient
 import com.example.data.remote.KasirRepository
 import com.example.data.remote.OpnameDraftEntry
 import com.example.data.remote.StartupDestination
@@ -18,13 +19,18 @@ import com.example.data.remote.SupabaseSyncClient
 import com.example.domain.model.ActivityLog
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
+import com.example.domain.model.CoinErrorType
+import com.example.domain.model.CoinServerException
+import com.example.domain.model.CoinStatusSnapshot
+import com.example.domain.model.CoinUiState
 import com.example.domain.model.Customer
 import com.example.domain.model.DashboardQuickMenu
-import com.example.domain.model.DevCodeConfig
 import com.example.domain.model.FinancialSummary
 import com.example.domain.model.LoyaltyCalculator
 import com.example.domain.model.LoyaltyConfig
 import com.example.domain.model.MemberTier
+import com.example.domain.model.OneClickSetupStage
+import com.example.domain.model.OneClickWizardState
 import com.example.domain.model.PaymentOrderMode
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
@@ -43,6 +49,8 @@ import com.example.domain.model.StockMovement
 import com.example.domain.model.StockOpnameRecord
 import com.example.domain.model.StoreSettings
 import com.example.domain.model.SupabaseKeepAliveStatus
+import com.example.domain.model.SupabaseOrgInfo
+import com.example.domain.model.SupabaseProjectInfo
 import com.example.domain.model.Supplier
 import com.example.domain.model.TransactionRecord
 import com.example.domain.model.UserAccount
@@ -58,6 +66,7 @@ import com.example.util.WhatsAppManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -105,6 +114,10 @@ sealed interface ManualAiPhotoState {
 sealed interface SupabaseConnectionStatus {
     data object NotConfigured : SupabaseConnectionStatus
     data object DemoMode : SupabaseConnectionStatus
+    data class LocalLimited(
+        val usedToday: Int,
+        val maxPerDay: Int = KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS
+    ) : SupabaseConnectionStatus
     data class Checking(val url: String) : SupabaseConnectionStatus
     data class ValidConnected(val url: String, val checkedAt: String) : SupabaseConnectionStatus
     data class Disconnected(
@@ -121,6 +134,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val db = KasirDatabase.getInstance(context)
     private val networkMonitor = NetworkConnectivityMonitor(context)
     private val aiProductGenerator by lazy { AiProductGenerator(context) }
+    private val coinClient by lazy { CoinServerClient() }
     val repository = KasirRepository(
         context = context,
         dao = db.kasirDao(),
@@ -187,17 +201,21 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     val savedOwnerProfile: StateFlow<Pair<String, String>> = sessionPrefs.savedOwnerProfileFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, "" to "")
 
-    val devCodeConfig: StateFlow<DevCodeConfig> = sessionPrefs.devCodeConfigFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, DevCodeConfig())
-
     val quickAccessMenuIds: StateFlow<List<String>> = sessionPrefs.quickAccessMenusFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, DashboardQuickMenu.DEFAULT_IDS)
 
-    val setupGuideYoutubeUrl: StateFlow<String> = sessionPrefs.setupGuideYoutubeUrlFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
-
     val webAppUrl: StateFlow<String> = sessionPrefs.webAppUrlFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SessionPreferences.DEFAULT_WEB_APP_URL)
+
+    val localDailyTransactionCount: StateFlow<Int> = sessionPrefs.localDailyTransactionCountFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    private val _oneClickWizardState = MutableStateFlow(OneClickWizardState())
+    val oneClickWizardState: StateFlow<OneClickWizardState> = _oneClickWizardState.asStateFlow()
+
+    // Token Management Supabase (sbp_...) HANYA disimpan sementara di RAM selama wizard berjalan
+    @Volatile
+    private var transientManagementToken: String = ""
 
     val warehouseSummary: StateFlow<WarehouseSummary> = products
         .map { KasirRepository.computeWarehouseSummary(it) }
@@ -254,9 +272,33 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    private val _coinUiState = MutableStateFlow(CoinUiState())
+    val coinUiState: StateFlow<CoinUiState> = _coinUiState.asStateFlow()
+
     private var previousOnlineState: Boolean? = null
 
     init {
+        viewModelScope.launch {
+            val savedPhone = sessionPrefs.getCoinWaPhone()
+            if (savedPhone.isNotBlank()) {
+                _coinUiState.value = _coinUiState.value.copy(phone08 = savedPhone)
+            }
+        }
+        viewModelScope.launch {
+            combine(sessionState, isOnline) { sess, online ->
+                Triple(
+                    sess.isDatabaseConnected && !sess.isDemoMode && sess.loggedInUserId.isNotBlank(),
+                    sess.isCloudDatabase,
+                    online
+                )
+            }.distinctUntilChanged().collect { (hasActiveSession, _, online) ->
+                if (hasActiveSession && online && _coinUiState.value.phone08.isNotBlank() &&
+                    _coinUiState.value.statusSnapshot == null && !_coinUiState.value.isLoadingStatus
+                ) {
+                    refreshCoinStatus(silent = true)
+                }
+            }
+        }
         viewModelScope.launch {
             SyncCoordinator.syncAlertEvents.collect { alertMsg ->
                 emitMessage(alertMsg)
@@ -264,10 +306,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             combine(sessionState, isOnline) { sess, online ->
-                (sess.isDatabaseConnected &&
-                    sess.databaseId.isNotBlank() &&
-                    !sess.isDemoMode &&
-                    sess.databaseId != KasirRepository.DEMO_DB_ID) to online
+                sess.isCloudDatabase to online
             }.distinctUntilChanged().collect { (isConnected, online) ->
                 val wasOnline = previousOnlineState
                 previousOnlineState = online
@@ -297,67 +336,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         _events.tryEmit(msg)
     }
 
-    // --- Developer Setup Activation Code, YouTube Guide URL & Web Version URL ---
-
-    fun refreshSetupActivationCode() {
-        viewModelScope.launch {
-            sessionPrefs.getOrRotateSetupActivationCode()
-        }
-    }
-
-    fun regenerateSetupActivationCode() {
-        viewModelScope.launch {
-            sessionPrefs.regenerateSetupActivationCode()
-            emitMessage("Kode aktivasi setup 6 angka baru berhasil dibuat!")
-        }
-    }
-
-    fun updateDevCodeInterval(hours: Int, minutes: Int) {
-        val totalMinutes = (hours.coerceAtLeast(0) * 60 + minutes.coerceAtLeast(0)).coerceAtLeast(1)
-        viewModelScope.launch {
-            sessionPrefs.setDevCodeIntervalMinutes(totalMinutes.toLong())
-            emitMessage("Durasi pergantian kode disimpan: ${hours} jam ${minutes} menit.")
-        }
-    }
-
-    suspend fun verifySetupActivationCode(input: String): Boolean {
-        val active = sessionPrefs.getOrRotateSetupActivationCode()
-        return input.trim() == active.code
-    }
-
-    fun saveSetupGuideYoutubeUrl(url: String) {
-        viewModelScope.launch {
-            sessionPrefs.saveSetupGuideYoutubeUrl(url)
-            emitMessage("Link YouTube Panduan Setup tersimpan!")
-        }
-    }
-
     fun saveWebAppUrl(url: String) {
         viewModelScope.launch {
             sessionPrefs.saveWebAppUrl(url)
             emitMessage("Link Versi Web tersimpan!")
-        }
-    }
-
-    fun checkRoleDirectToLogin(isOwnerRole: Boolean, onResult: (canGoDirectToLogin: Boolean) -> Unit) {
-        viewModelScope.launch {
-            val savedUrl = sessionPrefs.getSupabaseUrl().trim()
-            val savedKey = SupabaseSyncClient.normalizeAnonKey(sessionPrefs.getSupabaseAnonKey())
-            val sess = repository.sessionFlow.first()
-            if (savedUrl.isBlank() || savedKey.isBlank() || !sess.isDatabaseConnected || sess.isDemoMode) {
-                onResult(false)
-                return@launch
-            }
-            val online = networkMonitor.isCurrentlyOnline()
-            val canSkip = if (online) {
-                repository.verifySavedSupabaseReachable()
-            } else {
-                true // Automatic offline mode: saved credentials + connected local DB
-            }
-            if (canSkip) {
-                sessionPrefs.completeRoleOnboarding(if (isOwnerRole) "OWNER" else "KASIR")
-            }
-            onResult(canSkip)
         }
     }
 
@@ -386,11 +368,310 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- 4-Stage One-Click Supabase Setup Wizard (Client Direct Mode, Token RAM-Only) ---
+
+    fun setWizardEmail(email: String) {
+        _oneClickWizardState.value = _oneClickWizardState.value.copy(
+            email = email.trim(),
+            errorMessage = ""
+        )
+    }
+
+    fun wizardReset() {
+        val currentEmail = _oneClickWizardState.value.email
+        transientManagementToken = ""
+        _oneClickWizardState.value = OneClickWizardState(email = currentEmail)
+    }
+
+    fun wizardAuthenticateAndLoadProjects(email: String, rawSbpToken: String) {
+        val cleanEmail = email.trim().ifBlank { _oneClickWizardState.value.email }
+        val cleanToken = rawSbpToken.trim().ifBlank { transientManagementToken }
+        if (!SupabaseSyncClient.isManagementToken(cleanToken)) {
+            _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                email = cleanEmail,
+                errorMessage = "Masukkan Access Token Supabase (sbp_...) yang valid dari halaman Account -> Access Tokens."
+            )
+            return
+        }
+        transientManagementToken = cleanToken
+        viewModelScope.launch {
+            _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                stage = OneClickSetupStage.AUTH,
+                email = cleanEmail,
+                isLoading = true,
+                progressLabel = "Memverifikasi token & memuat organisasi serta daftar project Supabase...",
+                errorMessage = ""
+            )
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val orgs = SupabaseSyncClient.fetchOrganizations(cleanToken)
+                    val projects = SupabaseSyncClient.fetchProjects(cleanToken)
+                    orgs to projects
+                }
+            }
+            result.onSuccess { (orgs, projects) ->
+                _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                    stage = OneClickSetupStage.PROJECT,
+                    email = cleanEmail,
+                    isLoading = false,
+                    progressLabel = "",
+                    errorMessage = "",
+                    organizations = orgs,
+                    projects = projects
+                )
+            }.onFailure { err ->
+                val readable = SupabaseSyncClient.extractReadableError(err)
+                if (readable.contains("tidak valid", ignoreCase = true) ||
+                    readable.contains("kedaluwarsa", ignoreCase = true) ||
+                    readable.contains("ditolak", ignoreCase = true)
+                ) {
+                    transientManagementToken = ""
+                }
+                _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                    stage = OneClickSetupStage.AUTH,
+                    isLoading = false,
+                    progressLabel = "",
+                    errorMessage = readable
+                )
+            }
+        }
+    }
+
+    fun wizardSelectExistingAndInit(project: SupabaseProjectInfo) {
+        val token = transientManagementToken
+        if (!SupabaseSyncClient.isManagementToken(token)) {
+            _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                stage = OneClickSetupStage.AUTH,
+                isLoading = false,
+                errorMessage = "Sesi token sementara telah dibersihkan. Tempel ulang Access Token sbp_... untuk melanjutkan."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                stage = OneClickSetupStage.SCHEMA_INIT,
+                isLoading = true,
+                selectedProjectRef = project.ref,
+                progressLabel = "Memeriksa kesiapan project '${project.name}'...",
+                errorMessage = ""
+            )
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    var currentStatus = project
+                    if (!currentStatus.isHealthy) {
+                        var attempts = 0
+                        while (!currentStatus.isHealthy && attempts < 36) {
+                            _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                                progressLabel = "Menunggu project '${project.name}' aktif (${currentStatus.status.ifBlank { "STARTING" }})..."
+                            )
+                            delay(2_500L)
+                            currentStatus = SupabaseSyncClient.getProjectStatus(token, project.ref)
+                            attempts++
+                        }
+                        if (!currentStatus.isHealthy) {
+                            throw IllegalStateException(
+                                "Project '${project.name}' belum berstatus aktif (${currentStatus.status}). Coba lagi beberapa detik lagi."
+                            )
+                        }
+                    }
+
+                    _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                        progressLabel = "Menjalankan inisialisasi 14 tabel, RLS, & storage otomatis..."
+                    )
+                    SupabaseSyncClient.executeDatabaseQuery(
+                        managementToken = token,
+                        projectRef = project.ref,
+                        sql = SupabaseSyncClient.SUPABASE_SCHEMA_SQL
+                    )
+
+                    _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                        progressLabel = "Mengambil URL & Anon Key aman untuk aplikasi..."
+                    )
+                    val anonKey = SupabaseSyncClient.fetchAnonApiKeyStrict(token, project.ref)
+                    project.supabaseUrl to anonKey
+                }
+            }
+            res.onSuccess { (url, anonKey) ->
+                transientManagementToken = ""
+                _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                    stage = OneClickSetupStage.READY,
+                    isLoading = false,
+                    progressLabel = "Database siap dihubungkan!",
+                    errorMessage = "",
+                    connectedUrl = url,
+                    connectedAnonKey = anonKey
+                )
+            }.onFailure { err ->
+                _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                    stage = OneClickSetupStage.SCHEMA_INIT,
+                    isLoading = false,
+                    progressLabel = "",
+                    errorMessage = SupabaseSyncClient.extractReadableError(err)
+                )
+            }
+        }
+    }
+
+    fun wizardCreateProjectAndInit(
+        projectName: String,
+        organizationId: String,
+        region: String,
+        dbPassword: String
+    ) {
+        val token = transientManagementToken
+        if (!SupabaseSyncClient.isManagementToken(token)) {
+            _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                stage = OneClickSetupStage.AUTH,
+                isLoading = false,
+                errorMessage = "Sesi token sementara telah dibersihkan. Tempel ulang Access Token sbp_... untuk melanjutkan."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                stage = OneClickSetupStage.SCHEMA_INIT,
+                isLoading = true,
+                progressLabel = "Membuat project Supabase '${projectName.trim()}'...",
+                errorMessage = ""
+            )
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val created = SupabaseSyncClient.createProject(
+                        managementToken = token,
+                        name = projectName,
+                        organizationId = organizationId,
+                        region = region,
+                        dbPassword = dbPassword
+                    )
+                    _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                        selectedProjectRef = created.ref,
+                        progressLabel = "Menunggu database & API project '${created.name}' aktif (biasanya 20–60 detik)..."
+                    )
+                    var currentStatus = created
+                    var attempts = 0
+                    while (!currentStatus.isHealthy && attempts < 48) {
+                        delay(2_500L)
+                        currentStatus = SupabaseSyncClient.getProjectStatus(token, created.ref)
+                        _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                            progressLabel = "Menyiapkan server PostgreSQL (${currentStatus.status.ifBlank { "STARTING" }})..."
+                        )
+                        attempts++
+                    }
+                    if (!currentStatus.isHealthy) {
+                        throw IllegalStateException(
+                            "Project '${created.name}' masih dalam proses booting di Supabase (${currentStatus.status}). Pilih project ini dari daftar sebentar lagi."
+                        )
+                    }
+
+                    _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                        progressLabel = "Menginisialisasi tabel, RLS, & storage otomatis..."
+                    )
+                    var schemaErr: Throwable? = null
+                    var schemaOk = false
+                    repeat(3) { tryIdx ->
+                        val qRes = runCatching {
+                            SupabaseSyncClient.executeDatabaseQuery(
+                                managementToken = token,
+                                projectRef = created.ref,
+                                sql = SupabaseSyncClient.SUPABASE_SCHEMA_SQL
+                            )
+                        }
+                        if (qRes.isSuccess) {
+                            schemaOk = true
+                            return@repeat
+                        }
+                        schemaErr = qRes.exceptionOrNull()
+                        if (tryIdx < 2) delay(2_000L)
+                    }
+                    if (!schemaOk && schemaErr != null) throw schemaErr!!
+
+                    _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                        progressLabel = "Mengambil URL & Anon Key aman..."
+                    )
+                    val anonKey = SupabaseSyncClient.fetchAnonApiKeyStrict(token, created.ref)
+                    created.supabaseUrl to anonKey
+                }
+            }
+            res.onSuccess { (url, anonKey) ->
+                transientManagementToken = ""
+                _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                    stage = OneClickSetupStage.READY,
+                    isLoading = false,
+                    progressLabel = "Project & skema database siap dihubungkan!",
+                    errorMessage = "",
+                    connectedUrl = url,
+                    connectedAnonKey = anonKey
+                )
+            }.onFailure { err ->
+                _oneClickWizardState.value = _oneClickWizardState.value.copy(
+                    stage = OneClickSetupStage.SCHEMA_INIT,
+                    isLoading = false,
+                    progressLabel = "",
+                    errorMessage = SupabaseSyncClient.extractReadableError(err)
+                )
+            }
+        }
+    }
+
+    fun wizardBackToProjects() {
+        val state = _oneClickWizardState.value
+        val targetStage = if (transientManagementToken.isNotBlank() && state.projects.isNotEmpty()) {
+            OneClickSetupStage.PROJECT
+        } else {
+            OneClickSetupStage.AUTH
+        }
+        _oneClickWizardState.value = state.copy(
+            stage = targetStage,
+            isLoading = false,
+            progressLabel = "",
+            errorMessage = ""
+        )
+    }
+
+    fun wizardFinalizeConnection(onConnected: (resolvedUrl: String, resolvedKey: String) -> Unit) {
+        val state = _oneClickWizardState.value
+        if (state.connectedUrl.isBlank() || state.connectedAnonKey.isBlank()) {
+            _oneClickWizardState.value = state.copy(
+                stage = OneClickSetupStage.AUTH,
+                errorMessage = "Konfigurasi project belum lengkap. Ulangi langkah setup."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menghubungkan & menyinkronkan database ke Kasir KU..."
+            val res = repository.connectSupabaseDatabase(
+                rawUrl = state.connectedUrl,
+                rawAnonKey = state.connectedAnonKey,
+                connectionLabel = state.email.ifBlank { "supabase@kasirku.app" }
+            ) { step ->
+                _busyMessage.value = step
+            }
+            _isBusy.value = false
+            res.onSuccess { sess ->
+                val resolvedUrl = sess.supabaseUrl.ifBlank { state.connectedUrl }
+                val resolvedKey = sessionPrefs.getSupabaseAnonKey().ifBlank { state.connectedAnonKey }
+                transientManagementToken = ""
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
+                    url = resolvedUrl,
+                    checkedAt = Formatters.currentTime()
+                )
+                emitMessage("Database Supabase berhasil terhubung!")
+                _oneClickWizardState.value = OneClickWizardState(email = state.email)
+                onConnected(resolvedUrl, resolvedKey)
+            }.onFailure { err ->
+                _oneClickWizardState.value = state.copy(
+                    errorMessage = SupabaseSyncClient.extractReadableError(err)
+                )
+                emitMessage("Gagal menghubungkan database: ${SupabaseSyncClient.extractReadableError(err)}")
+            }
+        }
+    }
+
     fun connectSupabaseOneClick(
         rawUrl: String,
         rawAnonKey: String,
         clipboardSnippet: String = "",
-        onboardingRole: String? = null,
         onFieldsResolved: (String, String) -> Unit = { _, _ -> },
         onNeedsCredentials: () -> Unit = {},
         onSuccess: () -> Unit
@@ -442,14 +723,15 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 "Menghubungkan & menyinkronkan Supabase..."
             }
-            val res = repository.connectSupabaseDatabase(finalUrl, finalKey) { step ->
+            val res = repository.connectSupabaseDatabase(
+                rawUrl = finalUrl,
+                rawAnonKey = finalKey,
+                connectionLabel = _oneClickWizardState.value.email.ifBlank { "supabase@kasirku.app" }
+            ) { step ->
                 _busyMessage.value = step
             }
             _isBusy.value = false
             res.onSuccess { session ->
-                if (!onboardingRole.isNullOrBlank()) {
-                    sessionPrefs.completeRoleOnboarding(onboardingRole)
-                }
                 val resolvedUrl = session.supabaseUrl.ifBlank { finalUrl }
                 val resolvedKey = sessionPrefs.getSupabaseAnonKey().ifBlank { finalKey }
                 onFieldsResolved(resolvedUrl, resolvedKey)
@@ -525,6 +807,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val sess = repository.sessionFlow.first()
             if (sess.isDemoMode || sess.databaseId == KasirRepository.DEMO_DB_ID) {
                 _supabaseConnectionStatus.value = SupabaseConnectionStatus.DemoMode
+                return@launch
+            }
+            if (sess.isLocalLimitedMode || sess.databaseId == KasirRepository.LOCAL_LIMITED_DB_ID) {
+                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
+                _supabaseConnectionStatus.value = SupabaseConnectionStatus.LocalLimited(usedToday = usedToday)
                 return@launch
             }
 
@@ -675,78 +962,20 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun completeRoleOnboarding(role: String, onDone: () -> Unit) {
-        viewModelScope.launch {
-            sessionPrefs.completeRoleOnboarding(role)
-            onDone()
-        }
-    }
-
-    fun connectSupabaseForKasir(
-        rawUrl: String,
-        rawAnonKey: String,
-        isOwner: Boolean = false,
-        onSuccess: () -> Unit
-    ) {
-        viewModelScope.launch {
-            val cleanUrl = SupabaseSyncClient.extractSupabaseUrl(rawUrl)
-                .ifBlank { rawUrl.trim().trimEnd('/') }
-            val cleanKey = SupabaseSyncClient.extractAnonKeyOnly(rawAnonKey)
-                .ifBlank { SupabaseSyncClient.normalizeAnonKey(rawAnonKey) }
-
-            if (cleanUrl.isBlank() || !cleanUrl.startsWith("https://")) {
-                emitMessage("Masukkan atau tempel URL Supabase yang valid (diawali https://).")
-                return@launch
-            }
-            if (cleanKey.isBlank()) {
-                val hint = if (isOwner) {
-                    "Masukkan atau tempel Kode Anon Key dari Supabase Anda."
-                } else {
-                    "Masukkan atau tempel Kode Anon Key Supabase dari Owner."
-                }
-                emitMessage(hint)
-                return@launch
-            }
-
-            val roleLabel = if (isOwner) "Owner" else "Karyawan"
-            val onboardingKey = if (isOwner) "OWNER" else "KASIR"
-
-            _isBusy.value = true
-            _busyMessage.value = "Menghubungkan perangkat $roleLabel ke Supabase..."
-            val res = repository.connectSupabaseDatabase(cleanUrl, cleanKey) { step ->
-                _busyMessage.value = step
-            }
-            _isBusy.value = false
-            res.onSuccess {
-                sessionPrefs.completeRoleOnboarding(onboardingKey)
-                _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
-                    url = cleanUrl,
-                    checkedAt = Formatters.currentTime()
-                )
-                emitMessage("Perangkat $roleLabel terhubung! Silakan login dengan akun $roleLabel Anda.")
-                onSuccess()
-            }.onFailure { err ->
-                val readable = SupabaseSyncClient.extractReadableError(err)
-                _supabaseConnectionStatus.value = SupabaseConnectionStatus.Disconnected(
-                    url = cleanUrl,
-                    reason = readable,
-                    hasSavedCredentials = cleanKey.isNotBlank()
-                )
-                emitMessage("Gagal menghubungkan Supabase: $readable")
-            }
-        }
-    }
-
     fun syncDatabase() {
         if (sessionState.value.isDemoMode) {
             emitMessage("Mode Demo berjalan penuh secara lokal (data terhapus saat keluar aplikasi).")
+            return
+        }
+        if (sessionState.value.isLocalLimitedMode) {
+            emitMessage("Database Lokal berjalan di perangkat (maks ${KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS} transaksi/hari).")
             return
         }
         viewModelScope.launch {
             _isBusy.value = true
             _busyMessage.value = "Menyinkronkan data dengan Supabase..."
             SyncCoordinator.clearUnavailableOptionalTablesCache()
-            val res = SyncCoordinator.runSyncInternal(context)
+            val res = SyncCoordinator.runSyncInternal(context, forceFullReconcile = true)
             _isBusy.value = false
             res.onSuccess { synced ->
                 val msg = if (synced > 0) {
@@ -764,6 +993,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     fun syncPendingOfflineData() {
         if (sessionState.value.isDemoMode) {
             emitMessage("Mode Demo tidak memerlukan sinkronisasi cloud.")
+            return
+        }
+        if (sessionState.value.isLocalLimitedMode) {
+            emitMessage("Database Lokal tidak terhubung ke cloud.")
             return
         }
         viewModelScope.launch {
@@ -787,15 +1020,34 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun resolveStartupDestination(): StartupDestination =
         repository.resolveStartupDestination()
 
+    fun enterLocalLimitedDatabase(onReady: (StartupDestination) -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menyiapkan Database Lokal..."
+            clearCart()
+            _lastCompletedTransaction.value = null
+            val res = repository.startLocalLimitedDatabase()
+            _isBusy.value = false
+            res.onSuccess { destination ->
+                verifySupabaseConnection(silent = true)
+                emitMessage("Database Lokal aktif (maks ${KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS} transaksi/hari).")
+                onReady(destination)
+            }.onFailure { err ->
+                emitMessage("Gagal menyiapkan Database Lokal: ${err.message}")
+            }
+        }
+    }
+
     fun enterDemoMode(autoLoginRole: String?, onReady: (StartupDestination) -> Unit) {
         viewModelScope.launch {
             _isBusy.value = true
-            _busyMessage.value = "Menyiapkan Mode Demo Full Akses..."
+            _busyMessage.value = "Menyiapkan Mode Demo Sementara..."
             clearCart()
-            val res = repository.startDemoDatabase(autoLoginRole)
+            _lastCompletedTransaction.value = null
+            val res = repository.startDemoDatabase(autoLoginRole = autoLoginRole, freshSession = true)
             _isBusy.value = false
             res.onSuccess { destination ->
-                emitMessage("Mode Demo Full Akses aktif! Data lokal otomatis terhapus saat keluar aplikasi.")
+                emitMessage("Mode Demo aktif! Data sementara tidak akan disimpan permanen.")
                 onReady(destination)
             }.onFailure { err ->
                 emitMessage("Gagal membuka Mode Demo: ${err.message}")
@@ -853,7 +1105,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // 2. Only hit network (single lightweight 'users' table, max 4s) if no local match found
-            if (matched == null && !sessionState.value.isDemoMode && networkMonitor.isCurrentlyOnline()) {
+            if (matched == null && sessionState.value.isCloudDatabase && networkMonitor.isCurrentlyOnline()) {
                 _isBusy.value = true
                 _busyMessage.value = "Memverifikasi akun..."
                 withTimeoutOrNull(4_000L) {
@@ -876,7 +1128,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     description = "${matched.nama} (${matched.role}) login ke kasir",
                     actor = matched
                 )
-                if (!sessionState.value.isDemoMode) {
+                if (sessionState.value.isCloudDatabase) {
                     SyncCoordinator.triggerBackgroundSync(getApplication())
                 }
                 emitMessage("Selamat datang, ${matched.nama} (${matched.role})")
@@ -890,7 +1142,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     fun logout(onDone: () -> Unit) {
         viewModelScope.launch {
             clearCart()
-            sessionPrefs.clearUserSession()
+            _lastCompletedTransaction.value = null
+            if (sessionState.value.isDemoMode) {
+                repository.exitDemoMode()
+            } else {
+                sessionPrefs.clearUserSession()
+            }
             onDone()
         }
     }
@@ -1169,6 +1426,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     emitMessage(err)
                     return@launch
                 }
+            } else if (sessionState.value.isLocalLimitedMode) {
+                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
+                KasirRepository.validateLocalDailyQuota(usedToday)?.let { err ->
+                    emitMessage(err)
+                    return@launch
+                }
             }
             val liveStockMap = products.value.associate { it.id to it.stok }
             val calcResult = SplitBillCalculator.calculate(
@@ -1204,8 +1467,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 LoyaltyCalculator.computeEarnedPoints(calc.grandTotal, tier, lCfg)
             } else 0
 
+            val trxId = Formatters.generateId("TRX")
+            if (!consumeCoinForTransactionOrShowError(trxId)) {
+                _isBusy.value = false
+                return@launch
+            }
             val trx = TransactionRecord(
-                idTransaksi = Formatters.generateId("TRX"),
+                idTransaksi = trxId,
                 tanggal = Formatters.todayDate(),
                 waktu = Formatters.currentTime(),
                 kasir = cashierName,
@@ -1274,6 +1542,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     emitMessage(err)
                     return@launch
                 }
+            } else if (sessionState.value.isLocalLimitedMode) {
+                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
+                KasirRepository.validateLocalDailyQuota(usedToday)?.let { err ->
+                    emitMessage(err)
+                    return@launch
+                }
             }
             val total = items.sumOf { it.subtotal }
             // Verify every cart product quantity is 100% allocated across splitParts
@@ -1301,8 +1575,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val totalPaid = cleanSplits.sumOf { it.paid }
             val totalChange = cleanSplits.sumOf { it.change }
 
+            val trxId = Formatters.generateId("TRX")
+            if (!consumeCoinForTransactionOrShowError(trxId)) {
+                _isBusy.value = false
+                return@launch
+            }
             val trx = TransactionRecord(
-                idTransaksi = Formatters.generateId("TRX"),
+                idTransaksi = trxId,
                 tanggal = Formatters.todayDate(),
                 waktu = Formatters.currentTime(),
                 kasir = cashierName,
@@ -1372,6 +1651,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     emitMessage(err)
                     return@launch
                 }
+            } else if (sessionState.value.isLocalLimitedMode) {
+                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
+                KasirRepository.validateLocalDailyQuota(usedToday)?.let { err ->
+                    emitMessage(err)
+                    return@launch
+                }
             }
             _isBusy.value = true
             _busyMessage.value = "Menyimpan transaksi..."
@@ -1409,8 +1694,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     selectedOrders.mapNotNull { it.parseCustomerName().takeIf(String::isNotBlank) }
                         .distinct().joinToString(" + ").ifBlank { "Pesanan Gabungan" }
                 }
+                val mergedId = Formatters.generateId("TRX")
+                if (!consumeCoinForTransactionOrShowError(mergedId)) {
+                    _isBusy.value = false
+                    return@launch
+                }
                 val mergedTrx = TransactionRecord(
-                    idTransaksi = Formatters.generateId("TRX"),
+                    idTransaksi = mergedId,
                     tanggal = Formatters.todayDate(),
                     waktu = Formatters.currentTime(),
                     kasir = cashierName,
@@ -1572,8 +1862,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 mode.label
             }
+            val trxId = Formatters.generateId("TRX")
+            if (!consumeCoinForTransactionOrShowError(trxId)) {
+                _isBusy.value = false
+                return@launch
+            }
             val trx = TransactionRecord(
-                idTransaksi = Formatters.generateId("TRX"),
+                idTransaksi = trxId,
                 tanggal = Formatters.todayDate(),
                 waktu = Formatters.currentTime(),
                 kasir = cashierName,
@@ -1833,6 +2128,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     emitMessage(err)
                     return@launch
                 }
+            } else if (sessionState.value.isLocalLimitedMode) {
+                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
+                KasirRepository.validateLocalDailyQuota(usedToday)?.let { err ->
+                    emitMessage(err)
+                    return@launch
+                }
             }
             _isBusy.value = true
             _busyMessage.value = "Menggabungkan pesanan..."
@@ -1896,7 +2197,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 metode = metode,
                 nominal = nominal,
                 keterangan = keterangan.ifBlank { "Kas $jenisTransaksi ($metode)" },
-                inputOleh = currentUser.value?.nama ?: "Owner"
+                inputOleh = currentUser.value?.nama?.ifBlank { currentUser.value?.username ?: "Pengguna" } ?: "Pengguna"
             )
             val res = repository.appendCashFlow(record)
             _isBusy.value = false
@@ -2056,7 +2357,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             _isBusy.value = true
             _busyMessage.value = "Membaca file ${reportType.title}..."
             val activeProducts = products.value
-            val staffName = currentUser.value?.nama?.ifBlank { "Owner" } ?: "Owner"
+            val staffName = currentUser.value?.nama?.ifBlank { currentUser.value?.username ?: "Pengguna" } ?: "Pengguna"
 
             val result: Result<String> = when (reportType) {
                 ReportExcelType.TRANSAKSI_PENJUALAN -> {
@@ -2379,7 +2680,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                                 supplier = null,
                                 noReferensi = "AI-INIT",
                                 catatan = "Stok awal produk dari AI Produk",
-                                petugas = currentUser.value?.nama ?: "Owner",
+                                petugas = currentUser.value?.nama?.ifBlank { currentUser.value?.username ?: "Pengguna" } ?: "Pengguna",
                                 catatKasKeluar = false
                             )
                         },
@@ -2481,7 +2782,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 supplier = supplier,
                 noReferensi = noReferensi,
                 catatan = catatan,
-                petugas = currentUser.value?.nama ?: "Owner",
+                petugas = currentUser.value?.nama?.ifBlank { currentUser.value?.username ?: "Pengguna" } ?: "Pengguna",
                 catatKasKeluar = catatKasKeluar,
                 metodeKas = metodeKas
             )
@@ -2515,7 +2816,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 qtyKeluar = qtyKeluar,
                 alasan = alasan,
                 catatan = catatan,
-                petugas = currentUser.value?.nama ?: "Owner"
+                petugas = currentUser.value?.nama?.ifBlank { currentUser.value?.username ?: "Pengguna" } ?: "Pengguna"
             )
             _isBusy.value = false
             res.onSuccess {
@@ -2543,7 +2844,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.applyStockOpname(
                 entries = entries,
                 catatanUmum = catatanUmum,
-                petugas = currentUser.value?.nama ?: "Owner"
+                petugas = currentUser.value?.nama?.ifBlank { currentUser.value?.username ?: "Pengguna" } ?: "Pengguna"
             )
             _isBusy.value = false
             res.onSuccess { adjusted ->
@@ -2697,10 +2998,12 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateOwnerProfile(nama: String, fotoUrl: String, onDone: () -> Unit) {
         val owner = currentUser.value ?: return
+        val cleanName = nama.trim()
         viewModelScope.launch {
             _isBusy.value = true
             _busyMessage.value = "Memperbarui profil Owner..."
-            val res = repository.upsertUser(owner.copy(nama = nama.trim(), fotoUrl = fotoUrl))
+            val res = repository.upsertUser(owner.copy(nama = cleanName, fotoUrl = fotoUrl))
+            sessionPrefs.saveOwnerProfileBackup(cleanName, fotoUrl)
             _isBusy.value = false
             res.onSuccess {
                 emitMessage("Profil Owner berhasil diperbarui!")
@@ -2800,7 +3103,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val res = SyncCoordinator.pingSupabaseNow(context)
             _isBusy.value = false
             res.onSuccess { msg -> emitMessage("Supabase OK: $msg") }
-                .onFailure { err -> emitMessage("Ping Supabase gagal: ${err.message}") }
+                .onFailure { err -> emitMessage("Ping Supabase gagal: ${SupabaseSyncClient.extractReadableError(err)}") }
         }
     }
 
@@ -2998,13 +3301,44 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         asImage: Boolean
     ) {
         val settings = storeSettings.value
-        val res = if (asImage) {
-            WhatsAppManager.sendReceiptImage(context, transaction, settings, customerPhone, settings.waPreferBusiness)
-        } else {
-            WhatsAppManager.sendReceiptText(context, transaction, settings, customerPhone, settings.waPreferBusiness)
+        if (!asImage) {
+            val res = WhatsAppManager.sendReceiptText(
+                context,
+                transaction,
+                settings,
+                customerPhone,
+                settings.waPreferBusiness
+            )
+            res.onSuccess { emitMessage(it) }
+                .onFailure { emitMessage("Gagal membuka WhatsApp: ${it.message}") }
+            return
         }
-        res.onSuccess { emitMessage(it) }
-            .onFailure { emitMessage("Gagal membuka WhatsApp: ${it.message}") }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menyiapkan gambar struk..."
+            val intentRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    WhatsAppManager.buildReceiptImageIntent(
+                        context = context,
+                        transaction = transaction,
+                        settings = settings,
+                        customerPhone = customerPhone,
+                        preferBusiness = settings.waPreferBusiness
+                    )
+                }
+            }
+            _isBusy.value = false
+            intentRes.onSuccess { intent ->
+                runCatching {
+                    context.startActivity(intent)
+                    emitMessage("Mengirim gambar struk ke WhatsApp...")
+                }.onFailure { err ->
+                    emitMessage("Gagal membuka WhatsApp: ${err.message}")
+                }
+            }.onFailure { err ->
+                emitMessage("Gagal membuat gambar struk: ${err.message}")
+            }
+        }
     }
 
     fun saveWhatsAppConfig(storeNumber: String, preferBusiness: Boolean) {
@@ -3143,6 +3477,261 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess(record)
             }.onFailure { err ->
                 emitMessage(err.message ?: "Gagal memproses retur penjualan.")
+            }
+        }
+    }
+
+    // --- Coin Server Integration (Zero-Polling, Lock-Safe, Low Egress) ---
+
+    fun saveAndRefreshCoinPhone(rawPhone: String, onDone: () -> Unit = {}) {
+        if (_coinUiState.value.isLoadingStatus) return
+        val normalized = try {
+            CoinServerClient.normalizePhone08(rawPhone)
+        } catch (e: CoinServerException) {
+            _coinUiState.value = _coinUiState.value.copy(
+                lastError = e.message,
+                lastErrorType = e.errorType
+            )
+            emitMessage(e.message)
+            return
+        }
+        viewModelScope.launch {
+            sessionPrefs.saveCoinWaPhone(normalized)
+            _coinUiState.value = _coinUiState.value.copy(
+                phone08 = normalized,
+                isLoadingStatus = true,
+                lastError = null,
+                lastErrorType = null
+            )
+            val statusRes = coinClient.getStatus(normalized)
+            val packages = coinClient.getPackages().getOrNull() ?: _coinUiState.value.packages
+            statusRes.onSuccess { snapshot ->
+                _coinUiState.value = _coinUiState.value.copy(
+                    phone08 = normalized,
+                    isLoadingStatus = false,
+                    statusSnapshot = snapshot,
+                    packages = packages,
+                    lastError = null,
+                    lastErrorType = null,
+                    lastUpdatedLabel = Formatters.currentTime()
+                )
+                emitMessage("Status Coin Server berhasil dimuat untuk $normalized.")
+                onDone()
+            }.onFailure { err ->
+                val coinErr = err as? CoinServerException
+                val msg = coinErr?.message ?: (err.message ?: "Gagal memuat status Coin Server.")
+                _coinUiState.value = _coinUiState.value.copy(
+                    phone08 = normalized,
+                    isLoadingStatus = false,
+                    packages = packages,
+                    lastError = msg,
+                    lastErrorType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
+                )
+                emitMessage(msg)
+            }
+        }
+    }
+
+    fun refreshCoinStatus(silent: Boolean = false) {
+        if (_coinUiState.value.isLoadingStatus) return
+        viewModelScope.launch {
+            val savedPhone = _coinUiState.value.phone08.ifBlank { sessionPrefs.getCoinWaPhone() }
+            if (savedPhone.isBlank()) {
+                if (!silent) {
+                    emitMessage("Masukkan dan simpan nomor WhatsApp (08...) Anda terlebih dahulu.")
+                }
+                return@launch
+            }
+            _coinUiState.value = _coinUiState.value.copy(
+                phone08 = savedPhone,
+                isLoadingStatus = true,
+                lastError = null,
+                lastErrorType = null
+            )
+            val statusRes = coinClient.getStatus(savedPhone)
+            val packages = if (!silent || _coinUiState.value.packages.isEmpty()) {
+                coinClient.getPackages().getOrNull() ?: _coinUiState.value.packages
+            } else {
+                _coinUiState.value.packages
+            }
+            statusRes.onSuccess { snapshot ->
+                _coinUiState.value = _coinUiState.value.copy(
+                    phone08 = savedPhone,
+                    isLoadingStatus = false,
+                    statusSnapshot = snapshot,
+                    packages = packages,
+                    lastError = null,
+                    lastErrorType = null,
+                    lastUpdatedLabel = Formatters.currentTime()
+                )
+                if (!silent) {
+                    emitMessage("Saldo Coin Server diperbarui.")
+                }
+            }.onFailure { err ->
+                val coinErr = err as? CoinServerException
+                val msg = coinErr?.message ?: (err.message ?: "Gagal memperbarui status Coin Server.")
+                _coinUiState.value = _coinUiState.value.copy(
+                    isLoadingStatus = false,
+                    packages = packages,
+                    lastError = msg,
+                    lastErrorType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
+                )
+                if (!silent) {
+                    emitMessage(msg)
+                }
+            }
+        }
+    }
+
+    fun createCoinOrder(packageId: String) {
+        if (_coinUiState.value.isCreatingOrder) return
+        viewModelScope.launch {
+            val savedPhone = _coinUiState.value.phone08.ifBlank { sessionPrefs.getCoinWaPhone() }
+            if (savedPhone.isBlank()) {
+                emitMessage("Konfirmasi nomor WhatsApp (08...) terlebih dahulu sebelum membuat order.")
+                return@launch
+            }
+            _coinUiState.value = _coinUiState.value.copy(
+                phone08 = savedPhone,
+                isCreatingOrder = true,
+                lastError = null,
+                lastErrorType = null
+            )
+            val res = coinClient.createOrder(savedPhone, packageId)
+            res.onSuccess { created ->
+                val currentSnap = _coinUiState.value.statusSnapshot
+                val updatedOrders = listOf(created.order) +
+                    currentSnap?.recentOrders.orEmpty().filterNot { it.orderCode == created.order.orderCode }
+                val updatedSnap = (currentSnap ?: CoinStatusSnapshot()).copy(
+                    paymentInfo = created.paymentInfo,
+                    recentOrders = updatedOrders.take(10)
+                )
+                _coinUiState.value = _coinUiState.value.copy(
+                    isCreatingOrder = false,
+                    statusSnapshot = updatedSnap,
+                    activeOrder = created.order,
+                    lastUpdatedLabel = Formatters.currentTime()
+                )
+                emitMessage(created.message.ifBlank { "Order ${created.order.orderCode} berhasil dibuat!" })
+            }.onFailure { err ->
+                val coinErr = err as? CoinServerException
+                val msg = coinErr?.message ?: (err.message ?: "Gagal membuat order Coin Server.")
+                _coinUiState.value = _coinUiState.value.copy(
+                    isCreatingOrder = false,
+                    lastError = msg,
+                    lastErrorType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
+                )
+                emitMessage(msg)
+            }
+        }
+    }
+
+    fun clearActiveCoinOrder() {
+        _coinUiState.value = _coinUiState.value.copy(activeOrder = null)
+    }
+
+    private suspend fun consumeCoinForTransactionOrShowError(refCode: String): Boolean {
+        if (sessionState.value.isDemoMode) return true
+        val savedPhone = _coinUiState.value.phone08.ifBlank { sessionPrefs.getCoinWaPhone() }
+        if (savedPhone.isBlank()) {
+            val msg = "Konfirmasi nomor WhatsApp (08...) di menu Pusat Coin atau Dashboard terlebih dahulu sebelum bertransaksi."
+            _coinUiState.value = _coinUiState.value.copy(
+                lastError = msg,
+                lastErrorType = CoinErrorType.INVALID_PHONE
+            )
+            emitMessage(msg)
+            return false
+        }
+        _coinUiState.value = _coinUiState.value.copy(isCoinActionBusy = true, lastError = null, lastErrorType = null)
+        val res = coinClient.consumeTransaction(savedPhone, refCode)
+        return res.fold(
+            onSuccess = { consumed ->
+                val currentSnap = _coinUiState.value.statusSnapshot
+                val nextSnap = if (consumed.client != null) {
+                    (currentSnap ?: CoinStatusSnapshot()).copy(client = consumed.client)
+                } else {
+                    currentSnap
+                }
+                _coinUiState.value = _coinUiState.value.copy(
+                    isCoinActionBusy = false,
+                    statusSnapshot = nextSnap,
+                    lastError = null,
+                    lastErrorType = null,
+                    lastUpdatedLabel = Formatters.currentTime()
+                )
+                true
+            },
+            onFailure = { err ->
+                val coinErr = err as? CoinServerException
+                val msg = coinErr?.message ?: (err.message ?: "Transaksi ditahan oleh Coin Server.")
+                _coinUiState.value = _coinUiState.value.copy(
+                    isCoinActionBusy = false,
+                    lastError = msg,
+                    lastErrorType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
+                )
+                emitMessage(msg)
+                false
+            }
+        )
+    }
+
+    fun runExportWithCoinCharge(
+        refCode: String,
+        exportLabel: String,
+        onExportAction: () -> Unit
+    ) {
+        if (_coinUiState.value.isCoinActionBusy || _isBusy.value) return
+        if (sessionState.value.isDemoMode) {
+            onExportAction()
+            return
+        }
+        viewModelScope.launch {
+            val savedPhone = _coinUiState.value.phone08.ifBlank { sessionPrefs.getCoinWaPhone() }
+            if (savedPhone.isBlank()) {
+                val msg = "Konfirmasi nomor WhatsApp (08...) di menu Pusat Coin atau Dashboard terlebih dahulu untuk ekspor data (50 Coin)."
+                _coinUiState.value = _coinUiState.value.copy(
+                    lastError = msg,
+                    lastErrorType = CoinErrorType.INVALID_PHONE
+                )
+                emitMessage(msg)
+                return@launch
+            }
+            _coinUiState.value = _coinUiState.value.copy(
+                isCoinActionBusy = true,
+                lastError = null,
+                lastErrorType = null
+            )
+            _isBusy.value = true
+            _busyMessage.value = "Memverifikasi Coin untuk $exportLabel..."
+            val res = coinClient.consumeExport(savedPhone, refCode)
+            _isBusy.value = false
+            res.onSuccess { consumed ->
+                val currentSnap = _coinUiState.value.statusSnapshot
+                val nextSnap = if (consumed.client != null) {
+                    (currentSnap ?: CoinStatusSnapshot()).copy(client = consumed.client)
+                } else {
+                    currentSnap
+                }
+                _coinUiState.value = _coinUiState.value.copy(
+                    isCoinActionBusy = false,
+                    statusSnapshot = nextSnap,
+                    lastError = null,
+                    lastErrorType = null,
+                    lastUpdatedLabel = Formatters.currentTime()
+                )
+                if (consumed.client == null) {
+                    refreshCoinStatus(silent = true)
+                }
+                onExportAction()
+            }.onFailure { err ->
+                val coinErr = err as? CoinServerException
+                val msg = coinErr?.message ?: (err.message ?: "Ekspor gagal diverifikasi Coin Server.")
+                _coinUiState.value = _coinUiState.value.copy(
+                    isCoinActionBusy = false,
+                    lastError = msg,
+                    lastErrorType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
+                )
+                emitMessage(msg)
             }
         }
     }

@@ -26,3 +26,7 @@ val OnSuccessGreenContainer = Color(0xFF14532D)
 val WarningAmber = Color(0xFFD97706)
 val WarningAmberContainer = Color(0xFFFEF3C7)
 val OnWarningAmberContainer = Color(0xFF78350F)
+
+val InfoTeal = Color(0xFF0F766E)
+val InfoTealContainer = Color(0xFFCCFBF1)
+val OnInfoTealContainer = Color(0xFF134E4A)
