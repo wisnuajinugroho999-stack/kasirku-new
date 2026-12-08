@@ -142,9 +142,9 @@ data class Customer(
 
 enum class PaymentOrderMode(val label: String) {
     BAYAR_LANGSUNG("Bayar Langsung"),
+    BUAT_PESANAN("Buat Pesanan"),
     HARGA_KHUSUS("Harga Khusus"),
     HUTANG("Hutang"),
-    BUAT_PESANAN("Buat Pesanan"),
     GABUNGKAN_PESANAN("Gabungkan Pesanan")
 }
 
@@ -605,27 +605,15 @@ data class SessionState(
     val databaseId: String = "",
     val loggedInUserId: String = "",
     val loggedInUserRole: String = "",
-    val isDemoMode: Boolean = false,
     val isLocalLimitedMode: Boolean = false
 ) {
     val isCloudDatabase: Boolean
         get() = isDatabaseConnected &&
             databaseId.isNotBlank() &&
-            !isDemoMode &&
             !isLocalLimitedMode &&
             databaseId != "DEMO_MODE_DB" &&
             databaseId != "LOCAL_LIMITED_DB"
 }
-
-data class DemoAccountProfile(
-    val id: String,
-    val role: String,
-    val displayName: String,
-    val subtitle: String,
-    val username: String,
-    val accessBadge: String,
-    val highlights: List<String>
-)
 
 data class Supplier(
     val id: String,

@@ -1168,69 +1168,133 @@ fun CheckoutScreen(
             }
         }
 
-        // Bottom Lanjutkan Button
+        // Bottom Action Row: Back + "Bayar Langsung" & "Buat Pesanan" Side-by-Side Horizontally
         Surface(
             color = PureWhite,
             shadowElevation = 8.dp,
             border = BorderStroke(1.dp, SlateBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            val submitCheckout: (PaymentOrderMode, String) -> Unit = { targetMode, settlementStatus ->
+                viewModel.checkoutOrder(
+                    mode = targetMode,
+                    paymentMethod = paymentMethod,
+                    paidAmount = if (paymentMethod == "Non-Tunai" && paidAmount == 0L) effectiveTotal else paidAmount,
+                    customerName = customerName,
+                    customerPhone = customerPhone,
+                    customerNote = customerNote,
+                    saveNewCustomer = saveNewCustomer,
+                    mergeOrderIds = selectedMergeIds,
+                    splitPayments = emptyList(),
+                    specialPriceLabel = if (targetMode == PaymentOrderMode.HARGA_KHUSUS) {
+                        specialPriceLabel.trim().ifBlank { "Khusus" }
+                    } else "",
+                    customCartItems = if (targetMode == PaymentOrderMode.HARGA_KHUSUS) {
+                        specialPriceCartItems
+                    } else null,
+                    specialSettlementStatus = if (targetMode == PaymentOrderMode.HARGA_KHUSUS) {
+                        settlementStatus
+                    } else "Selesai",
+                    voucherCode = if (appliedVoucherValidation.valid) appliedVoucherCode else "",
+                    useMemberTierDiscount = useMemberTierDiscount,
+                    pointsToRedeem = actualPointsRedeemed,
+                    useCreditBalance = useCreditBalance
+                ) { savedTrx ->
+                    val isDirectPaid = targetMode == PaymentOrderMode.BAYAR_LANGSUNG ||
+                        (targetMode == PaymentOrderMode.HARGA_KHUSUS && settlementStatus == "Selesai")
+                    if (autoPrintReceipt && isDirectPaid) {
+                        viewModel.printTransactionReceipt(savedTrx)
+                    }
+                    completedReceipt = savedTrx
+                }
+            }
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
                     .navigationBarsPadding(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
-                    onClick = onBack,
-                    modifier = Modifier.weight(0.4f).height(52.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Kembali")
-                }
-                Button(
-                    onClick = {
-                        viewModel.checkoutOrder(
-                            mode = selectedMode,
-                            paymentMethod = paymentMethod,
-                            paidAmount = if (paymentMethod == "Non-Tunai" && paidAmount == 0L) effectiveTotal else paidAmount,
-                            customerName = customerName,
-                            customerPhone = customerPhone,
-                            customerNote = customerNote,
-                            saveNewCustomer = saveNewCustomer,
-                            mergeOrderIds = selectedMergeIds,
-                            splitPayments = emptyList(),
-                            specialPriceLabel = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
-                                specialPriceLabel.trim().ifBlank { "Khusus" }
-                            } else "",
-                            customCartItems = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
-                                specialPriceCartItems
-                            } else null,
-                            specialSettlementStatus = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
-                                specialSettlementStatus
-                            } else "Selesai",
-                            voucherCode = if (appliedVoucherValidation.valid) appliedVoucherCode else "",
-                            useMemberTierDiscount = useMemberTierDiscount,
-                            pointsToRedeem = actualPointsRedeemed,
-                            useCreditBalance = useCreditBalance
-                        ) { savedTrx ->
-                            val isDirectPaid = selectedMode == PaymentOrderMode.BAYAR_LANGSUNG ||
-                                (selectedMode == PaymentOrderMode.HARGA_KHUSUS && specialSettlementStatus == "Selesai")
-                            if (autoPrintReceipt && isDirectPaid) {
-                                viewModel.printTransactionReceipt(savedTrx)
-                            }
-                            completedReceipt = savedTrx
+                if (selectedMode == PaymentOrderMode.BAYAR_LANGSUNG || selectedMode == PaymentOrderMode.BUAT_PESANAN) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .height(50.dp)
+                                .testTag("checkout_back_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp)
+                        ) {
+                            Text("Kembali", maxLines = 1)
                         }
-                    },
-                    modifier = Modifier
-                        .weight(0.6f)
-                        .height(52.dp)
-                        .testTag("checkout_continue_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                ) {
-                    Text("Lanjutkan", fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = {
+                                selectedMode = PaymentOrderMode.BAYAR_LANGSUNG
+                                submitCheckout(PaymentOrderMode.BAYAR_LANGSUNG, "Selesai")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("checkout_continue_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Text("Bayar Langsung", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                selectedMode = PaymentOrderMode.BUAT_PESANAN
+                                submitCheckout(PaymentOrderMode.BUAT_PESANAN, "Pending")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("checkout_buat_pesanan_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.5.dp, PrimaryBlue),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryBlue),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Text("Buat Pesanan", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onBack,
+                            modifier = Modifier.weight(0.35f).height(52.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Kembali")
+                        }
+                        Button(
+                            onClick = { submitCheckout(selectedMode, specialSettlementStatus) },
+                            modifier = Modifier
+                                .weight(0.65f)
+                                .height(52.dp)
+                                .testTag("checkout_continue_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                        ) {
+                            Text(
+                                text = when (selectedMode) {
+                                    PaymentOrderMode.HUTANG -> "Catat Hutang"
+                                    PaymentOrderMode.GABUNGKAN_PESANAN -> "Gabung Pesanan"
+                                    else -> "Lanjutkan"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,9 +29,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DashboardCustomize
-import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
@@ -39,12 +40,7 @@ import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,9 +70,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.DashboardQuickMenu
+import com.example.ui.components.CoinLetterBadge
+import com.example.ui.components.CoinTopupSuccessDialog
+import com.example.ui.components.HeaderCoinSummaryChip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
@@ -88,8 +89,6 @@ import com.example.ui.theme.SlateBackground
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
 import kotlinx.coroutines.launch
 
@@ -104,6 +103,7 @@ enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
     LAPORAN("Laporan", true),
     TAMBAHAN("Tambahan", true),
     PUSAT_COIN("Pusat Coin", true),
+    SETUP_CLOUD("Setup Cloud", true),
     ATUR_AKSES_CEPAT("Atur Akses Cepat", true),
     PENGATURAN("Pengaturan", true),
     CHECKOUT("Pembayaran", false)
@@ -113,8 +113,7 @@ enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
 @Composable
 fun OwnerMainScreen(
     viewModel: KasirViewModel,
-    onLogout: () -> Unit,
-    onExitDemoToSetup: () -> Unit = {}
+    onLogout: () -> Unit
 ) {
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
@@ -125,11 +124,20 @@ fun OwnerMainScreen(
     val profileSetupCompleted by viewModel.profileSetupCompleted.collectAsStateWithLifecycle()
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
     val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
+    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
+    val topupSuccessNotice by viewModel.coinTopupSuccessNotice.collectAsStateWithLifecycle()
+    val shouldAutoOpenSetupCloud by viewModel.shouldAutoOpenSetupCloud.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var currentPage by remember { mutableStateOf(OwnerPage.DASHBOARD) }
-    var showResetDemoDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(shouldAutoOpenSetupCloud) {
+        if (shouldAutoOpenSetupCloud) {
+            currentPage = OwnerPage.SETUP_CLOUD
+            viewModel.consumeAutoOpenSetupCloud()
+        }
+    }
 
     var produkInitialSubPage by remember { mutableStateOf(ProdukSubPage.MENU) }
     var produkNavNonce by remember { mutableIntStateOf(0) }
@@ -184,7 +192,11 @@ fun OwnerMainScreen(
                         color = SlateTextPrimary
                     )
                     Text(
-                        text = session.connectionLabel.ifBlank { currentUser?.email.orEmpty() },
+                        text = if (session.isCloudDatabase) {
+                            session.connectionLabel.ifBlank { currentUser?.email.orEmpty() }
+                        } else {
+                            currentUser?.role ?: "Owner"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateTextSecondary
                     )
@@ -194,35 +206,6 @@ fun OwnerMainScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = PrimaryBlue
                     )
-                    if (session.isDemoMode) {
-                        Spacer(Modifier.height(8.dp))
-                        Surface(
-                            color = WarningAmberContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "MODE DEMO (DATA TIDAK DISIMPAN)",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = WarningAmber,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    } else if (session.isLocalLimitedMode) {
-                        Spacer(Modifier.height(8.dp))
-                        Surface(
-                            color = PrimaryBlueContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "LOKAL ($localDailyUsed/20 TRX HARI INI)",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = PrimaryBlue,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
                 }
 
                 HorizontalDivider(color = SlateBorder)
@@ -239,6 +222,7 @@ fun OwnerMainScreen(
                     Triple(OwnerPage.LAPORAN, Icons.Default.Assessment, "drawer_laporan"),
                     Triple(OwnerPage.TAMBAHAN, Icons.Default.Apps, "drawer_tambahan"),
                     Triple(OwnerPage.PUSAT_COIN, Icons.Default.MonetizationOn, "drawer_pusat_coin"),
+                    Triple(OwnerPage.SETUP_CLOUD, Icons.Default.CloudUpload, "drawer_setup_cloud"),
                     Triple(OwnerPage.ATUR_AKSES_CEPAT, Icons.Default.DashboardCustomize, "drawer_atur_akses_cepat"),
                     Triple(OwnerPage.PENGATURAN, Icons.Default.Settings, "drawer_pengaturan")
                 )
@@ -266,7 +250,13 @@ fun OwnerMainScreen(
                             currentPage = page
                             scope.launch { drawerState.close() }
                         },
-                        icon = { Icon(icon, contentDescription = null) },
+                        icon = {
+                            if (page == OwnerPage.PUSAT_COIN) {
+                                CoinLetterBadge(sizeDp = 22)
+                            } else {
+                                Icon(icon, contentDescription = null)
+                            }
+                        },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = PrimaryBlueContainer,
                             selectedIconColor = PrimaryBlue,
@@ -279,33 +269,6 @@ fun OwnerMainScreen(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                if (session.isDemoMode) {
-                    HorizontalDivider(color = SlateBorder)
-                    NavigationDrawerItem(
-                        label = { Text("Reset Demo", color = WarningAmber, fontWeight = FontWeight.SemiBold) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            showResetDemoDialog = true
-                        },
-                        icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = WarningAmber) },
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                            .testTag("drawer_reset_demo")
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Keluar Demo (Setup)", color = SlateTextSecondary) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            viewModel.exitDemoToSetup(onExitDemoToSetup)
-                        },
-                        icon = { Icon(Icons.Default.ExitToApp, contentDescription = null, tint = SlateTextSecondary) },
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp, vertical = 2.dp)
-                            .testTag("drawer_exit_demo")
-                    )
-                }
                 HorizontalDivider(color = SlateBorder)
                 NavigationDrawerItem(
                     label = { Text("Logout", color = DangerRed) },
@@ -352,18 +315,40 @@ fun OwnerMainScreen(
                         }
                     },
                     title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(currentPage.title, style = MaterialTheme.typography.titleLarge)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = currentPage.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (currentPage == OwnerPage.DASHBOARD) {
+                                HeaderCoinSummaryChip(
+                                    coinState = coinState,
+                                    onClick = { currentPage = OwnerPage.PUSAT_COIN },
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
                         }
                     },
                     actions = {
-                        if (session.isCloudDatabase) {
-                            SyncStatusPill(
-                                syncStatus = syncStatus,
-                                pendingCount = pendingSyncCount,
-                                onClick = { viewModel.syncDatabase() }
-                            )
-                        }
+                        SyncStatusPill(
+                            syncStatus = syncStatus,
+                            pendingCount = pendingSyncCount,
+                            isCloudConnected = session.isCloudDatabase,
+                            onClick = {
+                                if (session.isCloudDatabase) {
+                                    viewModel.syncDatabase()
+                                } else {
+                                    currentPage = OwnerPage.SETUP_CLOUD
+                                }
+                            }
+                        )
                     }
                 )
             }
@@ -377,7 +362,6 @@ fun OwnerMainScreen(
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
-                    isDemoMode = session.isDemoMode,
                     isLocalLimitedMode = session.isLocalLimitedMode,
                     localDailyUsed = localDailyUsed
                 )
@@ -490,11 +474,17 @@ fun OwnerMainScreen(
                             navigationNonce = tambahanNavNonce
                         )
                         OwnerPage.PUSAT_COIN -> PusatCoinScreen(viewModel = viewModel)
+                        OwnerPage.SETUP_CLOUD -> SetupDatabaseScreen(
+                            viewModel = viewModel,
+                            onNavigateToLogin = { currentPage = OwnerPage.DASHBOARD },
+                            onNavigateToMain = { currentPage = OwnerPage.DASHBOARD },
+                            onBackToModeSelect = { currentPage = OwnerPage.DASHBOARD },
+                            isEmbedded = true
+                        )
                         OwnerPage.ATUR_AKSES_CEPAT -> AturAksesCepatScreen(viewModel = viewModel)
                         OwnerPage.PENGATURAN -> SettingsScreen(
                             viewModel = viewModel,
-                            onLogout = { viewModel.logout(onLogout) },
-                            onExitDemoToSetup = onExitDemoToSetup
+                            onLogout = { viewModel.logout(onLogout) }
                         )
                     }
                 }
@@ -502,7 +492,14 @@ fun OwnerMainScreen(
         }
     }
 
-    if (!profileSetupCompleted && !session.isDemoMode && currentUser != null) {
+    topupSuccessNotice?.let { notice ->
+        CoinTopupSuccessDialog(
+            notice = notice,
+            onDismiss = { viewModel.dismissCoinTopupSuccessNotice() }
+        )
+    }
+
+    if (!profileSetupCompleted && currentUser != null) {
         ProfileCompletionPopupDialog(
             initialOwnerName = currentUser?.nama.orEmpty().ifBlank { savedOwnerProfile.first },
             initialStoreSettings = storeSettings,
@@ -516,27 +513,6 @@ fun OwnerMainScreen(
                 )
             },
             onDismissLater = { viewModel.dismissOwnerAndStoreProfilePopup() }
-        )
-    }
-
-    if (showResetDemoDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDemoDialog = false },
-            icon = { Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber) },
-            title = { Text("Reset Mode Demo?") },
-            text = { Text("Semua produk, stok gudang, supplier, transaksi, dan kas lokal di Mode Demo akan dikembalikan ke 0.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showResetDemoDialog = false
-                        viewModel.resetDemo { currentPage = OwnerPage.DASHBOARD }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) { Text("Reset Demo") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetDemoDialog = false }) { Text("Batal") }
-            }
         )
     }
 }

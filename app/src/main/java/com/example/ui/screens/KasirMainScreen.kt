@@ -37,7 +37,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCard
 import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
@@ -49,9 +49,6 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -77,6 +74,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,9 +84,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.CashFlowBottomSheet
+import com.example.ui.components.CoinLetterBadge
+import com.example.ui.components.CoinTopupSuccessDialog
+import com.example.ui.components.HeaderCoinSummaryChip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
@@ -103,8 +105,6 @@ import com.example.ui.theme.SlateTextMuted
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessGreen
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.Formatters
 import kotlinx.coroutines.launch
@@ -121,15 +121,15 @@ private enum class KasirPage(val label: String, val shortLabel: String = label) 
     PELANGGAN("Pelanggan"),
     RETUR("Retur Penjualan", "Retur"),
     GENERATE_BARCODE("Generate Barcode / QR"),
-    PUSAT_COIN("Pusat Coin", "Coin")
+    PUSAT_COIN("Pusat Coin", "Coin"),
+    SETUP_CLOUD("Setup Cloud", "Cloud")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KasirMainScreen(
     viewModel: KasirViewModel,
-    onLogout: () -> Unit,
-    onExitDemoToSetup: () -> Unit = {}
+    onLogout: () -> Unit
 ) {
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
@@ -140,13 +140,23 @@ fun KasirMainScreen(
     val profileSetupCompleted by viewModel.profileSetupCompleted.collectAsStateWithLifecycle()
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
     val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
+    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
+    val topupSuccessNotice by viewModel.coinTopupSuccessNotice.collectAsStateWithLifecycle()
+    val shouldAutoOpenSetupCloud by viewModel.shouldAutoOpenSetupCloud.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var selectedPage by remember { mutableStateOf(KasirPage.POS) }
     var isCheckoutOpen by remember { mutableStateOf(false) }
-    var showResetDemoDialog by remember { mutableStateOf(false) }
     var showTutupKasirDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(shouldAutoOpenSetupCloud) {
+        if (shouldAutoOpenSetupCloud) {
+            isCheckoutOpen = false
+            selectedPage = KasirPage.SETUP_CLOUD
+            viewModel.consumeAutoOpenSetupCloud()
+        }
+    }
 
     BackHandler(enabled = drawerState.isOpen || isCheckoutOpen || selectedPage != KasirPage.POS) {
         when {
@@ -214,7 +224,8 @@ fun KasirMainScreen(
                     Triple(KasirPage.PELANGGAN, Icons.Default.People, "kasir_drawer_pelanggan"),
                     Triple(KasirPage.RETUR, Icons.Default.AssignmentReturn, "kasir_drawer_retur"),
                     Triple(KasirPage.GENERATE_BARCODE, Icons.Default.QrCode2, "kasir_drawer_generate_barcode"),
-                    Triple(KasirPage.PUSAT_COIN, Icons.Default.MonetizationOn, "kasir_drawer_pusat_coin")
+                    Triple(KasirPage.PUSAT_COIN, Icons.Default.MonetizationOn, "kasir_drawer_pusat_coin"),
+                    Triple(KasirPage.SETUP_CLOUD, Icons.Default.CloudUpload, "kasir_drawer_setup_cloud")
                 )
 
                 drawerItems.forEach { (page, icon, tag) ->
@@ -226,7 +237,13 @@ fun KasirMainScreen(
                             selectedPage = page
                             scope.launch { drawerState.close() }
                         },
-                        icon = { Icon(icon, contentDescription = null) },
+                        icon = {
+                            if (page == KasirPage.PUSAT_COIN) {
+                                CoinLetterBadge(sizeDp = 22)
+                            } else {
+                                Icon(icon, contentDescription = null)
+                            }
+                        },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = PrimaryBlueContainer,
                             selectedIconColor = PrimaryBlue,
@@ -252,29 +269,6 @@ fun KasirMainScreen(
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                         .testTag("kasir_drawer_tutup_kasir")
                 )
-                if (session.isDemoMode) {
-                    HorizontalDivider(color = SlateBorder)
-                    NavigationDrawerItem(
-                        label = { Text("Reset Demo", color = WarningAmber, fontWeight = FontWeight.SemiBold) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            showResetDemoDialog = true
-                        },
-                        icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = WarningAmber) },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Keluar Demo (Setup)", color = SlateTextSecondary) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            viewModel.exitDemoToSetup(onExitDemoToSetup)
-                        },
-                        icon = { Icon(Icons.Default.ExitToApp, contentDescription = null, tint = SlateTextSecondary) },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                    )
-                }
                 HorizontalDivider(color = SlateBorder)
                 NavigationDrawerItem(
                     label = { Text("Logout", color = DangerRed) },
@@ -316,48 +310,49 @@ fun KasirMainScreen(
                         }
                     },
                     title = {
-                        Column {
-                            Text(
-                                text = if (isCheckoutOpen) "Pembayaran" else selectedPage.label,
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Text(
-                                text = "Karyawan: ${currentUser?.nama ?: "Karyawan"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateTextSecondary
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                Text(
+                                    text = if (isCheckoutOpen) "Pembayaran" else selectedPage.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = currentUser?.nama ?: "Karyawan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateTextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            if (!isCheckoutOpen) {
+                                HeaderCoinSummaryChip(
+                                    coinState = coinState,
+                                    onClick = { selectedPage = KasirPage.PUSAT_COIN },
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                            }
                         }
                     },
                     actions = {
-                        if (session.isCloudDatabase) {
-                            SyncStatusPill(
-                                syncStatus = syncStatus,
-                                pendingCount = pendingSyncCount,
-                                onClick = { viewModel.syncDatabase() }
-                            )
-                        }
-                        if (session.isDemoMode) {
-                            IconButton(
-                                onClick = { showResetDemoDialog = true },
-                                modifier = Modifier.testTag("kasir_reset_demo_button")
-                            ) {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = "Reset Demo",
-                                    tint = WarningAmber
-                                )
+                        SyncStatusPill(
+                            syncStatus = syncStatus,
+                            pendingCount = pendingSyncCount,
+                            isCloudConnected = session.isCloudDatabase,
+                            onClick = {
+                                if (session.isCloudDatabase) {
+                                    viewModel.syncDatabase()
+                                } else {
+                                    isCheckoutOpen = false
+                                    selectedPage = KasirPage.SETUP_CLOUD
+                                }
                             }
-                            IconButton(
-                                onClick = { viewModel.exitDemoToSetup(onExitDemoToSetup) },
-                                modifier = Modifier.testTag("kasir_exit_demo_button")
-                            ) {
-                                Icon(
-                                    Icons.Default.ExitToApp,
-                                    contentDescription = "Keluar Mode Demo",
-                                    tint = SlateTextSecondary
-                                )
-                            }
-                        }
+                        )
                         IconButton(
                             onClick = { viewModel.logout(onLogout) },
                             modifier = Modifier.testTag("kasir_logout_button")
@@ -407,44 +402,9 @@ fun KasirMainScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (session.isDemoMode) {
-                    Surface(
-                        color = WarningAmberContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Mode Demo (Data Tidak Disimpan) • Terhapus saat keluar",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = SlateTextPrimary
-                                )
-                            }
-                            TextButton(
-                                onClick = { showResetDemoDialog = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) {
-                                Text("Reset Demo", color = DangerRed, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
-                    isDemoMode = session.isDemoMode,
                     isLocalLimitedMode = session.isLocalLimitedMode,
                     localDailyUsed = localDailyUsed
                 )
@@ -489,11 +449,25 @@ fun KasirMainScreen(
                             KasirPage.RETUR -> SalesReturnScreen(viewModel = viewModel)
                             KasirPage.GENERATE_BARCODE -> BarcodeGeneratorScreen(viewModel = viewModel)
                             KasirPage.PUSAT_COIN -> PusatCoinScreen(viewModel = viewModel)
+                            KasirPage.SETUP_CLOUD -> SetupDatabaseScreen(
+                                viewModel = viewModel,
+                                onNavigateToLogin = { selectedPage = KasirPage.POS },
+                                onNavigateToMain = { selectedPage = KasirPage.POS },
+                                onBackToModeSelect = { selectedPage = KasirPage.POS },
+                                isEmbedded = true
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    topupSuccessNotice?.let { notice ->
+        CoinTopupSuccessDialog(
+            notice = notice,
+            onDismiss = { viewModel.dismissCoinTopupSuccessNotice() }
+        )
     }
 
     if (showTutupKasirDialog) {
@@ -503,7 +477,7 @@ fun KasirMainScreen(
         )
     }
 
-    if (!profileSetupCompleted && !session.isDemoMode && currentUser != null) {
+    if (!profileSetupCompleted && currentUser != null) {
         ProfileCompletionPopupDialog(
             initialOwnerName = savedOwnerProfile.first.ifBlank { currentUser?.nama.orEmpty() },
             initialStoreSettings = storeSettings,
@@ -517,28 +491,6 @@ fun KasirMainScreen(
                 )
             },
             onDismissLater = { viewModel.dismissOwnerAndStoreProfilePopup() }
-        )
-    }
-
-    if (showResetDemoDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDemoDialog = false },
-            icon = { Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber) },
-            title = { Text("Reset Mode Demo?") },
-            text = { Text("Semua produk, stok gudang, supplier, transaksi, dan kas lokal di Mode Demo akan dikembalikan ke 0.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showResetDemoDialog = false
-                        isCheckoutOpen = false
-                        viewModel.resetDemo()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) { Text("Reset Sekarang") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetDemoDialog = false }) { Text("Batal") }
-            }
         )
     }
 }

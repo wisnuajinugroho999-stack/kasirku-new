@@ -10,7 +10,7 @@
       --surface: #ffffff;
       --primary: #1d4ed8;
       --primary-soft: #dbeafe;
-      --primary-dark: #1e40af;
+      --primary-dark: #1e3a8a;
       --success: #15803d;
       --success-soft: #dcfce7;
       --danger: #dc2626;
@@ -21,7 +21,7 @@
       --text: #0f172a;
       --muted: #64748b;
       --radius: 14px;
-      --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+      --shadow: 0 2px 12px rgba(15, 23, 42, 0.06);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -48,6 +48,7 @@
       transition: all 0.15s ease;
       background: var(--surface);
       color: var(--text);
+      text-decoration: none;
     }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-primary { background: var(--primary); color: #fff; }
@@ -55,7 +56,10 @@
     .btn-outline { border-color: var(--primary); color: var(--primary); background: #fff; }
     .btn-outline:hover:not(:disabled) { background: var(--primary-soft); }
     .btn-ghost { border-color: var(--border); color: var(--muted); background: #fff; }
+    .btn-ghost:hover:not(:disabled) { background: #f1f5f9; }
     .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover:not(:disabled) { background: #b91c1c; }
+    .btn-success { background: var(--success); color: #fff; }
     .btn-sm { min-height: 36px; padding: 6px 12px; font-size: 13px; }
     .input, .select {
       width: 100%;
@@ -78,9 +82,10 @@
     .badge {
       display: inline-flex;
       align-items: center;
+      gap: 4px;
       padding: 3px 9px;
       border-radius: 999px;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
     }
     .badge-success { background: var(--success-soft); color: var(--success); }
@@ -98,25 +103,111 @@
     .alert-success { background: var(--success-soft); color: var(--success); border: 1px solid #bbf7d0; }
     .alert-info { background: var(--primary-soft); color: var(--primary); border: 1px solid #bfdbfe; }
     .alert-warn { background: var(--warn-soft); color: var(--warn); border: 1px solid #fde68a; }
-    .coin-hero {
+
+    /* Circular 'C' Coin Emblem */
+    .coin-c-emblem {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--danger) 100%);
+      color: #fff;
+      font-weight: 900;
+      font-size: 13px;
+      border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(29, 78, 216, 0.25);
+      flex-shrink: 0;
+    }
+    .coin-c-emblem.lg { width: 34px; height: 34px; font-size: 17px; }
+    .topbar-coin-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .topbar-coin-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
+    .topbar-coin-labels {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      line-height: 1.1;
+    }
+    .topbar-coin-item { display: flex; flex-direction: column; }
+    .topbar-coin-item span { font-size: 9px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+    .topbar-coin-item strong { font-size: 12px; font-weight: 800; color: var(--text); }
+    .topbar-cloud-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .topbar-cloud-btn:hover { border-color: var(--primary); background: var(--primary-soft); }
+    .topbar-cloud-btn.connected {
+      background: #dcfce7;
+      border-color: #86efac;
+      color: #15803d;
+    }
+    .topbar-cloud-btn.pending {
+      background: #fef3c7;
+      border-color: #fcd34d;
+      color: #b45309;
+    }
+
+    /* Landing & Auth Layout */
+    .center-shell {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: linear-gradient(180deg, #eff6ff 0%, #f8fafc 45%, #fff5f5 100%);
+    }
+    .landing-wrap { width: 100%; max-width: 960px; display: flex; flex-direction: column; gap: 18px; }
+    .landing-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .feature-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin: 12px 0 16px 0; font-size: 13px; }
+    .feature-list li { display: flex; align-items: flex-start; gap: 8px; }
+    .feature-dot { width: 18px; height: 18px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; flex-shrink: 0; margin-top: 1px; }
+    .auth-card { width: 100%; max-width: 520px; }
+    .brand-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .brand-logo {
+      width: 46px; height: 46px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 65%, var(--danger) 100%);
+      color: #fff;
+      display: grid; place-items: center; font-weight: 800; font-size: 20px; flex-shrink: 0;
+    }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .field label { font-size: 13px; font-weight: 600; color: var(--muted); }
+
+    /* Pusat Coin Cards */
+    .coin-hero-banner {
       background: linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 60%, #dc2626 100%);
-      color: #ffffff;
+      color: #fff;
       border-radius: 16px;
       padding: 18px;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
       box-shadow: 0 8px 24px rgba(29, 78, 216, 0.18);
-    }
-    .coin-pill-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 10px;
-      margin-top: 12px;
-    }
-    .coin-pill {
-      background: rgba(255, 255, 255, 0.14);
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      border-radius: 12px;
-      padding: 10px 12px;
     }
     .coin-pkg-grid {
       display: grid;
@@ -126,40 +217,30 @@
     .coin-pkg-card {
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 16px;
+      padding: 18px;
       background: #fff;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
+      box-shadow: var(--shadow);
     }
     .coin-pkg-card.featured {
       border: 2px solid var(--danger);
       background: linear-gradient(180deg, #fff5f5 0%, #ffffff 45%);
     }
-
-    /* Auth / Setup Center Layout */
-    .center-shell {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
+    .coin-pkg-title {
+      margin-top: 8px;
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--text);
+      line-height: 1.25;
     }
-    .auth-card { width: 100%; max-width: 480px; }
-    .brand-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-    .brand-logo {
-      width: 46px; height: 46px; border-radius: 12px;
-      background: var(--primary); color: #fff;
-      display: grid; place-items: center; font-weight: 800; font-size: 20px;
-    }
-    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-    .field label { font-size: 13px; font-weight: 600; color: var(--muted); }
 
     /* App Shell */
     .app-shell { display: flex; min-height: 100vh; }
     .sidebar {
-      width: 240px;
+      width: 246px;
       background: var(--surface);
       border-right: 1px solid var(--border);
       display: flex;
@@ -182,14 +263,22 @@
     .topbar {
       background: var(--surface);
       border-bottom: 1px solid var(--border);
-      padding: 12px 20px;
+      padding: 10px 20px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      flex-wrap: wrap;
       position: sticky;
       top: 0;
       z-index: 20;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      min-width: 0;
     }
     .content { padding: 20px; max-width: 1280px; width: 100%; margin: 0 auto; flex: 1; }
 
@@ -248,6 +337,19 @@
     th { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
     tr:hover td { background: #f8fafc; }
 
+    .code-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border: 1px solid #1e293b;
+    }
+
     /* Mobile Bottom Bar */
     .mobile-nav {
       display: none;
@@ -255,10 +357,12 @@
       bottom: 0; left: 0; right: 0;
       background: var(--surface);
       border-top: 1px solid var(--border);
-      padding: 6px 8px;
+      padding: 6px 4px;
       z-index: 30;
       justify-content: space-around;
+      gap: 2px;
     }
+    .mobile-nav .btn { padding: 6px 8px; font-size: 11px; min-height: 40px; }
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
       display: flex; align-items: center; justify-content: center;
@@ -266,7 +370,7 @@
     }
     .modal-box {
       background: #fff; border-radius: 16px; padding: 20px;
-      width: 100%; max-width: 460px; max-height: 90vh; overflow-y: auto;
+      width: 100%; max-width: 500px; max-height: 90vh; overflow-y: auto;
       box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
     }
 
@@ -280,44 +384,7 @@
 </head>
 <body>
 
-  <!-- 1. SETUP VIEW -->
-  <section id="view-setup" class="center-shell hidden">
-    <div class="card auth-card">
-      <div class="brand-head">
-        <div class="brand-logo">K</div>
-        <div>
-          <h1 style="font-size:20px;">Kasir KU Web</h1>
-          <p style="font-size:13px; color:var(--muted);">Hubungkan ke Database Supabase Anda</p>
-        </div>
-      </div>
-
-      <div id="setup-alert"></div>
-
-      <div class="alert alert-info">
-        Masukkan <strong>Project URL</strong> dan <strong>Anon / Publishable Key</strong> dari Supabase (hanya tersimpan di browser Anda). Jangan pernah memasukkan <code>service_role</code> key.
-      </div>
-
-      <div class="field">
-        <label>Tempel Cepat (URL + Anon Key atau JSON/ENV)</label>
-        <textarea id="setup-snippet" class="input" rows="2" placeholder="Opsional: tempel snippet URL & anon key di sini..." oninput="handleSnippetPaste()"></textarea>
-      </div>
-      <div class="field">
-        <label>Supabase Project URL</label>
-        <input id="setup-url" class="input" type="url" placeholder="https://xxxxx.supabase.co" />
-      </div>
-      <div class="field">
-        <label>Supabase Anon / Publishable Key</label>
-        <input id="setup-key" class="input" type="password" placeholder="eyJ... atau sb_publishable_..." />
-      </div>
-
-      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
-        <button id="btn-setup-connect" class="btn btn-primary" style="flex:1;" onclick="connectSupabase()">Test &amp; Hubungkan</button>
-        <a class="btn btn-ghost" href="https://supabase.com/dashboard/projects" target="_blank" rel="noopener">Buka Supabase</a>
-      </div>
-    </div>
-  </section>
-
-  <!-- 2. LOGIN VIEW -->
+  <!-- 1. LOGIN VIEW (Cloud Authentication Only) -->
   <section id="view-login" class="center-shell hidden">
     <div class="card auth-card">
       <div class="brand-head">
@@ -342,9 +409,9 @@
         <button id="btn-login-submit" class="btn btn-primary" style="width:100%; margin-top:6px;" type="submit">Masuk Aplikasi</button>
       </form>
 
-      <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center;">
-        <span id="login-db-badge" class="badge badge-success">Terhubung</span>
-        <button class="btn btn-ghost btn-sm" onclick="disconnectDatabase()">Ganti Database</button>
+      <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span id="login-db-badge" class="badge badge-success">Terhubung ke Cloud</span>
+        <button class="btn btn-ghost btn-sm" onclick="activateInternalMode()">Masuk Tanpa Cloud</button>
       </div>
     </div>
   </section>
@@ -365,23 +432,57 @@
       <button class="btn nav-btn" data-tab="products" onclick="switchTab('products')">Produk</button>
       <button class="btn nav-btn" data-tab="customers" onclick="switchTab('customers')">Pelanggan</button>
       <button class="btn nav-btn" data-tab="history" onclick="switchTab('history')">Riwayat Penjualan</button>
-      <button class="btn nav-btn" data-tab="coin" onclick="switchTab('coin')" style="color:var(--danger);">Pusat Coin</button>
+      <button class="btn nav-btn" data-tab="coin" onclick="switchTab('coin')" style="color:var(--danger);">
+        <span class="coin-c-emblem" style="width:20px; height:20px; font-size:11px;">C</span>
+        <span>Pusat Coin</span>
+      </button>
+      <button class="btn nav-btn" data-tab="setup-cloud" onclick="switchTab('setup-cloud')">Setup Cloud</button>
+      <button class="btn nav-btn" data-tab="settings" onclick="switchTab('settings')">Pengaturan</button>
 
       <div style="margin-top:auto; display:flex; flex-direction:column; gap:8px; padding-top:12px; border-top:1px solid var(--border);">
         <button class="btn btn-outline btn-sm" onclick="syncAll(true)">Sinkronkan Data</button>
-        <button class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="logout()">Keluar Akun</button>
+        <button id="sidebar-logout-btn" class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="logout()">Keluar Akun</button>
       </div>
     </aside>
 
     <div class="main-area">
+      <!-- TOPBAR: Dashboard Title + Coin Chip ("C" + Free, Reguler, Cadangan) right beside it -->
       <header class="topbar">
-        <div>
-          <h2 id="topbar-title" style="font-size:18px; font-weight:800;">Dashboard</h2>
-          <div id="sync-status-text" style="font-size:12px; color:var(--muted);">Sinkron siap</div>
+        <div class="topbar-left">
+          <div>
+            <h2 id="topbar-title" style="font-size:18px; font-weight:800;">Dashboard</h2>
+            <div id="sync-status-text" style="font-size:11px; color:var(--muted);">Sinkron siap</div>
+          </div>
+
+          <button id="topbar-coin-chip" type="button" class="topbar-coin-chip" onclick="switchTab('coin')" title="Buka Pusat Coin">
+            <span class="coin-c-emblem">C</span>
+            <div class="topbar-coin-labels">
+              <div class="topbar-coin-item">
+                <span>Free</span>
+                <strong id="hdr-coin-free">0</strong>
+              </div>
+              <div class="topbar-coin-item">
+                <span>Reguler</span>
+                <strong id="hdr-coin-reguler">0</strong>
+              </div>
+              <div class="topbar-coin-item">
+                <span>Cadangan</span>
+                <strong id="hdr-coin-cadangan">0</strong>
+              </div>
+              <span id="hdr-coin-badge" class="badge badge-primary hidden">UNL</span>
+              <span id="hdr-pending-badge" class="badge badge-warn hidden">0 antre</span>
+            </div>
+          </button>
         </div>
+
         <div style="display:flex; gap:8px; align-items:center;">
           <button class="btn btn-outline btn-sm" onclick="syncAll(true)">Sinkron</button>
-          <button class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="logout()">Keluar</button>
+          <button id="topbar-cloud-indicator" type="button" class="topbar-cloud-btn" onclick="onTopbarCloudClick()" title="Status Cloud" aria-label="Status Cloud">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+            </svg>
+          </button>
+          <button id="topbar-logout-btn" class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="logout()">Keluar</button>
         </div>
       </header>
 
@@ -390,43 +491,7 @@
 
         <!-- TAB: DASHBOARD -->
         <section id="tab-dashboard">
-          <!-- COIN SERVER STATUS CARD (Merah-Putih-Biru, Hemat Egress) -->
-          <div id="dash-coin-card" class="coin-hero">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
-              <div>
-                <div style="font-size:12px; font-weight:700; letter-spacing:0.05em; opacity:0.9;">STATUS COIN SERVER CLIENT</div>
-                <div id="coin-hero-headline" style="font-size:24px; font-weight:800; margin-top:2px;">Memuat Saldo Coin...</div>
-                <div id="coin-hero-phone" style="font-size:12px; opacity:0.9; margin-top:2px;">Nomor WA: Belum dikonfirmasi</div>
-              </div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button id="btn-coin-refresh" type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.4);" onclick="refreshCoinStatus(true)">Segarkan</button>
-                <button type="button" class="btn btn-sm" style="background:#fff; color:var(--primary);" onclick="switchTab('coin')">Menu Pusat Coin</button>
-              </div>
-            </div>
-            <div id="coin-hero-alerts" style="margin-top:10px;"></div>
-            <div class="coin-pill-grid">
-              <div class="coin-pill">
-                <div style="font-size:11px; opacity:0.85;">Coin Free (Reset Bulanan)</div>
-                <div id="coin-free-val" style="font-size:20px; font-weight:800;">-</div>
-                <div id="coin-free-sub" style="font-size:11px; opacity:0.8;">Default 300 / bln</div>
-              </div>
-              <div class="coin-pill">
-                <div style="font-size:11px; opacity:0.85;">Coin Reguler</div>
-                <div id="coin-reguler-val" style="font-size:20px; font-weight:800;">-</div>
-                <div style="font-size:11px; opacity:0.8;">Dipakai setelah Coin Free</div>
-              </div>
-              <div class="coin-pill">
-                <div style="font-size:11px; opacity:0.85;">Coin Cadangan (3 Bulan)</div>
-                <div id="coin-cadangan-val" style="font-size:20px; font-weight:800;">-</div>
-                <div id="coin-cadangan-sub" style="font-size:11px; opacity:0.8;">100 coin • Lunas otomatis</div>
-              </div>
-              <div class="coin-pill">
-                <div style="font-size:11px; opacity:0.85;">Status Unlimited</div>
-                <div id="coin-unlimited-val" style="font-size:16px; font-weight:800;">Reguler</div>
-                <div id="coin-unlimited-sub" style="font-size:11px; opacity:0.8;">1 Trx = 1 Coin • Ekspor = 50</div>
-              </div>
-            </div>
-          </div>
+          <div id="dash-coin-slim-alert"></div>
 
           <div class="stats-grid">
             <div class="card">
@@ -508,11 +573,15 @@
                 </div>
                 <div style="display:flex; justify-content:space-between; font-size:14px;">
                   <span>Kembalian</span>
-                  <strong id="pos-change-amount" style="font-size:18px; color:var(--success);">Rp 0</strong>
+                  <strong id="pos-change-amount" style="font-size:20px; color:var(--success);">Rp 0</strong>
                 </div>
               </div>
 
-              <button id="btn-pos-checkout" class="btn btn-primary" style="width:100%; margin-top:12px;" onclick="submitCheckout()">Bayar &amp; Simpan Transaksi</button>
+              <!-- Req 5: Buat Pesanan di sebelah Bayar Langsung secara horizontal -->
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px;">
+                <button id="btn-pos-checkout" class="btn btn-primary" onclick="submitCheckout('Bayar Langsung')">Bayar Langsung</button>
+                <button id="btn-pos-order" class="btn btn-outline" onclick="submitCheckout('Buat Pesanan')">Buat Pesanan</button>
+              </div>
             </div>
           </div>
         </section>
@@ -622,22 +691,37 @@
             </table>
           </div>
         </section>
+
         <!-- TAB: PUSAT COIN -->
         <section id="tab-coin" class="hidden">
-          <div class="card" style="margin-bottom:16px; border-top:4px solid var(--primary);">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
-              <div>
-                <h3 style="font-size:18px; color:var(--primary);">Menu Pusat Coin Client</h3>
-                <p style="font-size:13px; color:var(--muted);">Server: <strong id="coin-server-code-label">SRV-CSH-2026-MAIN</strong> • Konfirmasi nomor WhatsApp 08... untuk sinkronisasi saldo &amp; top-up.</p>
+          <div class="coin-hero-banner">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+              <div style="display:flex; align-items:center; gap:12px;">
+                <span class="coin-c-emblem lg">C</span>
+                <div>
+                  <div style="font-size:11px; font-weight:700; letter-spacing:0.06em; opacity:0.9;">PUSAT COIN KASIR KU</div>
+                  <h3 id="pc-headline" style="font-size:22px; font-weight:800;">Memuat Saldo Coin...</h3>
+                  <div id="pc-sync-meta" style="font-size:12px; opacity:0.9;">Sinkron harga otomatis minimal 1x/hari</div>
+                </div>
               </div>
-              <button id="btn-coin-refresh-center" type="button" class="btn btn-outline btn-sm" onclick="refreshCoinStatus(true)">Segarkan Status</button>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="btn-coin-sync-pkg" type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.2); color:#fff; border-color:rgba(255,255,255,0.4);" onclick="syncCoinPackagesDaily(true)">Sync Harga</button>
+                <button id="btn-coin-refresh-center" type="button" class="btn btn-sm" style="background:#fff; color:var(--primary);" onclick="refreshCoinStatus(true)">Segarkan Status</button>
+              </div>
             </div>
+          </div>
 
+          <div id="coin-pending-outbox-alert"></div>
+
+          <div class="card" style="margin-bottom:16px; border-top:4px solid var(--primary);">
+            <div style="margin-bottom:10px;">
+              <div style="font-size:14px; font-weight:700;">Konfirmasi Nomor WhatsApp Client</div>
+              <p style="font-size:12px; color:var(--muted);">Server: <strong id="coin-server-code-label">SRV-CSH-2026-MAIN</strong> • Format standar <code>08xxxxxxxxxx</code></p>
+            </div>
             <div id="coin-center-alert"></div>
-
             <form onsubmit="saveCoinPhone(event)" style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
               <div class="field" style="flex:1; min-width:220px; margin:0;">
-                <label>Nomor HP / WhatsApp Client (Format 08xxxxxxxxxx)</label>
+                <label>Nomor HP / WhatsApp Client</label>
                 <input id="coin-wa-input" class="input" placeholder="Contoh: 081234567890" />
               </div>
               <button id="btn-coin-save-phone" type="submit" class="btn btn-primary">Simpan &amp; Cek Saldo</button>
@@ -646,29 +730,32 @@
 
           <div class="stats-grid" style="margin-bottom:16px;">
             <div class="card" style="border-left:4px solid var(--primary);">
-              <div class="stat-label">Coin Free (Reset Bulanan)</div>
+              <div class="stat-label">Free (Reset Bulanan)</div>
               <div id="pc-free-val" class="stat-value" style="color:var(--primary);">0</div>
-              <div style="font-size:12px; color:var(--muted); margin-top:4px;">Default 300 coin/bulan, dipakai lebih dulu</div>
+              <div style="font-size:12px; color:var(--muted); margin-top:4px;">Default 300 coin/bln, dipakai lebih dulu</div>
             </div>
             <div class="card" style="border-left:4px solid #0f766e;">
-              <div class="stat-label">Coin Reguler</div>
+              <div class="stat-label">Reguler</div>
               <div id="pc-reguler-val" class="stat-value">0</div>
-              <div style="font-size:12px; color:var(--muted); margin-top:4px;">Tidak pernah hangus, dipakai setelah Coin Free</div>
+              <div style="font-size:12px; color:var(--muted); margin-top:4px;">Tidak pernah hangus, dipakai setelah Free</div>
             </div>
             <div class="card" style="border-left:4px solid var(--danger);">
-              <div class="stat-label">Coin Cadangan (3 Bulan)</div>
+              <div class="stat-label">Cadangan (3 Bulan)</div>
               <div id="pc-cadangan-val" class="stat-value" style="color:var(--danger);">0</div>
-              <div id="pc-cadangan-note" style="font-size:12px; color:var(--muted); margin-top:4px;">100 coin/3 bln • Dilunasi otomatis saat Coin Reguler masuk</div>
+              <div id="pc-cadangan-note" style="font-size:12px; color:var(--muted); margin-top:4px;">100 coin/3 bln • Dilunasi otomatis saat Reguler masuk</div>
             </div>
             <div class="card" style="border-left:4px solid var(--success);">
               <div class="stat-label">Status Unlimited</div>
               <div id="pc-unlimited-val" class="stat-value" style="font-size:18px;">Tidak Aktif</div>
-              <div id="pc-unlimited-note" style="font-size:12px; color:var(--muted); margin-top:4px;">Transaksi = 1 Coin • Ekspor = 50 Coin</div>
+              <div id="pc-unlimited-note" style="font-size:12px; color:var(--muted); margin-top:4px;">1 Transaksi = 1 Coin • 1 Ekspor = 50 Coin</div>
             </div>
           </div>
 
           <div class="card" style="margin-bottom:16px;">
-            <h3 style="font-size:16px; margin-bottom:12px;">Pilih Paket Top-Up Coin &amp; Unlimited</h3>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+              <h3 style="font-size:17px; font-weight:800;">Pilih Paket Top-Up Coin &amp; Unlimited</h3>
+              <span id="pc-last-pkg-sync" class="badge badge-primary">Terjadwal 24 Jam</span>
+            </div>
             <div id="coin-packages-grid" class="coin-pkg-grid"></div>
           </div>
 
@@ -689,6 +776,120 @@
             </table>
           </div>
         </section>
+
+        <!-- TAB: SETUP CLOUD (Semua pengaturan & koneksi database dipusatkan di sini) -->
+        <section id="tab-setup-cloud" class="hidden">
+          <div class="card" style="margin-bottom:16px; border-left:4px solid var(--primary);">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
+              <div>
+                <div style="font-size:11px; font-weight:800; color:var(--primary); text-transform:uppercase; letter-spacing:0.05em;">Status Cloud Supabase</div>
+                <h3 id="setup-cloud-status-title" style="font-size:18px; font-weight:800; margin-top:2px;">Siap Hubungkan Cloud</h3>
+                <p id="setup-cloud-status-desc" style="font-size:13px; color:var(--muted); margin-top:4px;">Hubungkan project Supabase agar data usaha tersimpan aman dan tersinkron antar perangkat.</p>
+              </div>
+              <span id="setup-cloud-badge" class="badge badge-primary">Siap Setup</span>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="syncAll(true)">Sinkronkan Data Sekarang</button>
+              <button id="btn-setup-disconnect-cloud" type="button" class="btn btn-danger btn-sm hidden" onclick="disconnectDatabase()">Putuskan Koneksi Cloud</button>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:16px;">
+            <div class="brand-head">
+              <div class="brand-logo">K</div>
+              <div>
+                <h3 style="font-size:18px; font-weight:800;">Setup Cloud Supabase (1-Klik)</h3>
+                <p style="font-size:13px; color:var(--muted);">Hubungkan project, migrasikan data lokal Anda, &amp; buat tabel database otomatis</p>
+              </div>
+            </div>
+
+            <div id="setup-alert"></div>
+
+            <!-- 1-Click Automated Flow -->
+            <div style="background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:14px;">
+              <div style="font-size:13px; font-weight:800; color:var(--primary); margin-bottom:6px;">Otomatisasi 1-Klik (Direkomendasikan)</div>
+              <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">
+                Masukkan <strong>Personal Access Token Supabase</strong> (<code>sbp_...</code>). Aplikasi akan otomatis membaca daftar project, mengambil kunci koneksi, membuat seluruh tabel SQL, dan mengirim data usaha yang sudah ada ke Cloud.
+              </p>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                <input id="setup-mgmt-token" class="input" type="password" style="flex:1; min-width:200px;" placeholder="Tempel Token sbp_..." />
+                <button id="btn-fetch-projects" type="button" class="btn btn-primary" onclick="fetchSupabaseProjects()">Ambil Project</button>
+                <a class="btn btn-ghost" href="https://supabase.com/dashboard/account/tokens" target="_blank" rel="noopener">Buat Token</a>
+              </div>
+
+              <div id="setup-projects-area" class="hidden">
+                <div class="field">
+                  <label>Pilih Project Supabase</label>
+                  <select id="setup-project-select" class="select"></select>
+                </div>
+                <button id="btn-oneclick-connect" type="button" class="btn btn-success" style="width:100%;" onclick="oneClickConnectAndInit()">
+                  Hubungkan &amp; Buat Tabel Otomatis
+                </button>
+              </div>
+              <div id="setup-1click-status" style="font-size:12px; color:var(--muted); margin-top:8px;"></div>
+            </div>
+
+            <!-- Manual Toggle Fallback -->
+            <details style="margin-bottom:14px;">
+              <summary style="cursor:pointer; font-size:13px; font-weight:700; color:var(--muted); padding:6px 0;">Atau masukkan URL &amp; Anon Key secara manual</summary>
+              <div style="padding-top:10px;">
+                <div class="field">
+                  <label>Tempel Cepat (URL + Anon Key)</label>
+                  <textarea id="setup-snippet" class="input" rows="2" placeholder="Opsional: tempel snippet URL & anon key..." oninput="handleSnippetPaste()"></textarea>
+                </div>
+                <div class="field">
+                  <label>Supabase Project URL</label>
+                  <input id="setup-url" class="input" type="url" placeholder="https://xxxxx.supabase.co" />
+                </div>
+                <div class="field">
+                  <label>Supabase Anon / Publishable Key</label>
+                  <input id="setup-key" class="input" type="password" placeholder="eyJ... atau sb_publishable_..." />
+                </div>
+                <button id="btn-setup-connect" class="btn btn-outline" style="width:100%;" onclick="connectSupabase()">Test &amp; Hubungkan Manual</button>
+              </div>
+            </details>
+
+            <!-- Pusat Bantuan (WhatsApp Server) -->
+            <div id="setup-help-center" style="border-radius:12px; border:1px solid #fecaca; background:#fff5f5; padding:14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div>
+                  <div style="font-size:12px; font-weight:800; color:var(--danger); text-transform:uppercase;">Pusat Bantuan</div>
+                  <div style="font-size:13px; font-weight:700; color:var(--text); margin-top:2px;">WhatsApp Server: <span id="setup-help-wa">081234567890</span></div>
+                  <div style="font-size:12px; color:var(--muted);">Butuh bantuan setup cloud atau aktivasi koin? Hubungi Admin Server.</div>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn btn-danger btn-sm" onclick="openHelpCenterWhatsApp()">Chat WA</button>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="copyHelpCenterWhatsApp()">Salin No.</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: SETTINGS (Non-Database Settings Only: Google Sites HTML Embed + Panduan Lengkap) -->
+        <section id="tab-settings" class="hidden">
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+              <div>
+                <h3 style="font-size:17px; font-weight:800; color:var(--primary);">Kode HTML Embed Google Sites</h3>
+                <p style="font-size:13px; color:var(--muted);">Sematkan Kasir KU Web ke halaman Google Sites Anda agar tampil penuh &amp; responsif.</p>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" onclick="openGoogleSitesGuideModal()">Panduan Lengkap</button>
+            </div>
+
+            <div class="field">
+              <label>URL Aplikasi Web Kasir KU</label>
+              <input id="settings-web-url" class="input" oninput="renderSettingsEmbedCode()" />
+            </div>
+
+            <div id="settings-embed-code" class="code-box" style="margin-bottom:12px;"></div>
+
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button id="btn-copy-embed-html" type="button" class="btn btn-primary" onclick="copyGoogleSitesHtml()">Salin Kode HTML</button>
+              <button type="button" class="btn btn-ghost" onclick="openGoogleSitesGuideModal()">Lihat Panduan Lengkap</button>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -697,8 +898,9 @@
     <button class="btn btn-sm nav-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">Home</button>
     <button class="btn btn-sm nav-btn" data-tab="pos" onclick="switchTab('pos')">POS</button>
     <button class="btn btn-sm nav-btn" data-tab="products" onclick="switchTab('products')">Produk</button>
-    <button class="btn btn-sm nav-btn" data-tab="history" onclick="switchTab('history')">Riwayat</button>
     <button class="btn btn-sm nav-btn" data-tab="coin" onclick="switchTab('coin')" style="color:var(--danger);">Coin</button>
+    <button class="btn btn-sm nav-btn" data-tab="setup-cloud" onclick="switchTab('setup-cloud')">Cloud</button>
+    <button class="btn btn-sm nav-btn" data-tab="settings" onclick="switchTab('settings')">Atur</button>
   </nav>
 
   <!-- MODAL -->
@@ -706,7 +908,28 @@
     <div id="modal-content" class="modal-box"></div>
   </div>
 
+  <!-- FLOATING ORDER APPROVED NOTIFICATION -->
+  <div id="order-approved-toast" class="hidden" style="position:fixed; bottom:20px; right:20px; z-index:60; width:min(92vw, 380px); border-radius:16px; border:1px solid #a7f3d0; background:#ffffff; padding:16px; box-shadow:0 20px 40px rgba(15, 23, 42, 0.14);">
+    <div style="display:flex; align-items:flex-start; gap:12px;">
+      <div style="width:40px; height:40px; border-radius:12px; background:#059669; color:#ffffff; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+      </div>
+      <div style="min-width:0; flex:1;">
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px;">
+          <h4 style="font-size:14px; font-weight:800; color:#0f172a; margin:0;">Pembelian Berhasil</h4>
+          <button type="button" onclick="dismissOrderApprovedToast()" aria-label="Tutup notifikasi" style="background:none; border:none; cursor:pointer; color:#94a3b8; font-size:16px; line-height:1; padding:2px;">&times;</button>
+        </div>
+        <p id="order-toast-detail" style="margin-top:4px; font-size:12px; font-weight:700; color:#047857;">Saldo coin Anda telah diperbarui otomatis</p>
+        <p id="order-toast-meta" style="margin-top:4px; font-size:11px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; color:#64748b;"></p>
+      </div>
+    </div>
+  </div>
+
   <script>
+    const DEFAULT_WEB_APP_URL = "https://ais-pre-6cq4lv4lfaeyrjoabj3oke-94195315362.asia-northeast1.run.app";
+    const DAILY_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+    const LOW_COIN_SETUP_THRESHOLD = 5;
+
     const COIN_CONFIG = {
       serverCode: "SRV-CSH-2026-MAIN",
       clientAccessKey: "CS-WEB-APK-2026-SIG",
@@ -723,6 +946,73 @@
       { id: "pkg-unl-1y", name: "Paket 1 Tahun Unlimited Coin", package_type: "NEGO", coin_amount: 0, duration_months: 12, price_idr: 0, description: "Nego langsung via WhatsApp Admin Server. Harga pasti lebih terjangkau dibanding langganan jangka pendek berulang." }
     ];
 
+    const AUTO_INIT_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS public.users (
+  id TEXT PRIMARY KEY,
+  nama TEXT NOT NULL DEFAULT '',
+  username TEXT NOT NULL UNIQUE,
+  password TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'Karyawan',
+  email TEXT NOT NULL DEFAULT '',
+  updated_at_ms BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS public.store_settings (
+  id TEXT PRIMARY KEY,
+  nama_warung TEXT NOT NULL DEFAULT 'Kasir KU',
+  alamat TEXT NOT NULL DEFAULT '',
+  no_telepon TEXT NOT NULL DEFAULT '',
+  catatan_struk TEXT NOT NULL DEFAULT 'Terima kasih telah berbelanja!',
+  logo_url TEXT NOT NULL DEFAULT '',
+  updated_at_ms BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS public.products (
+  id TEXT PRIMARY KEY,
+  kode_barcode TEXT NOT NULL DEFAULT '',
+  nama_produk TEXT NOT NULL,
+  kategori TEXT NOT NULL DEFAULT 'Umum',
+  harga_beli BIGINT NOT NULL DEFAULT 0,
+  harga_jual BIGINT NOT NULL DEFAULT 0,
+  stok INTEGER NOT NULL DEFAULT 0,
+  satuan TEXT NOT NULL DEFAULT 'pcs',
+  foto_url TEXT NOT NULL DEFAULT '',
+  expired_date TEXT NOT NULL DEFAULT '',
+  updated_at_ms BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS public.customers (
+  id TEXT PRIMARY KEY,
+  nama TEXT NOT NULL,
+  no_telepon TEXT NOT NULL DEFAULT '',
+  alamat TEXT NOT NULL DEFAULT '',
+  catatan TEXT NOT NULL DEFAULT '',
+  total_transaksi INTEGER NOT NULL DEFAULT 0,
+  total_belanja BIGINT NOT NULL DEFAULT 0,
+  total_hutang BIGINT NOT NULL DEFAULT 0,
+  loyalty_points INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS public.transactions (
+  id_transaksi TEXT PRIMARY KEY,
+  tanggal TEXT NOT NULL,
+  waktu TEXT NOT NULL,
+  kasir TEXT NOT NULL DEFAULT '',
+  metode_pesanan TEXT NOT NULL DEFAULT 'Bayar Langsung',
+  metode_bayar TEXT NOT NULL DEFAULT 'Tunai',
+  total_harga BIGINT NOT NULL DEFAULT 0,
+  bayar BIGINT NOT NULL DEFAULT 0,
+  kembalian BIGINT NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Selesai',
+  detail_item_json TEXT NOT NULL DEFAULT '[]',
+  customer_id TEXT,
+  updated_at_ms BIGINT NOT NULL DEFAULT 0
+);
+INSERT INTO public.users (id, nama, username, password, role, email, updated_at_ms)
+VALUES ('USR-OWNER-1', 'Pemilik Usaha', 'owner', '123456', 'Owner', '', 1)
+ON CONFLICT (username) DO NOTHING;
+INSERT INTO public.store_settings (id, nama_warung, alamat, no_telepon, catatan_struk, updated_at_ms)
+VALUES ('STORE-1', 'Kasir KU', '', '', 'Terima kasih telah berbelanja!', 1)
+ON CONFLICT (id) DO NOTHING;
+`;
+
     class CoinServerConnector {
       constructor(config) {
         this.config = config;
@@ -738,42 +1028,60 @@
         }
         return n;
       }
+      static isTransientOutage(err) {
+        const msg = String(err?.message || err || "").toLowerCase();
+        if (!navigator.onLine) return true;
+        if (err?.name === "TypeError" || err?.name === "AbortError") return true;
+        return msg.includes("failed to fetch") ||
+          msg.includes("networkerror") ||
+          msg.includes("timeout") ||
+          msg.includes("http 5") ||
+          msg.includes("502") ||
+          msg.includes("503") ||
+          msg.includes("504");
+      }
       async rpc(fnName, payload) {
-        const res = await fetch(`${this.config.supabaseUrl}/rest/v1/rpc/${fnName}`, {
-          method: "POST",
-          headers: {
-            apikey: this.config.supabaseAnonKey,
-            Authorization: `Bearer ${this.config.supabaseAnonKey}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify(payload)
-        });
-        const txt = await res.text();
-        let data = null;
-        try { data = txt ? JSON.parse(txt) : null; } catch { data = txt; }
-        if (!res.ok) {
-          const msg = (data && (data.message || data.hint || data.details)) || `HTTP ${res.status}`;
-          throw new Error(msg);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 9000);
+        try {
+          const res = await fetch(`${this.config.supabaseUrl}/rest/v1/rpc/${fnName}`, {
+            method: "POST",
+            signal: controller.signal,
+            headers: {
+              apikey: this.config.supabaseAnonKey,
+              Authorization: `Bearer ${this.config.supabaseAnonKey}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify(payload)
+          });
+          const txt = await res.text();
+          let data = null;
+          try { data = txt ? JSON.parse(txt) : null; } catch { data = txt; }
+          if (!res.ok) {
+            const msg = (data && (data.message || data.hint || data.details)) || `HTTP ${res.status}`;
+            const e = new Error(msg);
+            e.httpStatus = res.status;
+            throw e;
+          }
+          return data;
+        } finally {
+          clearTimeout(timer);
         }
-        return data;
       }
       async getStatus(rawPhone) {
         const phone = CoinServerConnector.normalizePhone08(rawPhone);
         return this.rpc("rpc_client_get_status", { p_no_wa: phone, p_app_signature: this.config.clientAccessKey });
       }
       async getPackages() {
-        try {
-          const res = await fetch(`${this.config.supabaseUrl}/rest/v1/coin_packages?select=*&is_active=eq.true&order=sort_order.asc`, {
-            headers: {
-              apikey: this.config.supabaseAnonKey,
-              Authorization: `Bearer ${this.config.supabaseAnonKey}`
-            }
-          });
-          const data = await res.json();
-          return Array.isArray(data) && data.length ? data : FALLBACK_COIN_PACKAGES;
-        } catch {
-          return FALLBACK_COIN_PACKAGES;
-        }
+        const res = await fetch(`${this.config.supabaseUrl}/rest/v1/coin_packages?select=*&is_active=eq.true&order=sort_order.asc`, {
+          headers: {
+            apikey: this.config.supabaseAnonKey,
+            Authorization: `Bearer ${this.config.supabaseAnonKey}`
+          }
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        return Array.isArray(data) && data.length ? data : FALLBACK_COIN_PACKAGES;
       }
       async consumeTransaction(rawPhone, refCode = "") {
         const phone = CoinServerConnector.normalizePhone08(rawPhone);
@@ -801,22 +1109,304 @@
           p_app_signature: this.config.clientAccessKey
         });
       }
+      subscribeOrderApproval(rawPhone, callbacks) {
+        const phone = CoinServerConnector.normalizePhone08(rawPhone);
+        if (!phone) throw new Error("Nomor HP/WA tidak valid (wajib format 08...).");
+
+        const seenKey = `mahika_seen_approved_${phone}`;
+        let seenCodes;
+        try {
+          seenCodes = new Set(JSON.parse(localStorage.getItem(seenKey) || "[]"));
+        } catch {
+          seenCodes = new Set();
+        }
+        const pendingCodes = new Set();
+        let timer = null;
+        let ws = null;
+        let heartbeatTimer = null;
+        let disposed = false;
+
+        const saveSeen = () => {
+          try {
+            localStorage.setItem(seenKey, JSON.stringify(Array.from(seenCodes).slice(-30)));
+          } catch (_) {}
+        };
+
+        const syncNow = async () => {
+          if (disposed) return;
+          try {
+            const res = await this.getStatus(phone);
+            if (disposed) return;
+
+            const orders = Array.isArray(res?.recent_orders) ? res.recent_orders : [];
+            let hasPending = false;
+
+            for (const ord of orders) {
+              const statusUpper = String(ord.status || "").toUpperCase();
+              const orderCode = ord.order_code || ord.id || "";
+              if (statusUpper === "PENDING") {
+                hasPending = true;
+                if (orderCode) pendingCodes.add(orderCode);
+              } else if ((statusUpper === "APPROVED" || statusUpper === "PAID") && orderCode && !seenCodes.has(orderCode)) {
+                const approvedAtStr = ord.processed_at || ord.created_at || "";
+                const approvedAt = approvedAtStr ? new Date(approvedAtStr).getTime() : NaN;
+                const isFresh = pendingCodes.has(orderCode) || (!Number.isNaN(approvedAt) && (Date.now() - approvedAt <= 180000));
+                seenCodes.add(orderCode);
+                pendingCodes.delete(orderCode);
+                if (isFresh) {
+                  callbacks.onOrderApproved?.({
+                    order_code: orderCode,
+                    no_wa: phone,
+                    package_name: ord.package_name,
+                    package_type: ord.package_type,
+                    coin_amount: ord.coin_amount,
+                    duration_months: ord.duration_months,
+                    total_coins: res?.client?.total_coins
+                  });
+                }
+              }
+            }
+            saveSeen();
+            callbacks.onStatusUpdate?.(res);
+
+            if (hasPending && !timer && !disposed) {
+              timer = setInterval(() => {
+                if (document.visibilityState === "visible") void syncNow();
+              }, 10000);
+            } else if (!hasPending && timer) {
+              clearInterval(timer);
+              timer = null;
+            }
+          } catch (_) {}
+        };
+
+        // Lightweight Supabase Realtime Broadcast (`mahika-client-sync`) listener
+        try {
+          const wsBase = this.config.supabaseUrl.replace(/^http/i, "ws");
+          const wsUrl = `${wsBase}/realtime/v1/websocket?apikey=${encodeURIComponent(this.config.supabaseAnonKey)}&vsn=1.0.0`;
+          ws = new WebSocket(wsUrl);
+          let refCounter = 1;
+          ws.onopen = () => {
+            if (disposed || !ws) return;
+            ws.send(JSON.stringify({
+              topic: "realtime:mahika-client-sync",
+              event: "phx_join",
+              payload: { config: { broadcast: { ack: false, self: false } } },
+              ref: String(refCounter++)
+            }));
+            heartbeatTimer = setInterval(() => {
+              if (!disposed && ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(refCounter++) }));
+              }
+            }, 25000);
+          };
+          ws.onmessage = (evt) => {
+            if (disposed) return;
+            try {
+              const msg = JSON.parse(evt.data);
+              if (msg?.event !== "broadcast" || msg?.payload?.event !== "sync") return;
+              const payload = msg.payload?.payload;
+              if (!payload) return;
+              if (payload.event === "CONFIG_UPDATED") {
+                callbacks.onConfigUpdate?.();
+                void syncNow();
+                return;
+              }
+              if (payload.no_wa && payload.no_wa !== phone) return;
+              if (payload.event === "ORDER_APPROVED" && payload.order_code && !seenCodes.has(payload.order_code)) {
+                seenCodes.add(payload.order_code);
+                pendingCodes.delete(payload.order_code);
+                saveSeen();
+                callbacks.onOrderApproved?.({
+                  order_code: payload.order_code,
+                  no_wa: phone,
+                  package_name: payload.package_name,
+                  package_type: payload.package_type,
+                  coin_amount: payload.coin_amount,
+                  duration_months: payload.duration_months,
+                  total_coins: payload.total_coins
+                });
+              }
+              void syncNow();
+            } catch (_) {}
+          };
+        } catch (_) {}
+
+        const onFocus = () => void syncNow();
+        const onVisibilityChange = () => {
+          if (document.visibilityState === "visible") void syncNow();
+        };
+        window.addEventListener("focus", onFocus);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        void syncNow();
+
+        return () => {
+          disposed = true;
+          if (timer) { clearInterval(timer); timer = null; }
+          if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+          window.removeEventListener("focus", onFocus);
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+          if (ws) {
+            try { ws.close(); } catch (_) {}
+            ws = null;
+          }
+        };
+      }
     }
 
     const coinClient = new CoinServerConnector(COIN_CONFIG);
 
     const STORAGE_KEYS = {
+      MODE: "kasirku_web_storage_mode", // "CLOUD" | "INTERNAL"
       URL: "kasirku_web_supabase_url",
       KEY: "kasirku_web_supabase_key",
       SESSION: "kasirku_web_session",
-      COIN_WA: "kasirku_coin_wa_phone"
+      COIN_WA: "kasirku_coin_wa_phone",
+      COIN_STATUS_CACHE: "kasirku_coin_status_cache",
+      COIN_TOPUP_BASELINE: "kasirku_coin_topup_baseline",
+      LOW_COIN_SETUP_PROMPTED: "kasirku_low_coin_setup_prompted",
+      COIN_PKG_CACHE: "kasirku_coin_pkg_cache",
+      COIN_PKG_SYNC_MS: "kasirku_coin_pkg_sync_ms",
+      OWNER_BACKUP: "kasirku_web_owner_backup",
+      STORE_BACKUP: "kasirku_web_store_backup",
+      OUTBOX: "kasirku_web_outbox_v1",
+      LOCAL_SNAPSHOT: "kasirku_web_local_snapshot_v1",
+      WEB_EMBED_URL: "kasirku_web_embed_url"
     };
 
+    // Resilient IndexedDB + LocalStorage Outbox Engine
+    const ResilientWebSyncEngine = {
+      dbPromise: null,
+      openDb() {
+        if (!window.indexedDB) return Promise.resolve(null);
+        if (this.dbPromise) return this.dbPromise;
+        this.dbPromise = new Promise((resolve) => {
+          const req = indexedDB.open("kasirku_resilient_db", 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        });
+        return this.dbPromise;
+      },
+      async saveSnapshot(payload) {
+        try {
+          localStorage.setItem(STORAGE_KEYS.LOCAL_SNAPSHOT, JSON.stringify(payload));
+          const db = await this.openDb();
+          if (!db) return;
+          const tx = db.transaction("kv", "readwrite");
+          tx.objectStore("kv").put(payload, "snapshot");
+        } catch (_) {}
+      },
+      async loadSnapshot() {
+        try {
+          const db = await this.openDb();
+          if (db) {
+            const val = await new Promise((resolve) => {
+              const tx = db.transaction("kv", "readonly");
+              const req = tx.objectStore("kv").get("snapshot");
+              req.onsuccess = () => resolve(req.result || null);
+              req.onerror = () => resolve(null);
+            });
+            if (val) return val;
+          }
+          const raw = localStorage.getItem(STORAGE_KEYS.LOCAL_SNAPSHOT);
+          return raw ? JSON.parse(raw) : null;
+        } catch (_) {
+          return null;
+        }
+      },
+      getOutbox() {
+        try {
+          const list = JSON.parse(localStorage.getItem(STORAGE_KEYS.OUTBOX) || "[]");
+          return Array.isArray(list) ? list : [];
+        } catch (_) {
+          return [];
+        }
+      },
+      saveOutbox(list) {
+        try {
+          localStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(list || []));
+        } catch (_) {}
+        updateHeaderPendingBadge();
+      },
+      enqueue(entry) {
+        const list = this.getOutbox();
+        if (entry.dedupeKey && list.some((x) => x.dedupeKey === entry.dedupeKey)) return;
+        list.push({ id: `OB-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, createdAt: Date.now(), ...entry });
+        this.saveOutbox(list);
+      },
+      async flush() {
+        const list = this.getOutbox();
+        if (!list.length) return { flushed: 0, remaining: 0 };
+        const remaining = [];
+        let flushed = 0;
+        for (const item of list) {
+          try {
+            if (item.kind === "COIN_CONSUME") {
+              await coinClient.rpc("rpc_client_consume_coins", {
+                p_no_wa: item.phone,
+                p_action_type: item.actionType || "TRANSAKSI",
+                p_ref_code: item.refCode || "",
+                p_app_signature: COIN_CONFIG.clientAccessKey
+              });
+              flushed++;
+            } else if (item.kind === "SB_POST" && state.storageMode === "CLOUD" && state.url && state.key) {
+              await sbFetch(item.path, {
+                method: item.method || "POST",
+                headers: item.headers || { Prefer: "resolution=merge-duplicates,return=minimal" },
+                body: JSON.stringify(item.body)
+              });
+              flushed++;
+            } else {
+              remaining.push(item);
+            }
+          } catch (err) {
+            if (CoinServerConnector.isTransientOutage(err)) {
+              remaining.push(item);
+            } else {
+              // Non-transient rejection (e.g., duplicate PK) -> treat as resolved
+              flushed++;
+            }
+          }
+        }
+        this.saveOutbox(remaining);
+        return { flushed, remaining: remaining.length };
+      }
+    };
+
+    function loadCachedPackages() {
+      try {
+        const cached = JSON.parse(localStorage.getItem(STORAGE_KEYS.COIN_PKG_CACHE) || "null");
+        return Array.isArray(cached) && cached.length ? cached : FALLBACK_COIN_PACKAGES;
+      } catch (_) {
+        return FALLBACK_COIN_PACKAGES;
+      }
+    }
+
+    function loadCachedCoinStatus() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.COIN_STATUS_CACHE);
+        return raw ? JSON.parse(raw) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
     const state = {
+      storageMode: localStorage.getItem(STORAGE_KEYS.MODE) || "INTERNAL",
       url: localStorage.getItem(STORAGE_KEYS.URL) || "",
       key: localStorage.getItem(STORAGE_KEYS.KEY) || "",
       user: JSON.parse(localStorage.getItem(STORAGE_KEYS.SESSION) || "null"),
-      settings: { nama_warung: "Kasir KU", alamat: "", no_telepon: "", catatan_struk: "Terima kasih telah berbelanja!" },
+      settings: JSON.parse(localStorage.getItem(STORAGE_KEYS.STORE_BACKUP) || "null") || {
+        nama_warung: "Kasir KU",
+        alamat: "",
+        no_telepon: "",
+        catatan_struk: "Terima kasih telah berbelanja!"
+      },
+      ownerBackup: JSON.parse(localStorage.getItem(STORAGE_KEYS.OWNER_BACKUP) || "null") || { nama: "", username: "" },
       products: [],
       customers: [],
       transactions: [],
@@ -825,11 +1415,17 @@
       payMethod: "Tunai",
       activeTab: "dashboard",
       coinPhone: localStorage.getItem(STORAGE_KEYS.COIN_WA) || "",
-      coinStatus: null,
-      coinPackages: FALLBACK_COIN_PACKAGES,
+      coinStatus: loadCachedCoinStatus(),
+      coinPackages: loadCachedPackages(),
+      coinLastPkgSyncMs: Number(localStorage.getItem(STORAGE_KEYS.COIN_PKG_SYNC_MS) || 0),
       coinActiveOrder: null,
       coinBusy: false,
-      coinError: ""
+      coinError: "",
+      webEmbedUrl: localStorage.getItem(STORAGE_KEYS.WEB_EMBED_URL) || DEFAULT_WEB_APP_URL,
+      isFlushingOutbox: false,
+      orderApprovalUnsub: null,
+      orderToastTimer: null,
+      lastApprovedToastOrderCode: ""
     };
 
     const rupiah = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID");
@@ -850,45 +1446,229 @@
 
     async function sbFetch(path, options = {}) {
       const cleanUrl = state.url.replace(/\/+$/, "");
-      const headers = {
-        apikey: state.key,
-        Authorization: `Bearer ${state.key}`,
-        "Content-Type": "application/json",
-        ...(options.headers || {})
-      };
-      const res = await fetch(`${cleanUrl}/rest/v1/${path}`, { ...options, headers });
-      const text = await res.text();
-      let data = null;
-      try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-      if (!res.ok) {
-        const msg = (data && (data.message || data.hint || data.details)) || `HTTP ${res.status}`;
-        throw new Error(msg);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      try {
+        const headers = {
+          apikey: state.key,
+          Authorization: `Bearer ${state.key}`,
+          "Content-Type": "application/json",
+          ...(options.headers || {})
+        };
+        const res = await fetch(`${cleanUrl}/rest/v1/${path}`, { ...options, signal: controller.signal, headers });
+        const text = await res.text();
+        let data = null;
+        try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+        if (!res.ok) {
+          const msg = (data && (data.message || data.hint || data.details)) || `HTTP ${res.status}`;
+          const e = new Error(msg);
+          e.httpStatus = res.status;
+          throw e;
+        }
+        return data;
+      } finally {
+        clearTimeout(timer);
       }
-      return data;
+    }
+
+    async function activateInternalMode() {
+      state.storageMode = "INTERNAL";
+      localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
+      const snap = await ResilientWebSyncEngine.loadSnapshot();
+      if (snap) {
+        state.products = Array.isArray(snap.products) ? snap.products : [];
+        state.customers = Array.isArray(snap.customers) ? snap.customers : [];
+        state.transactions = Array.isArray(snap.transactions) ? snap.transactions : [];
+        if (snap.settings) state.settings = snap.settings;
+      }
+      state.user = {
+        id: "USR-INTERNAL-OWNER",
+        nama: state.ownerBackup?.nama || "Pemilik Usaha",
+        username: "owner",
+        role: "Owner"
+      };
+      localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+      routeViews();
+    }
+
+    async function pushLocalDataToCloudOnConnect() {
+      try {
+        if (state.settings && state.settings.nama_warung) {
+          await sbFetch("store_settings", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify({
+              id: state.settings.id || "STORE-1",
+              nama_warung: state.settings.nama_warung || "Kasir KU",
+              alamat: state.settings.alamat || "",
+              no_telepon: state.settings.no_telepon || "",
+              catatan_struk: state.settings.catatan_struk || "Terima kasih telah berbelanja!",
+              updated_at_ms: Date.now()
+            })
+          }).catch(() => {});
+        }
+        if (Array.isArray(state.products) && state.products.length) {
+          await sbFetch("products", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(state.products)
+          }).catch(() => {});
+        }
+        if (Array.isArray(state.customers) && state.customers.length) {
+          await sbFetch("customers", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(state.customers)
+          }).catch(() => {});
+        }
+        if (Array.isArray(state.transactions) && state.transactions.length) {
+          await sbFetch("transactions", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(state.transactions)
+          }).catch(() => {});
+        }
+      } catch (_) {}
     }
 
     function routeViews() {
-      const vSetup = document.getElementById("view-setup");
       const vLogin = document.getElementById("view-login");
       const vApp = document.getElementById("view-app");
       const mNav = document.getElementById("mobile-nav");
-      [vSetup, vLogin, vApp, mNav].forEach((e) => e.classList.add("hidden"));
+      [vLogin, vApp, mNav].forEach((e) => e.classList.add("hidden"));
 
-      if (!state.url || !state.key) {
-        vSetup.classList.remove("hidden");
-        return;
+      // Default langsung ke penyimpanan internal tanpa menampilkan halaman Setup/Landing
+      if (!state.storageMode || (state.storageMode === "CLOUD" && (!state.url || !state.key))) {
+        state.storageMode = "INTERNAL";
+        localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
       }
-      if (!state.user) {
+      if (state.storageMode === "CLOUD" && !state.user) {
         vLogin.classList.remove("hidden");
         loadStoreTitleForLogin();
         return;
       }
+      if (!state.user) {
+        state.user = { id: "USR-INTERNAL-OWNER", nama: state.ownerBackup?.nama || "Pemilik Usaha", username: "owner", role: "Owner" };
+        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+      }
       vApp.classList.remove("hidden");
       mNav.classList.remove("hidden");
+      const isCloud = state.storageMode === "CLOUD" && Boolean(state.url && state.key);
+      document.getElementById("sidebar-logout-btn")?.classList.toggle("hidden", !isCloud);
+      document.getElementById("topbar-logout-btn")?.classList.toggle("hidden", !isCloud);
+
       const coinInput = document.getElementById("coin-wa-input");
       if (coinInput) coinInput.value = state.coinPhone || "";
+      const webUrlInput = document.getElementById("settings-web-url");
+      if (webUrlInput) webUrlInput.value = state.webEmbedUrl || DEFAULT_WEB_APP_URL;
+      const setupWa = document.getElementById("setup-help-wa");
+      if (setupWa) setupWa.textContent = state.coinStatus?.payment_info?.admin_wa || "081234567890";
+
+      renderSetupCloudSection();
+      renderSettingsSection();
       syncAll(false);
-      refreshCoinStatus(false);
+      syncCoinPackagesDaily(false);
+      syncOrderApprovalSubscription();
+    }
+
+    // 1-Click Supabase Management API setup + Auto SQL Init
+    async function fetchSupabaseProjects() {
+      const token = (document.getElementById("setup-mgmt-token").value || "").trim();
+      const statusEl = document.getElementById("setup-1click-status");
+      if (!token) {
+        showAlert("setup-alert", "Tempel Personal Access Token (sbp_...) terlebih dahulu.", "error");
+        return;
+      }
+      const btn = document.getElementById("btn-fetch-projects");
+      btn.disabled = true;
+      btn.textContent = "Memuat...";
+      showAlert("setup-alert", "");
+      statusEl.textContent = "Mengambil daftar project Supabase Anda...";
+      try {
+        const res = await fetch("https://api.supabase.com/v1/projects", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const projects = await res.json();
+        if (!res.ok) throw new Error(projects?.message || `HTTP ${res.status}`);
+        if (!Array.isArray(projects) || !projects.length) {
+          throw new Error("Belum ada project di akun Supabase ini. Buat project baru di dashboard Supabase lalu klik Ambil Project.");
+        }
+        const sel = document.getElementById("setup-project-select");
+        sel.innerHTML = projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.id)} • ${esc(p.region || "")})</option>`).join("");
+        document.getElementById("setup-projects-area").classList.remove("hidden");
+        statusEl.textContent = `${projects.length} project ditemukan. Pilih project lalu tekan 1 tombol di atas.`;
+      } catch (err) {
+        statusEl.textContent = "";
+        showAlert("setup-alert", `Gagal mengambil project: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Ambil Project";
+      }
+    }
+
+    async function oneClickConnectAndInit() {
+      const token = (document.getElementById("setup-mgmt-token").value || "").trim();
+      const ref = document.getElementById("setup-project-select").value;
+      const statusEl = document.getElementById("setup-1click-status");
+      const btn = document.getElementById("btn-oneclick-connect");
+      if (!token || !ref) return;
+      btn.disabled = true;
+      btn.textContent = "Menghubungkan & Membuat Tabel...";
+      showAlert("setup-alert", "");
+      try {
+        statusEl.textContent = "1/3 Mengambil API Keys project...";
+        const keysRes = await fetch(`https://api.supabase.com/v1/projects/${encodeURIComponent(ref)}/api-keys?reveal=true`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const keys = await keysRes.json();
+        if (!keysRes.ok) throw new Error(keys?.message || `Gagal ambil API keys (HTTP ${keysRes.status})`);
+        const anonObj = (Array.isArray(keys) ? keys : []).find((k) =>
+          (k.name === "anon" || k.name === "default" || String(k.api_key || "").startsWith("eyJ") || String(k.api_key || "").startsWith("sb_publishable_"))
+        );
+        const anonKey = anonObj?.api_key || "";
+        if (!anonKey) throw new Error("Anon / Publishable Key tidak ditemukan pada project ini.");
+
+        statusEl.textContent = "2/3 Membuat tabel database otomatis (SQL Migration)...";
+        const sqlRes = await fetch(`https://api.supabase.com/v1/projects/${encodeURIComponent(ref)}/database/query`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ query: AUTO_INIT_SCHEMA_SQL })
+        });
+        if (!sqlRes.ok) {
+          const errBody = await sqlRes.json().catch(() => ({}));
+          throw new Error(errBody?.message || `Gagal inisialisasi tabel SQL (HTTP ${sqlRes.status})`);
+        }
+
+        statusEl.textContent = "3/3 Menguji koneksi & menyinkronkan data ke Cloud...";
+        const url = `https://${ref}.supabase.co`;
+        const prevMode = state.storageMode;
+        state.storageMode = "CLOUD";
+        state.url = url;
+        state.key = anonKey;
+        await sbFetch("users?select=id&limit=1");
+        localStorage.setItem(STORAGE_KEYS.MODE, "CLOUD");
+        localStorage.setItem(STORAGE_KEYS.URL, url);
+        localStorage.setItem(STORAGE_KEYS.KEY, anonKey);
+        if (prevMode !== "CLOUD") {
+          await pushLocalDataToCloudOnConnect();
+        }
+        statusEl.textContent = "Cloud Supabase aktif & seluruh data tersinkron otomatis.";
+        showAlert("setup-alert", "Berhasil terhubung ke Cloud Supabase! Seluruh data usaha Anda langsung tersinkron.", "success");
+        routeViews();
+      } catch (err) {
+        state.storageMode = "INTERNAL";
+        state.url = "";
+        state.key = "";
+        localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
+        statusEl.textContent = "";
+        showAlert("setup-alert", `Setup 1-Klik gagal: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Hubungkan & Buat Tabel Otomatis";
+      }
     }
 
     function handleSnippetPaste() {
@@ -917,37 +1697,66 @@
       btn.textContent = "Menghubungkan...";
       showAlert("setup-alert", "");
       try {
+        const prevMode = state.storageMode;
+        state.storageMode = "CLOUD";
         state.url = url;
         state.key = key;
         await sbFetch("users?select=id&limit=1");
+        localStorage.setItem(STORAGE_KEYS.MODE, "CLOUD");
         localStorage.setItem(STORAGE_KEYS.URL, url);
         localStorage.setItem(STORAGE_KEYS.KEY, key);
+        if (prevMode !== "CLOUD") {
+          await pushLocalDataToCloudOnConnect();
+        }
+        showAlert("setup-alert", "Cloud Supabase berhasil terhubung!", "success");
         routeViews();
       } catch (err) {
+        state.storageMode = "INTERNAL";
         state.url = "";
         state.key = "";
+        localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
         showAlert("setup-alert", `Gagal terhubung ke Supabase: ${err.message}`, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Test & Hubungkan";
+        btn.textContent = "Test & Hubungkan Manual";
       }
+    }
+
+    function openHelpCenterWhatsApp() {
+      const rawAdmin = state.coinStatus?.payment_info?.admin_wa || "081234567890";
+      const waDigits = rawAdmin.replace(/\D/g, "");
+      const waIntl = waDigits.startsWith("0") ? "62" + waDigits.slice(1) : waDigits;
+      const msg = `Halo Pusat Bantuan Kasir KU (${COIN_CONFIG.serverCode}), saya membutuhkan bantuan untuk setup database / Coin Server.`;
+      window.open(`https://wa.me/${waIntl}?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
+    }
+
+    function copyHelpCenterWhatsApp() {
+      const rawAdmin = state.coinStatus?.payment_info?.admin_wa || "081234567890";
+      navigator.clipboard?.writeText(rawAdmin);
+      showAlert("setup-alert", `Nomor WhatsApp Server (${rawAdmin}) disalin.`, "success");
     }
 
     function disconnectDatabase() {
       localStorage.removeItem(STORAGE_KEYS.URL);
       localStorage.removeItem(STORAGE_KEYS.KEY);
-      localStorage.removeItem(STORAGE_KEYS.SESSION);
+      state.storageMode = "INTERNAL";
+      localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
       state.url = "";
       state.key = "";
-      state.user = null;
+      if (!state.user) {
+        state.user = { id: "USR-INTERNAL-OWNER", nama: state.ownerBackup?.nama || "Pemilik Usaha", username: "owner", role: "Owner" };
+        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+      }
       routeViews();
     }
 
     async function loadStoreTitleForLogin() {
       try {
-        const rows = await sbFetch("store_settings?select=nama_warung&limit=1");
-        if (Array.isArray(rows) && rows[0]?.nama_warung) {
-          document.getElementById("login-store-title").textContent = rows[0].nama_warung;
+        const rows = await sbFetch("store_settings?select=nama_warung,alamat,no_telepon&limit=1");
+        if (Array.isArray(rows) && rows[0]) {
+          state.settings = { ...state.settings, ...rows[0] };
+          localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
+          document.getElementById("login-store-title").textContent = rows[0].nama_warung || "Kasir KU";
         }
       } catch (_) {}
     }
@@ -970,6 +1779,10 @@
         }
         state.user = users[0];
         localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+        if (String(state.user.role || "").toLowerCase() === "owner") {
+          state.ownerBackup = { nama: state.user.nama || state.user.username, username: state.user.username };
+          localStorage.setItem(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
+        }
         routeViews();
       } catch (err) {
         showAlert("login-alert", `Gagal login: ${err.message}`, "error");
@@ -980,42 +1793,90 @@
     }
 
     function logout() {
-      state.user = null;
       state.cart = [];
-      localStorage.removeItem(STORAGE_KEYS.SESSION);
+      if (state.storageMode === "CLOUD" && state.url && state.key) {
+        state.user = null;
+        localStorage.removeItem(STORAGE_KEYS.SESSION);
+      }
       routeViews();
     }
 
     async function syncAll(showFeedback) {
       const statusEl = document.getElementById("sync-status-text");
+      if (state.storageMode !== "CLOUD" || !state.url || !state.key) {
+        const snap = await ResilientWebSyncEngine.loadSnapshot();
+        if (snap) {
+          state.products = Array.isArray(snap.products) ? snap.products : state.products;
+          state.customers = Array.isArray(snap.customers) ? snap.customers : state.customers;
+          state.transactions = Array.isArray(snap.transactions) ? snap.transactions : state.transactions;
+        }
+        // Flush any queued coin events even in local/internal mode
+        await ResilientWebSyncEngine.flush();
+        document.getElementById("sidebar-store-name").textContent = state.settings.nama_warung || "Kasir KU";
+        const displayUser = state.user?.nama?.trim() || state.user?.username || "Owner";
+        document.getElementById("sidebar-user-meta").textContent = `${displayUser} (${state.user?.role || "Owner"})`;
+        statusEl.textContent = `Aktif • ${nowTime()}`;
+        renderAll();
+        if (showFeedback) showAlert("app-toast", "Data berhasil diperbarui.", "success");
+        return;
+      }
+
       statusEl.textContent = "Menyinkronkan data...";
       try {
+        // 1. Flush queued offline transactions & coin events first
+        const flushRes = await ResilientWebSyncEngine.flush();
+        // 2. Pull fresh read models
         const [settingsRes, prodsRes, custsRes, trxRes] = await Promise.all([
           sbFetch("store_settings?select=id,nama_warung,alamat,no_telepon,catatan_struk&limit=1"),
           sbFetch("products?select=id,kode_barcode,nama_produk,kategori,harga_beli,harga_jual,stok,satuan,foto_url&order=nama_produk.asc"),
           sbFetch("customers?select=id,nama,no_telepon,alamat,total_transaksi,total_belanja,total_hutang,loyalty_points&order=nama.asc"),
           sbFetch("transactions?select=id_transaksi,tanggal,waktu,kasir,metode_pesanan,metode_bayar,total_harga,bayar,kembalian,status,detail_item_json,customer_id&order=tanggal.desc,waktu.desc&limit=250")
         ]);
-        if (Array.isArray(settingsRes) && settingsRes[0]) state.settings = settingsRes[0];
+        if (Array.isArray(settingsRes) && settingsRes[0]) {
+          state.settings = settingsRes[0];
+          localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
+        }
         state.products = Array.isArray(prodsRes) ? prodsRes : [];
         state.customers = Array.isArray(custsRes) ? custsRes : [];
         state.transactions = Array.isArray(trxRes) ? trxRes : [];
+        await ResilientWebSyncEngine.saveSnapshot({
+          settings: state.settings,
+          products: state.products,
+          customers: state.customers,
+          transactions: state.transactions
+        });
 
         document.getElementById("sidebar-store-name").textContent = state.settings.nama_warung || "Kasir KU";
         const displayUser = state.user?.nama?.trim() || state.user?.username || "-";
         document.getElementById("sidebar-user-meta").textContent = `${displayUser} (${state.user?.role || ""})`;
         statusEl.textContent = `Tersinkron ${nowTime()}`;
         renderAll();
-        if (showFeedback) showAlert("app-toast", "Data berhasil disinkronkan dari Supabase.", "success");
+        if (showFeedback) {
+          const msg = flushRes.flushed > 0
+            ? `Sinkron selesai! ${flushRes.flushed} antrean offline berhasil dikirim ke server.`
+            : "Data berhasil disinkronkan dari Supabase.";
+          showAlert("app-toast", msg, "success");
+        }
       } catch (err) {
-        statusEl.textContent = "Sinkron gagal";
-        showAlert("app-toast", `Gagal memuat data: ${err.message}`, "error");
+        // Fallback smoothly to IndexedDB cache during outage!
+        const snap = await ResilientWebSyncEngine.loadSnapshot();
+        if (snap) {
+          state.products = snap.products || state.products;
+          state.customers = snap.customers || state.customers;
+          state.transactions = snap.transactions || state.transactions;
+          if (snap.settings) state.settings = snap.settings;
+        }
+        statusEl.textContent = "Cache Lokal";
+        renderAll();
+        if (showFeedback) {
+          showAlert("app-toast", `Cloud sedang tidak terjangkau (${err.message}). Transaksi tetap berjalan normal.`, "warn");
+        }
       }
     }
 
     function switchTab(tab) {
       state.activeTab = tab;
-      ["dashboard", "pos", "products", "customers", "history", "coin"].forEach((t) => {
+      ["dashboard", "pos", "products", "customers", "history", "coin", "setup-cloud", "settings"].forEach((t) => {
         document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== tab);
       });
       document.querySelectorAll(".nav-btn").forEach((btn) => {
@@ -1027,15 +1888,22 @@
         products: "Manajemen Produk",
         customers: "Pelanggan",
         history: "Riwayat Penjualan",
-        coin: "Pusat Coin"
+        coin: "Pusat Coin",
+        "setup-cloud": "Setup Cloud",
+        settings: "Pengaturan"
       };
       document.getElementById("topbar-title").textContent = titles[tab] || "Kasir KU";
-      if (tab === "coin" && (!state.coinPackages || !state.coinPackages.length)) {
-        refreshCoinStatus(false);
+      if (tab === "coin") {
+        syncCoinPackagesDaily(false);
+      } else if (tab === "setup-cloud") {
+        renderSetupCloudSection();
+      } else if (tab === "settings") {
+        renderSettingsSection();
       }
     }
 
     function renderAll() {
+      updateHeaderPendingBadge();
       renderCoinSection();
       renderDashboard();
       renderPosCatalog();
@@ -1043,6 +1911,21 @@
       renderProductsTable();
       renderCustomersTable();
       renderHistory();
+      renderSetupCloudSection();
+      renderSettingsSection();
+    }
+
+    function updateHeaderPendingBadge() {
+      const outbox = ResilientWebSyncEngine.getOutbox();
+      const pendingBadge = document.getElementById("hdr-pending-badge");
+      if (pendingBadge) {
+        if (outbox.length > 0 && state.storageMode === "CLOUD") {
+          pendingBadge.classList.remove("hidden");
+          pendingBadge.textContent = `${outbox.length} antre`;
+        } else {
+          pendingBadge.classList.add("hidden");
+        }
+      }
     }
 
     function renderDashboard() {
@@ -1193,7 +2076,7 @@
       chEl.style.color = change < 0 ? "var(--danger)" : "var(--success)";
     }
 
-    async function submitCheckout() {
+    async function submitCheckout(orderMode = "Bayar Langsung") {
       if (state.coinBusy) return;
       if (!state.cart.length) {
         showAlert("app-toast", "Keranjang kosong.", "error");
@@ -1204,16 +2087,23 @@
         switchTab("coin");
         return;
       }
+
+      const isBuatPesanan = orderMode === "Buat Pesanan";
       const total = cartTotal();
-      const paid = state.payMethod === "Non-Tunai" ? total : Number(document.getElementById("pos-paid-input").value || 0);
-      if (paid < total) {
+      const rawPaid = Number(document.getElementById("pos-paid-input").value || 0);
+      const paid = isBuatPesanan
+        ? Math.max(0, rawPaid)
+        : (state.payMethod === "Non-Tunai" ? total : rawPaid);
+      if (!isBuatPesanan && paid < total) {
         showAlert("app-toast", "Nominal bayar kurang dari total tagihan.", "error");
         return;
       }
-      const btn = document.getElementById("btn-pos-checkout");
+
+      const btnPay = document.getElementById("btn-pos-checkout");
+      const btnOrd = document.getElementById("btn-pos-order");
       state.coinBusy = true;
-      btn.disabled = true;
-      btn.textContent = "Memverifikasi Coin & Menyimpan...";
+      btnPay.disabled = true;
+      btnOrd.disabled = true;
       const customerId = document.getElementById("pos-customer").value || null;
       const cust = state.customers.find((c) => c.id === customerId);
       const trxId = `TRX-${Date.now()}`;
@@ -1230,62 +2120,122 @@
         customer_name: cust ? cust.nama : "",
         customer_phone: cust ? cust.no_telepon : ""
       };
+      const trxRecord = {
+        id_transaksi: trxId,
+        tanggal: todayIso(),
+        waktu: nowTime(),
+        kasir: kasirName,
+        metode_pesanan: orderMode,
+        metode_bayar: isBuatPesanan ? (paid > 0 ? state.payMethod : "-") : state.payMethod,
+        total_harga: total,
+        bayar: paid,
+        kembalian: Math.max(0, paid - total),
+        status: isBuatPesanan ? (paid >= total ? "Selesai" : "Pending") : "Selesai",
+        detail_item_json: JSON.stringify(detailObj),
+        customer_id: customerId,
+        updated_at_ms: Date.now()
+      };
+
+      let coinQueuedOffline = false;
+      let dbQueuedOffline = false;
+
       try {
-        await coinClient.consumeTransaction(state.coinPhone, trxId);
-
-        await sbFetch("transactions", {
-          method: "POST",
-          headers: { Prefer: "return=minimal" },
-          body: JSON.stringify({
-            id_transaksi: trxId,
-            tanggal: todayIso(),
-            waktu: nowTime(),
-            kasir: kasirName,
-            metode_pesanan: "Bayar Langsung",
-            metode_bayar: state.payMethod,
-            total_harga: total,
-            bayar: paid,
-            kembalian: Math.max(0, paid - total),
-            status: "Selesai",
-            detail_item_json: JSON.stringify(detailObj),
-            customer_id: customerId,
-            updated_at_ms: Date.now()
-          })
-        });
-
-        for (const item of state.cart) {
-          const prod = state.products.find((p) => p.id === item.productId);
-          if (prod && Number(prod.stok) >= 0) {
-            const newStock = Math.max(0, Number(prod.stok) - item.qty);
-            await sbFetch(`products?id=eq.${encodeURIComponent(prod.id)}`, {
-              method: "PATCH",
-              body: JSON.stringify({ stok: newStock, updated_at_ms: Date.now() })
-            });
+        // 1. Coin consumption (identik di penyimpanan internal maupun Cloud; antre jika sinyal/server gangguan)
+        if (state.coinPhone) {
+          try {
+            await coinClient.consumeTransaction(state.coinPhone, trxId);
+          } catch (coinErr) {
+            if (CoinServerConnector.isTransientOutage(coinErr)) {
+              ResilientWebSyncEngine.enqueue({
+                kind: "COIN_CONSUME",
+                phone: state.coinPhone,
+                actionType: "TRANSAKSI",
+                refCode: trxId,
+                dedupeKey: `COIN:TRX:${trxId}`
+              });
+              coinQueuedOffline = true;
+            } else {
+              throw coinErr; // Explicit server rejection (insufficient/blocked coin)
+            }
           }
         }
 
-        const savedTrx = {
-          id_transaksi: trxId,
-          tanggal: todayIso(),
-          waktu: nowTime(),
-          kasir: kasirName,
-          metode_bayar: state.payMethod,
-          total_harga: total,
-          bayar: paid,
-          kembalian: Math.max(0, paid - total),
-          items: [...state.cart]
-        };
+        // 2. Always persist immediately to local IndexedDB snapshot + in-memory state
+        state.transactions = [trxRecord, ...state.transactions];
+        const stockUpdates = [];
+        for (const item of state.cart) {
+          const prod = state.products.find((p) => p.id === item.productId);
+          if (prod && Number(prod.stok) >= 0) {
+            prod.stok = Math.max(0, Number(prod.stok) - item.qty);
+            prod.updated_at_ms = Date.now();
+            stockUpdates.push({ id: prod.id, stok: prod.stok, updated_at_ms: prod.updated_at_ms });
+          }
+        }
+        await ResilientWebSyncEngine.saveSnapshot({
+          settings: state.settings,
+          products: state.products,
+          customers: state.customers,
+          transactions: state.transactions
+        });
+
+        // 3. Push to Cloud Supabase or queue to outbox on outage
+        if (state.storageMode === "CLOUD") {
+          try {
+            await sbFetch("transactions", {
+              method: "POST",
+              headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+              body: JSON.stringify(trxRecord)
+            });
+            for (const su of stockUpdates) {
+              await sbFetch(`products?id=eq.${encodeURIComponent(su.id)}`, {
+                method: "PATCH",
+                body: JSON.stringify({ stok: su.stok, updated_at_ms: su.updated_at_ms })
+              });
+            }
+          } catch (dbErr) {
+            if (CoinServerConnector.isTransientOutage(dbErr)) {
+              ResilientWebSyncEngine.enqueue({
+                kind: "SB_POST",
+                path: "transactions",
+                method: "POST",
+                headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+                body: trxRecord,
+                dedupeKey: `SB:TRX:${trxId}`
+              });
+              for (const su of stockUpdates) {
+                ResilientWebSyncEngine.enqueue({
+                  kind: "SB_POST",
+                  path: `products?id=eq.${encodeURIComponent(su.id)}`,
+                  method: "PATCH",
+                  headers: {},
+                  body: { stok: su.stok, updated_at_ms: su.updated_at_ms },
+                  dedupeKey: `SB:STK:${trxId}:${su.id}`
+                });
+              }
+              dbQueuedOffline = true;
+            } else {
+              throw dbErr;
+            }
+          }
+        }
+
+        const savedTrx = { ...trxRecord, items: [...state.cart], queuedOffline: (coinQueuedOffline || dbQueuedOffline) && state.storageMode === "CLOUD" };
         state.cart = [];
         document.getElementById("pos-paid-input").value = "0";
-        await syncAll(false);
-        await refreshCoinStatus(false);
+        renderAll();
+        if (dbQueuedOffline && state.storageMode === "CLOUD") {
+          showAlert("app-toast", "Koneksi Cloud sedang terganggu — transaksi tetap disimpan aman ke antrean offline dan akan otomatis sinkron saat pulih.", "warn");
+        } else {
+          showAlert("app-toast", isBuatPesanan ? "Pesanan berhasil dibuat." : "Transaksi berhasil disimpan.", "success");
+          refreshCoinStatus(false);
+        }
         openReceiptModal(savedTrx);
       } catch (err) {
-        showAlert("app-toast", `Transaksi dibatalkan / gagal: ${err.message}`, "error");
+        showAlert("app-toast", `Transaksi dibatalkan: ${err.message}`, "error");
       } finally {
         state.coinBusy = false;
-        btn.disabled = false;
-        btn.textContent = "Bayar & Simpan Transaksi";
+        btnPay.disabled = false;
+        btnOrd.disabled = false;
       }
     }
 
@@ -1295,19 +2245,21 @@
           <span>${i.qty}x ${esc(i.namaProduk)}</span>
           <strong>${rupiah(i.hargaJual * i.qty)}</strong>
         </div>`).join("");
+      const offlineBadge = trx.queuedOffline ? `<div class="alert alert-warn" style="margin-top:8px;">Tersimpan lokal (menunggu sinkron otomatis ke Cloud).</div>` : "";
       openModal(`
         <h3 style="text-align:center; margin-bottom:4px;">${esc(state.settings.nama_warung || "Kasir KU")}</h3>
         <p style="text-align:center; font-size:12px; color:var(--muted); margin-bottom:12px;">${esc(state.settings.alamat || "")}</p>
         <hr style="border:none; border-top:1px dashed var(--border); margin:8px 0;" />
         <div style="font-size:12px; color:var(--muted); margin-bottom:8px;">
-          Nota: <strong>${esc(trx.id_transaksi)}</strong><br/>
+          Nota: <strong>${esc(trx.id_transaksi)}</strong> (${esc(trx.metode_pesanan || "Bayar Langsung")})<br/>
           Tanggal: ${esc(trx.tanggal)} ${esc(trx.waktu)} • Kasir: ${esc(trx.kasir)}
         </div>
         <div style="display:flex; flex-direction:column; gap:4px; margin-bottom:10px;">${itemsHtml}</div>
         <hr style="border:none; border-top:1px dashed var(--border); margin:8px 0;" />
         <div style="display:flex; justify-content:space-between;"><span>Total</span><strong>${rupiah(trx.total_harga)}</strong></div>
         <div style="display:flex; justify-content:space-between; font-size:13px;"><span>Bayar (${esc(trx.metode_bayar)})</span><span>${rupiah(trx.bayar)}</span></div>
-        <div style="display:flex; justify-content:space-between; font-size:13px;"><span>Kembalian</span><strong>${rupiah(trx.kembalian)}</strong></div>
+        <div style="display:flex; justify-content:space-between; font-size:15px;"><span>Kembalian</span><strong style="color:var(--success);">${rupiah(trx.kembalian)}</strong></div>
+        ${offlineBadge}
         <hr style="border:none; border-top:1px dashed var(--border); margin:10px 0;" />
         <p style="text-align:center; font-size:11px; color:var(--muted);">Aplikasi Kasir KU, Minat?<br/>WA: 0856-9277-7761</p>
         <button class="btn btn-primary" style="width:100%; margin-top:14px;" onclick="closeModal()">Tutup Struk</button>
@@ -1365,17 +2317,43 @@
         satuan: document.getElementById("m-prod-unit").value.trim() || "pcs",
         updated_at_ms: Date.now()
       };
+      const idx = state.products.findIndex((p) => p.id === body.id);
+      if (idx >= 0) state.products[idx] = { ...state.products[idx], ...body };
+      else state.products.push(body);
+      await ResilientWebSyncEngine.saveSnapshot({
+        settings: state.settings,
+        products: state.products,
+        customers: state.customers,
+        transactions: state.transactions
+      });
+
       try {
-        await sbFetch("products", {
-          method: "POST",
-          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-          body: JSON.stringify(body)
-        });
+        if (state.storageMode === "CLOUD") {
+          await sbFetch("products", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(body)
+          });
+        }
         closeModal();
-        await syncAll(false);
+        renderAll();
         showAlert("app-toast", `Produk '${body.nama_produk}' tersimpan.`, "success");
       } catch (err) {
-        alert("Gagal menyimpan produk: " + err.message);
+        if (CoinServerConnector.isTransientOutage(err)) {
+          ResilientWebSyncEngine.enqueue({
+            kind: "SB_POST",
+            path: "products",
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body,
+            dedupeKey: `SB:PRD:${body.id}:${body.updated_at_ms}`
+          });
+          closeModal();
+          renderAll();
+          showAlert("app-toast", `Produk '${body.nama_produk}' disimpan lokal & masuk antrean sinkron.`, "warn");
+        } else {
+          alert("Gagal menyimpan produk: " + err.message);
+        }
       }
     }
 
@@ -1418,17 +2396,40 @@
         alamat: document.getElementById("m-cust-addr").value.trim(),
         updated_at_ms: Date.now()
       };
+      state.customers.push(body);
+      await ResilientWebSyncEngine.saveSnapshot({
+        settings: state.settings,
+        products: state.products,
+        customers: state.customers,
+        transactions: state.transactions
+      });
       try {
-        await sbFetch("customers", {
-          method: "POST",
-          headers: { Prefer: "return=minimal" },
-          body: JSON.stringify(body)
-        });
+        if (state.storageMode === "CLOUD") {
+          await sbFetch("customers", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(body)
+          });
+        }
         closeModal();
-        await syncAll(false);
+        renderAll();
         showAlert("app-toast", `Pelanggan '${body.nama}' ditambahkan.`, "success");
       } catch (err) {
-        alert("Gagal menyimpan pelanggan: " + err.message);
+        if (CoinServerConnector.isTransientOutage(err)) {
+          ResilientWebSyncEngine.enqueue({
+            kind: "SB_POST",
+            path: "customers",
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body,
+            dedupeKey: `SB:CST:${body.id}`
+          });
+          closeModal();
+          renderAll();
+          showAlert("app-toast", `Pelanggan '${body.nama}' disimpan lokal & masuk antrean sinkron.`, "warn");
+        } else {
+          alert("Gagal menyimpan pelanggan: " + err.message);
+        }
       }
     }
 
@@ -1521,15 +2522,191 @@
         localStorage.setItem(STORAGE_KEYS.COIN_WA, normalized);
         document.getElementById("coin-wa-input").value = normalized;
         showAlert("coin-center-alert", "");
+        syncOrderApprovalSubscription();
         await refreshCoinStatus(true);
       } catch (err) {
         showAlert("coin-center-alert", err.message, "error");
       }
     }
 
+    function showOrderApprovedToast(notice) {
+      const box = document.getElementById("order-approved-toast");
+      const detailEl = document.getElementById("order-toast-detail");
+      const metaEl = document.getElementById("order-toast-meta");
+      if (!box || !detailEl || !metaEl) return;
+
+      if (notice.package_type === "UNLIMITED" || notice.package_type === "NEGO") {
+        detailEl.textContent = `Paket Unlimited ${notice.duration_months || 1} Bulan telah aktif`;
+      } else if (notice.coin_amount) {
+        detailEl.textContent = `+${Number(notice.coin_amount).toLocaleString("id-ID")} Coin Reguler ditambahkan`;
+      } else {
+        detailEl.textContent = "Saldo coin Anda telah diperbarui otomatis";
+      }
+
+      const saldoSuffix = typeof notice.total_coins === "number"
+        ? ` · Saldo ${Number(notice.total_coins).toLocaleString("id-ID")} Coin`
+        : "";
+      metaEl.textContent = `${notice.order_code || ""}${saldoSuffix}`;
+
+      box.classList.remove("hidden");
+      if (state.orderToastTimer) {
+        clearTimeout(state.orderToastTimer);
+        state.orderToastTimer = null;
+      }
+      state.orderToastTimer = setTimeout(() => {
+        dismissOrderApprovedToast();
+      }, 9000);
+    }
+
+    function dismissOrderApprovedToast() {
+      if (state.orderToastTimer) {
+        clearTimeout(state.orderToastTimer);
+        state.orderToastTimer = null;
+      }
+      document.getElementById("order-approved-toast")?.classList.add("hidden");
+    }
+
+    function syncOrderApprovalSubscription() {
+      if (typeof state.orderApprovalUnsub === "function") {
+        state.orderApprovalUnsub();
+        state.orderApprovalUnsub = null;
+      }
+      if (!state.coinPhone) return;
+      try {
+        state.orderApprovalUnsub = coinClient.subscribeOrderApproval(state.coinPhone, {
+          onStatusUpdate: (statusRes) => {
+            state.coinStatus = statusRes;
+            state.coinError = "";
+            evaluateCoinSnapshotRules(statusRes);
+            renderCoinSection();
+          },
+          onOrderApproved: (notice) => {
+            state.lastApprovedToastOrderCode = notice.order_code || "";
+            if (state.coinActiveOrder?.order_code === notice.order_code) {
+              state.coinActiveOrder = null;
+            }
+            showOrderApprovedToast(notice);
+            renderCoinSection();
+          },
+          onConfigUpdate: () => {
+            void syncCoinPackagesDaily(true);
+          }
+        });
+      } catch (_) {}
+    }
+
+    // Req 4: Auto-sync coin_packages at least 1x/day (24h) with safe fallback
+    async function syncCoinPackagesDaily(force = false) {
+      const lastMs = Number(localStorage.getItem(STORAGE_KEYS.COIN_PKG_SYNC_MS) || 0);
+      const stale = force || !lastMs || (Date.now() - lastMs) >= DAILY_SYNC_INTERVAL_MS;
+      if (!stale) {
+        renderCoinSection();
+        return;
+      }
+      try {
+        const pkgs = await coinClient.getPackages();
+        if (Array.isArray(pkgs) && pkgs.length) {
+          state.coinPackages = pkgs;
+          state.coinLastPkgSyncMs = Date.now();
+          localStorage.setItem(STORAGE_KEYS.COIN_PKG_CACHE, JSON.stringify(pkgs));
+          localStorage.setItem(STORAGE_KEYS.COIN_PKG_SYNC_MS, String(state.coinLastPkgSyncMs));
+          if (force) showAlert("coin-center-alert", "Harga paket Coin berhasil disinkronkan dari server.", "success");
+        }
+      } catch (_) {
+        // Fallback safely to cached/default packages
+        if (force) showAlert("coin-center-alert", "Server sedang sibuk — menampilkan daftar harga paket tersimpan.", "warn");
+      }
+      renderCoinSection();
+    }
+
+    function evaluateCoinSnapshotRules(statusRes) {
+      try {
+        localStorage.setItem(STORAGE_KEYS.COIN_STATUS_CACHE, JSON.stringify(statusRes));
+      } catch (_) {}
+      const c = statusRes?.client;
+      if (!c) return;
+      const phone = c.no_wa || state.coinPhone || "";
+      const freeCoins = Number(c.coin_free || 0);
+      const regCoins = Number(c.coin_reguler || 0);
+      const cadCoins = Number(c.coin_cadangan || 0);
+      const totalCoins = Number(c.total_coins ?? freeCoins + regCoins + cadCoins);
+      const isUnlimited = Boolean(c.is_unlimited);
+      const orders = Array.isArray(statusRes?.recent_orders) ? statusRes.recent_orders : [];
+      const paidOrder = orders.find((o) => ["PAID", "APPROVED", "COMPLETED", "SUCCESS"].includes(String(o.status || "").toUpperCase()));
+      const paidOrderCode = paidOrder ? (paidOrder.order_code || paidOrder.id || "") : "";
+
+      let baseline = null;
+      try {
+        baseline = JSON.parse(localStorage.getItem(STORAGE_KEYS.COIN_TOPUP_BASELINE) || "null");
+      } catch (_) {}
+
+      let topupNotice = null;
+      if (baseline && baseline.phone === phone) {
+        const delta = totalCoins - Number(baseline.totalCoins || 0);
+        if (!baseline.isUnlimited && isUnlimited) {
+          topupNotice = {
+            title: "Unlimited Coin Aktif!",
+            headline: "Pembelian Paket Unlimited Berhasil",
+            detail: c.unlimited_until ? `Transaksi & ekspor tanpa batas berlaku hingga ${c.unlimited_until}.` : "Seluruh transaksi & ekspor kini bebas pemotongan koin.",
+            orderCode: paidOrderCode
+          };
+        } else if (delta > 0 && (paidOrderCode && paidOrderCode !== baseline.celebratedOrderCode || delta >= 50)) {
+          topupNotice = {
+            title: "Pembelian Koin Berhasil!",
+            headline: `+${delta.toLocaleString("id-ID")} Koin Telah Masuk`,
+            detail: `Total saldo aktif Anda sekarang ${totalCoins.toLocaleString("id-ID")} koin dan langsung tersimpan aman.`,
+            orderCode: paidOrderCode
+          };
+        }
+      }
+
+      try {
+        localStorage.setItem(STORAGE_KEYS.COIN_TOPUP_BASELINE, JSON.stringify({
+          phone,
+          totalCoins,
+          isUnlimited,
+          celebratedOrderCode: topupNotice?.orderCode || baseline?.celebratedOrderCode || ""
+        }));
+      } catch (_) {}
+
+      if (topupNotice) {
+        if (!topupNotice.orderCode || topupNotice.orderCode !== state.lastApprovedToastOrderCode) {
+          openCoinTopupSuccessModal(topupNotice);
+        }
+      }
+
+      // Auto-open Setup Cloud when balance <= 5 (unless Unlimited is active)
+      if (!isUnlimited && totalCoins <= LOW_COIN_SETUP_THRESHOLD) {
+        if (!localStorage.getItem(STORAGE_KEYS.LOW_COIN_SETUP_PROMPTED)) {
+          localStorage.setItem(STORAGE_KEYS.LOW_COIN_SETUP_PROMPTED, "1");
+          switchTab("setup-cloud");
+          showAlert("setup-alert", `Saldo koin Anda tinggal ${totalCoins} koin. Anda dapat menghubungkan Cloud Supabase di sini atau isi ulang di Pusat Coin.`, "warn");
+        }
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.LOW_COIN_SETUP_PROMPTED);
+      }
+    }
+
+    function openCoinTopupSuccessModal(notice) {
+      openModal(`
+        <div style="text-align:center; padding:8px 4px;">
+          <div style="width:68px; height:68px; border-radius:999px; margin:0 auto 14px auto; display:grid; place-items:center; background:linear-gradient(135deg, var(--primary) 0%, #15803d 100%); box-shadow:0 10px 25px rgba(21,128,61,0.22);">
+            <span class="coin-c-emblem lg" style="border:2px solid #fff;">C</span>
+          </div>
+          <span class="badge badge-success" style="margin-bottom:8px;">PEMBAYARAN TERKONFIRMASI</span>
+          <h3 style="font-size:21px; font-weight:800; color:var(--text); margin-bottom:6px;">${esc(notice.title)}</h3>
+          <div style="background:var(--success-soft); border:1px solid #bbf7d0; border-radius:12px; padding:12px; margin:12px 0;">
+            <div style="font-size:16px; font-weight:800; color:var(--success);">${esc(notice.headline)}</div>
+            <div style="font-size:13px; color:var(--text); margin-top:4px;">${esc(notice.detail)}</div>
+            ${notice.orderCode ? `<div style="font-size:11px; color:var(--muted); margin-top:6px;">Kode Order: <strong>${esc(notice.orderCode)}</strong></div>` : ""}
+          </div>
+          <button type="button" class="btn btn-primary" style="width:100%; margin-top:6px;" onclick="closeModal()">Lanjutkan Usaha</button>
+        </div>
+      `);
+    }
+
     async function refreshCoinStatus(showFeedback = false) {
       if (state.coinBusy) return;
-      const btnDash = document.getElementById("btn-coin-refresh");
       const btnCenter = document.getElementById("btn-coin-refresh-center");
       if (!state.coinPhone) {
         state.coinStatus = null;
@@ -1537,27 +2714,24 @@
         return;
       }
       state.coinBusy = true;
-      if (btnDash) { btnDash.disabled = true; btnDash.textContent = "Memuat..."; }
       if (btnCenter) { btnCenter.disabled = true; btnCenter.textContent = "Memuat..."; }
       try {
-        const [statusRes, pkgRes] = await Promise.all([
-          coinClient.getStatus(state.coinPhone),
-          coinClient.getPackages()
-        ]);
+        await ResilientWebSyncEngine.flush();
+        const statusRes = await coinClient.getStatus(state.coinPhone);
         state.coinStatus = statusRes;
-        state.coinPackages = Array.isArray(pkgRes) && pkgRes.length ? pkgRes : FALLBACK_COIN_PACKAGES;
         state.coinError = "";
+        evaluateCoinSnapshotRules(statusRes);
+        await syncCoinPackagesDaily(false);
         if (showFeedback) {
-          showAlert("coin-center-alert", "Status Coin berhasil diperbarui dari server.", "success");
+          showAlert("coin-center-alert", "Status Coin berhasil diperbarui dan tersimpan aman.", "success");
         }
       } catch (err) {
         state.coinError = err.message || "Gagal terhubung ke Coin Server.";
         if (showFeedback) {
-          showAlert("coin-center-alert", state.coinError, "error");
+          showAlert("coin-center-alert", state.coinError, "warn");
         }
       } finally {
         state.coinBusy = false;
-        if (btnDash) { btnDash.disabled = false; btnDash.textContent = "Segarkan"; }
         if (btnCenter) { btnCenter.disabled = false; btnCenter.textContent = "Segarkan Status"; }
         renderCoinSection();
       }
@@ -1618,7 +2792,7 @@
         const order = res.order || res;
         state.coinActiveOrder = order;
         showAlert("coin-center-alert", `Order ${order.order_code || ""} berhasil dibuat. Silakan selesaikan pembayaran.`, "success");
-        await refreshCoinStatus(false);
+        syncOrderApprovalSubscription();
       } catch (err) {
         showAlert("coin-center-alert", `Gagal membuat order: ${err.message}`, "error");
       } finally {
@@ -1637,8 +2811,25 @@
       const btn = document.getElementById("btn-export-history-csv");
       state.coinBusy = true;
       if (btn) { btn.disabled = true; btn.textContent = "Memproses Ekspor..."; }
+      const refCode = `EXP-HIST-${Date.now()}`;
       try {
-        await coinClient.consumeExport(state.coinPhone, `EXP-HIST-${Date.now()}`);
+        if (state.coinPhone) {
+          try {
+            await coinClient.consumeExport(state.coinPhone, refCode);
+          } catch (err) {
+            if (CoinServerConnector.isTransientOutage(err)) {
+              ResilientWebSyncEngine.enqueue({
+                kind: "COIN_CONSUME",
+                phone: state.coinPhone,
+                actionType: "EKSPOR",
+                refCode,
+                dedupeKey: `COIN:EXP:${refCode}`
+              });
+            } else {
+              throw err;
+            }
+          }
+        }
         const rows = [["Nota", "Tanggal", "Waktu", "Kasir", "Metode", "Total", "Status"]];
         state.transactions.filter((t) => t.status !== "Digabung").forEach((t) => {
           rows.push([t.id_transaksi, t.tanggal, t.waktu, t.kasir, t.metode_bayar, String(t.total_harga || 0), t.status]);
@@ -1650,10 +2841,10 @@
         a.download = `Riwayat_Penjualan_KasirKU_${todayIso()}.csv`;
         a.click();
         URL.revokeObjectURL(a.href);
-        await refreshCoinStatus(false);
+        refreshCoinStatus(false);
         showAlert("app-toast", "Ekspor CSV berhasil diunduh.", "success");
       } catch (err) {
-        showAlert("app-toast", `Ekspor dibatalkan / gagal: ${err.message}`, "error");
+        showAlert("app-toast", `Ekspor dibatalkan: ${err.message}`, "error");
       } finally {
         state.coinBusy = false;
         if (btn) { btn.disabled = false; btn.textContent = "Ekspor CSV (50 Coin)"; }
@@ -1670,47 +2861,61 @@
       const isUnlimited = Boolean(c?.is_unlimited);
       const isLow = Boolean(c && !isUnlimited && (c.low_coin_warning || totalCoins <= 15));
       const isBlocked = Boolean(c && !isUnlimited && (c.is_blocked_next_day || c.stop_next_day || totalCoins <= 0));
-
-      const headlineEl = document.getElementById("coin-hero-headline");
-      const phoneEl = document.getElementById("coin-hero-phone");
-      if (headlineEl) {
-        headlineEl.textContent = !state.coinPhone
-          ? "Konfirmasi Nomor WA (08...)"
-          : isUnlimited
-            ? "Unlimited Coin Aktif"
-            : `${totalCoins.toLocaleString("id-ID")} Total Coin Tersedia`;
-      }
-      if (phoneEl) {
-        phoneEl.textContent = state.coinPhone
-          ? `No. WA Client: ${state.coinPhone}${c?.free_reset_month ? ` • Periode ${c.free_reset_month}` : ""}`
-          : "Klik Menu Pusat Coin untuk memasukkan nomor WhatsApp 08...";
-      }
+      const outboxCount = ResilientWebSyncEngine.getOutbox().length;
 
       const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-      setText("coin-free-val", c ? String(freeCoins) : "-");
-      setText("coin-reguler-val", c ? String(regCoins) : "-");
-      setText("coin-cadangan-val", c ? String(cadCoins) : "-");
-      setText("coin-unlimited-val", isUnlimited ? "UNLIMITED" : "Reguler");
-      setText("coin-unlimited-sub", isUnlimited && c?.unlimited_until ? `Aktif s/d ${c.unlimited_until}` : "1 Trx = 1 Coin • Ekspor = 50");
+
+      // Topbar Header Coin Info ("C" + Free, Reguler, Cadangan)
+      setText("hdr-coin-free", c ? String(freeCoins) : "-");
+      setText("hdr-coin-reguler", c ? String(regCoins) : "-");
+      setText("hdr-coin-cadangan", c ? String(cadCoins) : "-");
+      const unlBadge = document.getElementById("hdr-coin-badge");
+      if (unlBadge) unlBadge.classList.toggle("hidden", !isUnlimited);
+      updateHeaderPendingBadge();
+
+      // Slim contextual Dashboard alert: hidden by default; only appears when low coin warning/exhausted (or Cloud outbox)
+      const slimAlert = document.getElementById("dash-coin-slim-alert");
+      if (slimAlert) {
+        let html = "";
+        if (state.storageMode === "CLOUD" && outboxCount > 0) {
+          html += `<div class="alert alert-warn" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span><strong>${outboxCount} data offline</strong> menunggu sinkron otomatis ke Cloud saat koneksi pulih.</span>
+            <button type="button" class="btn btn-outline btn-sm" onclick="syncAll(true)">Sinkron Sekarang</button>
+          </div>`;
+        }
+        if (isBlocked) {
+          html += `<div class="alert alert-error" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span>Coin habis — segera isi ulang di Menu Pusat Coin agar transaksi berikutnya tetap lancar.</span>
+            <button type="button" class="btn btn-danger btn-sm" onclick="switchTab('coin')">Buka Pusat Coin</button>
+          </div>`;
+        } else if (isLow) {
+          html += `<div class="alert alert-warn" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span>Saldo Coin menipis (${totalCoins} coin). Segera top-up di Pusat Coin.</span>
+            <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('coin')">Isi Koin</button>
+          </div>`;
+        }
+        slimAlert.innerHTML = html;
+      }
+
+      // Pusat Coin Hero & Stat Cards
+      setText("pc-headline", !state.coinPhone ? "Konfirmasi Nomor WA (08...)" : isUnlimited ? "Unlimited Coin Aktif" : `${totalCoins.toLocaleString("id-ID")} Total Coin Tersedia`);
+      setText("pc-sync-meta", state.coinLastPkgSyncMs
+        ? `Harga paket disinkronkan: ${new Date(state.coinLastPkgSyncMs).toLocaleString("id-ID")}`
+        : "Sinkron harga paket otomatis minimal 1x per hari");
+      setText("pc-last-pkg-sync", state.coinLastPkgSyncMs ? `Sync ${new Date(state.coinLastPkgSyncMs).toLocaleDateString("id-ID")}` : "Siap Sync");
+
       setText("pc-free-val", String(freeCoins));
       setText("pc-reguler-val", String(regCoins));
       setText("pc-cadangan-val", String(cadCoins));
       setText("pc-unlimited-val", isUnlimited ? "AKTIF" : "Tidak Aktif");
       setText("pc-unlimited-note", isUnlimited && c?.unlimited_until ? `Berlaku sampai ${c.unlimited_until}` : "1 Transaksi = 1 Coin • 1 Ekspor = 50 Coin");
 
-      const heroAlerts = document.getElementById("coin-hero-alerts");
-      if (heroAlerts) {
-        let html = "";
-        if (!state.coinPhone) {
-          html += `<div class="alert alert-warn" style="margin-bottom:0;">Masukkan nomor WhatsApp (08...) di <strong>Pusat Coin</strong> agar saldo &amp; transaksi terhubung ke Coin Server.</div>`;
-        } else if (state.coinError) {
-          html += `<div class="alert alert-error" style="margin-bottom:0;">${esc(state.coinError)}</div>`;
-        } else if (isBlocked) {
-          html += `<div class="alert alert-error" style="margin-bottom:0;">Coin habis — transaksi hari berikutnya diblokir sampai saldo diisi ulang di Menu Pusat Coin.</div>`;
-        } else if (isLow) {
-          html += `<div class="alert alert-warn" style="margin-bottom:0;">Peringatan: Sisa Coin Anda menipis (${totalCoins} coin &le; 15). Segera top-up di Pusat Coin!</div>`;
-        }
-        heroAlerts.innerHTML = html;
+      const outboxAlert = document.getElementById("coin-pending-outbox-alert");
+      if (outboxAlert) {
+        const coinOutbox = ResilientWebSyncEngine.getOutbox().filter((x) => x.kind === "COIN_CONSUME").length;
+        outboxAlert.innerHTML = coinOutbox > 0
+          ? `<div class="alert alert-warn">Ada <strong>${coinOutbox} pemakaian Coin</strong> dari mode tahan-gangguan offline yang akan disinkronkan otomatis ke Coin Server.</div>`
+          : "";
       }
 
       const pkgGrid = document.getElementById("coin-packages-grid");
@@ -1720,16 +2925,19 @@
           const badge = pkg.package_type === "UNLIMITED" ? "UNLIMITED" : isNego ? "NEGO ADMIN" : `${pkg.coin_amount} COIN`;
           const priceLabel = isNego ? "Nego via WA Admin (Lebih Terjangkau)" : rupiah(pkg.price_idr);
           const btnHtml = isNego
-            ? `<button type="button" class="btn btn-danger" onclick='openAdminWaForOrder("", ${JSON.stringify(pkg.name)}, 0)'>Chat Admin WA</button>`
-            : `<button type="button" class="btn btn-primary" ${state.coinBusy ? "disabled" : ""} onclick='createCoinOrder(${JSON.stringify(pkg.id)})'>${state.coinBusy ? "Memproses..." : "Buat Order"}</button>`;
+            ? `<button type="button" class="btn btn-danger" style="width:100%;" onclick='openAdminWaForOrder("", ${JSON.stringify(pkg.name)}, 0)'>Chat Admin WA</button>`
+            : `<button type="button" class="btn btn-primary" style="width:100%;" ${state.coinBusy ? "disabled" : ""} onclick='createCoinOrder(${JSON.stringify(pkg.id)})'>${state.coinBusy ? "Memproses..." : "Buat Order"}</button>`;
           return `<div class="coin-pkg-card ${isNego ? "featured" : ""}">
             <div>
-              <span class="badge ${isNego ? "badge-danger" : "badge-primary"}">${esc(badge)}</span>
-              <h4 style="margin-top:8px; font-size:15px;">${esc(pkg.name)}</h4>
-              <p style="font-size:12px; color:var(--muted); margin-top:4px;">${esc(pkg.description || "")}</p>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <span class="badge ${isNego ? "badge-danger" : "badge-primary"}">${esc(badge)}</span>
+                <span class="coin-c-emblem" style="width:22px; height:22px; font-size:11px;">C</span>
+              </div>
+              <h4 class="coin-pkg-title">${esc(pkg.name)}</h4>
+              <p style="font-size:12px; color:var(--muted); margin-top:6px;">${esc(pkg.description || "")}</p>
             </div>
             <div>
-              <div style="font-weight:800; font-size:17px; color:${isNego ? "var(--danger)" : "var(--primary)"}; margin-bottom:8px;">${esc(priceLabel)}</div>
+              <div style="font-weight:800; font-size:17px; color:${isNego ? "var(--danger)" : "var(--primary)"}; margin-bottom:10px;">${esc(priceLabel)}</div>
               ${btnHtml}
             </div>
           </div>`;
@@ -1763,7 +2971,10 @@
                 <p><strong>Transfer Bank:</strong> ${esc(payInfo.bank_name || "BCA")} • ${esc(payInfo.bank_account_no || "-")}</p>
                 <p><strong>Atas Nama:</strong> ${esc(payInfo.bank_account_name || "-")}</p>
                 <p style="margin-top:6px; color:var(--muted);">Scan QR atau transfer sesuai nominal, lalu kirim bukti transfer ke WhatsApp Admin.</p>
-                <button type="button" class="btn btn-danger" style="margin-top:10px;" onclick='openAdminWaForOrder(${JSON.stringify(ord.order_code)}, ${JSON.stringify(ord.package_name || ord.package_id)}, ${Number(ord.amount_idr || 0)})'>Kirim Bukti Transfer via WhatsApp</button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+                  <button type="button" class="btn btn-danger" onclick='openAdminWaForOrder(${JSON.stringify(ord.order_code)}, ${JSON.stringify(ord.package_name || ord.package_id)}, ${Number(ord.amount_idr || 0)})'>Kirim Bukti Transfer via WhatsApp</button>
+                  <button type="button" class="btn btn-outline" onclick="refreshCoinStatus(true)">Cek Status Pembayaran &amp; Koin</button>
+                </div>
               </div>
             </div>`;
         }
@@ -1782,6 +2993,112 @@
           : `<tr><td colspan="4" style="color:var(--muted);">Belum ada riwayat order Coin.</td></tr>`;
       }
     }
+
+    // Req 6: Google Sites Embed HTML & Panduan Lengkap
+    function buildGoogleSitesEmbedHtml(url) {
+      const target = (url || DEFAULT_WEB_APP_URL).trim() || DEFAULT_WEB_APP_URL;
+      return `<div style="position:relative;width:100%;height:100vh;min-height:680px;overflow:hidden;border-radius:12px;">\n  <iframe src="${target}" title="Kasir KU Web" style="width:100%;height:100%;border:none;" allow="camera; microphone; clipboard-read; clipboard-write" allowfullscreen></iframe>\n</div>`;
+    }
+
+    function renderSettingsEmbedCode() {
+      const urlInput = document.getElementById("settings-web-url");
+      const codeEl = document.getElementById("settings-embed-code");
+      if (!codeEl) return;
+      const url = (urlInput?.value || state.webEmbedUrl || DEFAULT_WEB_APP_URL).trim() || DEFAULT_WEB_APP_URL;
+      state.webEmbedUrl = url;
+      localStorage.setItem(STORAGE_KEYS.WEB_EMBED_URL, url);
+      codeEl.textContent = buildGoogleSitesEmbedHtml(url);
+    }
+
+    function onTopbarCloudClick() {
+      const isCloud = state.storageMode === "CLOUD" && Boolean(state.url && state.key);
+      if (isCloud) {
+        syncAll(true);
+      } else {
+        switchTab("setup-cloud");
+      }
+    }
+
+    function renderTopbarCloudIndicator() {
+      const btn = document.getElementById("topbar-cloud-indicator");
+      if (!btn) return;
+      const isCloud = state.storageMode === "CLOUD" && Boolean(state.url && state.key);
+      const outboxLen = ResilientWebSyncEngine.getOutbox().length;
+      btn.classList.toggle("connected", isCloud && outboxLen === 0);
+      btn.classList.toggle("pending", isCloud && outboxLen > 0);
+      if (isCloud) {
+        btn.title = outboxLen > 0
+          ? `Cloud Terhubung (${outboxLen} antrean offline)`
+          : "Cloud Supabase Terhubung";
+        btn.setAttribute("aria-label", btn.title);
+        btn.innerHTML = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="m9.5 13.5 2 2 4-4"/></svg>`;
+      } else {
+        btn.title = "Cloud belum terhubung (klik untuk Setup Cloud)";
+        btn.setAttribute("aria-label", btn.title);
+        btn.innerHTML = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="m2 2 20 20"/></svg>`;
+      }
+    }
+
+    function renderSetupCloudSection() {
+      const titleEl = document.getElementById("setup-cloud-status-title");
+      const descEl = document.getElementById("setup-cloud-status-desc");
+      const badgeEl = document.getElementById("setup-cloud-badge");
+      const discBtn = document.getElementById("btn-setup-disconnect-cloud");
+      const waEl = document.getElementById("setup-help-wa");
+      if (waEl) waEl.textContent = state.coinStatus?.payment_info?.admin_wa || "081234567890";
+      const isCloud = state.storageMode === "CLOUD" && Boolean(state.url && state.key);
+      renderTopbarCloudIndicator();
+      if (titleEl && descEl && badgeEl) {
+        if (isCloud) {
+          titleEl.textContent = "Cloud Supabase Terhubung";
+          descEl.textContent = `Project aktif: ${state.url} • Antrean offline: ${ResilientWebSyncEngine.getOutbox().length} item.`;
+          badgeEl.className = "badge badge-success";
+          badgeEl.textContent = "Cloud Aktif";
+          discBtn?.classList.remove("hidden");
+        } else {
+          titleEl.textContent = "Siap Hubungkan Cloud Supabase";
+          descEl.textContent = "Gunakan Setup 1-Klik di bawah agar seluruh data usaha otomatis tersinkron ke Cloud Supabase.";
+          badgeEl.className = "badge badge-primary";
+          badgeEl.textContent = "Siap Setup";
+          discBtn?.classList.add("hidden");
+        }
+      }
+    }
+
+    function renderSettingsSection() {
+      renderSettingsEmbedCode();
+    }
+
+    function copyGoogleSitesHtml() {
+      const code = buildGoogleSitesEmbedHtml(state.webEmbedUrl);
+      navigator.clipboard?.writeText(code);
+      showAlert("app-toast", "Kode HTML Embed Google Sites berhasil disalin.", "success");
+    }
+
+    function openGoogleSitesGuideModal() {
+      openModal(`
+        <h3 style="margin-bottom:8px; color:var(--primary);">Panduan Lengkap Embed Google Sites</h3>
+        <p style="font-size:13px; color:var(--muted); margin-bottom:12px;">Ikuti 5 langkah berikut agar Kasir KU tampil sempurna di Google Sites:</p>
+        <ol style="padding-left:18px; display:flex; flex-direction:column; gap:8px; font-size:13px; margin-bottom:16px;">
+          <li>Buka project <strong>Google Sites</strong> Anda di browser.</li>
+          <li>Pilih tab <strong>Sisipkan (Insert)</strong> di panel sebelah kanan, lalu klik <strong>Sematkan (Embed)</strong>.</li>
+          <li>Pilih tab <strong>Sematkan Kode (Embed Code)</strong>, bukan tab "Berdasarkan URL".</li>
+          <li>Klik tombol <strong>Salin Kode HTML</strong> di Pengaturan Kasir KU, lalu tempelkan ke kotak kode dan klik <strong>Berikutnya &rarr; Sisipkan</strong>.</li>
+          <li>Tarik sudut kotak hingga memenuhi lebar halaman, lalu klik <strong>Publikasikan</strong>.</li>
+        </ol>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-outline" style="flex:1;" onclick="copyGoogleSitesHtml()">Salin Kode HTML</button>
+          <button type="button" class="btn btn-primary" style="flex:1;" onclick="closeModal()">Mengerti</button>
+        </div>
+      `);
+    }
+
+    window.addEventListener("online", () => {
+      if (state.user) {
+        syncAll(false);
+        refreshCoinStatus(false);
+      }
+    });
 
     routeViews();
   </script>

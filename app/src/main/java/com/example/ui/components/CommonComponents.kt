@@ -1608,9 +1608,13 @@ fun SyncStatusPill(
     syncStatus: SyncStatus,
     pendingCount: Int,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isCloudConnected: Boolean = true
 ) {
     val pillState = when {
+        !isCloudConnected -> QuadPill(
+            SlateSurfaceVariant, SlateTextMuted, Icons.Default.CloudOff, ""
+        )
         syncStatus is SyncStatus.Syncing -> QuadPill(
             PrimaryBlueContainer, PrimaryBlue, Icons.Default.CloudSync, "Sinkron..."
         )
@@ -1648,12 +1652,12 @@ fun SyncStatusPill(
         animationSpec = tween(250),
         label = "sync_pill_fg"
     )
-    val isSyncingNow = syncStatus is SyncStatus.Syncing
+    val isSyncingNow = isCloudConnected && syncStatus is SyncStatus.Syncing
 
     Surface(
         onClick = onClick,
         color = animatedBg,
-        border = BorderStroke(1.dp, animatedFg.copy(alpha = 0.22f)),
+        border = BorderStroke(1.dp, if (!isCloudConnected) SlateBorder else animatedFg.copy(alpha = 0.22f)),
         shape = RoundedCornerShape(20.dp),
         modifier = modifier
             .padding(end = 6.dp)
@@ -1661,14 +1665,17 @@ fun SyncStatusPill(
             .testTag("sync_status_pill")
     ) {
         AnimatedContent(
-            targetState = isSyncingNow to pillState.label,
+            targetState = Triple(isCloudConnected, isSyncingNow, pillState.label),
             transitionSpec = {
                 fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
             },
             label = "sync_pill_label_transition"
-        ) { (syncing, label) ->
+        ) { (connected, syncing, label) ->
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(
+                    horizontal = if (label.isBlank()) 8.dp else 10.dp,
+                    vertical = 6.dp
+                ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -1681,18 +1688,20 @@ fun SyncStatusPill(
                 } else {
                     Icon(
                         pillState.icon,
-                        contentDescription = "Status Sinkronisasi",
+                        contentDescription = if (connected) "Cloud Terhubung" else "Cloud Belum Terhubung",
                         tint = animatedFg,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = animatedFg,
-                    maxLines = 1
-                )
+                if (label.isNotBlank()) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = animatedFg,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -2034,14 +2043,12 @@ fun EditCashFlowDialog(
 fun OfflineModeBanner(
     isOnline: Boolean,
     pendingCount: Int,
-    isDemoMode: Boolean,
     modifier: Modifier = Modifier,
     isLocalLimitedMode: Boolean = false,
     localDailyUsed: Int = 0,
     localDailyLimit: Int = 20
 ) {
-    val showBanner = (!isDemoMode && isLocalLimitedMode) || (!isOnline && !isDemoMode && !isLocalLimitedMode)
-    val isQuotaFull = isLocalLimitedMode && localDailyUsed >= localDailyLimit
+    val showBanner = !isLocalLimitedMode && !isOnline
     AnimatedVisibility(
         visible = showBanner,
         enter = expandVertically(tween(240)) + fadeIn(tween(220)),
@@ -2049,19 +2056,8 @@ fun OfflineModeBanner(
         modifier = modifier
     ) {
         Surface(
-            color = when {
-                isQuotaFull -> com.example.ui.theme.DangerRedContainer
-                isLocalLimitedMode -> com.example.ui.theme.InfoTealContainer
-                else -> WarningAmberContainer
-            },
-            border = BorderStroke(
-                1.dp,
-                when {
-                    isQuotaFull -> DangerRed.copy(alpha = 0.45f)
-                    isLocalLimitedMode -> com.example.ui.theme.InfoTeal.copy(alpha = 0.4f)
-                    else -> WarningAmber.copy(alpha = 0.45f)
-                }
-            ),
+            color = WarningAmberContainer,
+            border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("auto_offline_banner")
@@ -2075,20 +2071,15 @@ fun OfflineModeBanner(
             ) {
                 Icon(
                     imageVector = Icons.Default.CloudOff,
-                    contentDescription = if (isLocalLimitedMode) "Database Lokal" else "Mode Offline Otomatis",
-                    tint = when {
-                        isQuotaFull -> DangerRed
-                        isLocalLimitedMode -> com.example.ui.theme.InfoTeal
-                        else -> WarningAmber
-                    },
+                    contentDescription = "Mode Offline Otomatis",
+                    tint = WarningAmber,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = when {
-                        isQuotaFull -> "Kuota Database Lokal hari ini ($localDailyLimit/$localDailyLimit) penuh • Hubungkan Cloud Supabase untuk lanjut tanpa batas"
-                        isLocalLimitedMode -> "Database Lokal • Kuota hari ini: $localDailyUsed / $localDailyLimit transaksi"
-                        pendingCount > 0 -> "Mode Offline Otomatis • Data aman tersimpan di HP ($pendingCount antrean akan sinkron saat online)"
-                        else -> "Mode Offline Otomatis • Data tetap tersimpan di HP & otomatis sinkron saat internet kembali"
+                    text = if (pendingCount > 0) {
+                        "Mode Offline Otomatis • Data aman tersimpan di HP ($pendingCount antrean akan sinkron saat online)"
+                    } else {
+                        "Mode Offline Otomatis • Data tetap tersimpan di HP & otomatis sinkron saat internet kembali"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateTextPrimary,

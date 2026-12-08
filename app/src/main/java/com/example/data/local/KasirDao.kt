@@ -533,4 +533,64 @@ interface KasirDao {
         clearSalesReturns()
         if (records.isNotEmpty()) insertSalesReturns(records)
     }
+
+    @Query("UPDATE users SET pendingSync = 1 WHERE id != 'USR-OWNER' OR (nama != '' AND LOWER(nama) != 'owner')")
+    suspend fun markCustomUsersPendingSync()
+
+    @Query("UPDATE customers SET pendingSync = 1")
+    suspend fun markAllCustomersPendingSync()
+
+    @Query("UPDATE products SET pendingSync = 1")
+    suspend fun markAllProductsPendingSync()
+
+    @Query("UPDATE transactions SET pendingSync = 1")
+    suspend fun markAllTransactionsPendingSync()
+
+    @Query("UPDATE cash_flows SET pendingSync = 1")
+    suspend fun markAllCashFlowsPendingSync()
+
+    @Query("UPDATE store_settings SET pendingSync = 1 WHERE namaWarung != 'Kasir KU' OR alamat != '' OR noTelepon != '' OR logoUrl != ''")
+    suspend fun markCustomizedStoreSettingsPendingSync()
+
+    @Query("UPDATE suppliers SET pendingSync = 1")
+    suspend fun markAllSuppliersPendingSync()
+
+    @Query("UPDATE stock_movements SET pendingSync = 1")
+    suspend fun markAllStockMovementsPendingSync()
+
+    @Query("UPDATE stock_opname SET pendingSync = 1")
+    suspend fun markAllStockOpnamesPendingSync()
+
+    @Query("UPDATE product_discounts SET pendingSync = 1")
+    suspend fun markAllProductDiscountsPendingSync()
+
+    @Query("UPDATE activity_logs SET pendingSync = 1")
+    suspend fun markAllActivityLogsPendingSync()
+
+    @Query("UPDATE tutup_kasir SET pendingSync = 1")
+    suspend fun markAllTutupKasirPendingSync()
+
+    @Query("UPDATE promo_vouchers SET pendingSync = 1")
+    suspend fun markAllPromoVouchersPendingSync()
+
+    @Query("UPDATE sales_returns SET pendingSync = 1")
+    suspend fun markAllSalesReturnsPendingSync()
+
+    @Transaction
+    suspend fun markAllLocalBusinessDataPendingSync() {
+        markCustomUsersPendingSync()
+        markAllCustomersPendingSync()
+        markAllProductsPendingSync()
+        markAllTransactionsPendingSync()
+        markAllCashFlowsPendingSync()
+        markCustomizedStoreSettingsPendingSync()
+        markAllSuppliersPendingSync()
+        markAllStockMovementsPendingSync()
+        markAllStockOpnamesPendingSync()
+        markAllProductDiscountsPendingSync()
+        markAllActivityLogsPendingSync()
+        markAllTutupKasirPendingSync()
+        markAllPromoVouchersPendingSync()
+        markAllSalesReturnsPendingSync()
+    }
 }

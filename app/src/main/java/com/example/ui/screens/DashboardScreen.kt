@@ -55,18 +55,15 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RoomService
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -79,7 +76,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
@@ -113,6 +109,7 @@ import com.example.domain.model.DashboardQuickMenu
 import com.example.domain.model.TransactionRecord
 import com.example.domain.model.UserAccount
 import com.example.ui.components.CashFlowBottomSheet
+import com.example.ui.components.CoinLetterBadge
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.InfoTeal
@@ -207,7 +204,6 @@ fun DashboardScreen(
     }
 
     var cashFlowInitialType by remember { mutableStateOf<String?>(null) }
-    var showResetDemoDialog by remember { mutableStateOf(false) }
     var activeBreakdownType by remember { mutableStateOf<SaldoBreakdownType?>(null) }
 
     Column(
@@ -218,124 +214,10 @@ fun DashboardScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (session.isDemoMode) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = WarningAmberContainer),
-                border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Mode Demo (Data Tidak Disimpan)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = WarningAmber
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Sesi uji coba sementara (maks 10 transaksi) • Seluruh data otomatis terhapus saat keluar atau logout",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextPrimary
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = { showResetDemoDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, DangerRed),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("dashboard_reset_demo_button")
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Reset Demo", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        } else if (session.isLocalLimitedMode) {
-            val remaining = (KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS - localDailyUsed).coerceAtLeast(0)
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (remaining == 0) DangerRedContainer else InfoTealContainer
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    if (remaining == 0) DangerRed.copy(alpha = 0.45f) else InfoTeal.copy(alpha = 0.45f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.PhoneAndroid,
-                                contentDescription = null,
-                                tint = if (remaining == 0) DangerRed else InfoTeal,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Database Lokal ($localDailyUsed/${KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS} Hari Ini)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (remaining == 0) DangerRed else InfoTeal
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (remaining == 0) {
-                                "Kuota harian habis! Hubungkan Database Cloud Supabase untuk transaksi tanpa batas."
-                            } else {
-                                "Sisa $remaining transaksi hari ini • Hubungkan Cloud Supabase untuk Unlimited."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextPrimary
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = { viewModel.disconnectDatabase() },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("dashboard_upgrade_cloud_button")
-                    ) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Ke Cloud", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
-
-        if (!session.isDemoMode) {
-            DashboardCoinServerCard(
-                coinState = coinState,
-                onSavePhone = { phone -> viewModel.saveAndRefreshCoinPhone(phone) },
-                onRefresh = { viewModel.refreshCoinStatus(silent = false) },
-                onOpenPusatCoin = onOpenPusatCoin
-            )
-        }
+        DashboardCoinSlimPrompt(
+            coinState = coinState,
+            onOpenPusatCoin = onOpenPusatCoin
+        )
 
         // Kartu Ringkasan Saldo (Klik untuk Rekapitulasi per Role)
         Card(
@@ -574,29 +456,6 @@ fun DashboardScreen(
             }
         )
     }
-
-    if (showResetDemoDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDemoDialog = false },
-            icon = { Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber) },
-            title = { Text("Reset Mode Demo?") },
-            text = {
-                Text("Semua data produk, kategori, transaksi, pelanggan, dan arus kas demo akan dikembalikan ke 0.")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showResetDemoDialog = false
-                        viewModel.resetDemo()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) { Text("Reset Sekarang") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetDemoDialog = false }) { Text("Batal") }
-            }
-        )
-    }
 }
 
 @Composable
@@ -632,260 +491,59 @@ private fun SaldoSubBox(
 }
 
 @Composable
-private fun DashboardCoinServerCard(
+private fun DashboardCoinSlimPrompt(
     coinState: com.example.domain.model.CoinUiState,
-    onSavePhone: (String) -> Unit,
-    onRefresh: () -> Unit,
     onOpenPusatCoin: () -> Unit
 ) {
-    var phoneDraft by remember(coinState.phone08) { mutableStateOf(coinState.phone08) }
     val client = coinState.statusSnapshot?.client
+    val isExhausted = client?.isExhaustedOrBlocked == true
+    val isLow = client?.isLowWarning == true
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = PureWhite),
+    if (!isExhausted && !isLow) return
+
+    Surface(
+        color = if (isExhausted) DangerRedContainer else WarningAmberContainer,
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(
             1.dp,
-            if (client?.isExhaustedOrBlocked == true) DangerRed.copy(alpha = 0.6f)
-            else PrimaryBlue.copy(alpha = 0.3f)
+            if (isExhausted) DangerRed.copy(alpha = 0.45f) else WarningAmber.copy(alpha = 0.5f)
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("dashboard_coin_server_card")
+            .testTag("dashboard_coin_slim_prompt")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenPusatCoin)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Surface(
-                        color = PrimaryBlueContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.MonetizationOn,
-                                contentDescription = "Status Coin Server",
-                                tint = PrimaryBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "Coin Server Client",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = SlateTextPrimary
-                        )
-                        Text(
-                            text = if (coinState.isPhoneConfirmed) {
-                                "WA: ${coinState.phone08}" +
-                                    if (coinState.lastUpdatedLabel.isNotBlank()) " • ${coinState.lastUpdatedLabel}" else ""
-                            } else {
-                                "Konfirmasi nomor WhatsApp 08... untuk aktifkan Coin"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SlateTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                if (client != null) {
-                    Surface(
-                        color = if (client.isUnlimited) PrimaryBlue else if (client.isLowWarning || client.isExhaustedOrBlocked) DangerRedContainer else PrimaryBlueContainer,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (client.isUnlimited) {
-                                Icon(Icons.Default.Verified, contentDescription = null, tint = PureWhite, modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            Text(
-                                text = if (client.isUnlimited) "UNLIMITED" else "${client.usableCoins} Coin",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (client.isUnlimited) PureWhite else if (client.isLowWarning || client.isExhaustedOrBlocked) DangerRed else PrimaryBlue
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!coinState.isPhoneConfirmed) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = phoneDraft,
-                        onValueChange = { phoneDraft = it },
-                        placeholder = { Text("081234567890") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("dashboard_coin_phone_input")
-                    )
-                    Button(
-                        onClick = { onSavePhone(phoneDraft) },
-                        enabled = !coinState.isLoadingStatus,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue, contentColor = PureWhite),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .testTag("dashboard_coin_phone_save")
-                    ) {
-                        Text("Simpan", fontWeight = FontWeight.Bold)
-                    }
-                }
-            } else if (client != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DashboardCoinPill("Free", "${client.coinFree}", PrimaryBlue, Modifier.weight(1f))
-                    DashboardCoinPill("Reguler", "${client.coinReguler}", PrimaryBlueDark, Modifier.weight(1f))
-                    DashboardCoinPill("Cadangan", "${client.coinCadangan}", DangerRed, Modifier.weight(1f))
-                }
-                if (client.isUnlimited) {
-                    Text(
-                        text = "Unlimited aktif${client.unlimitedUntil?.let { " s/d $it" }.orEmpty()} — transaksi & ekspor 0 coin.",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PrimaryBlue
-                    )
-                }
-                if (client.isExhaustedOrBlocked) {
-                    Surface(
-                        color = DangerRedContainer,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Coin habis / diblokir hari berikutnya! Top up segera di Pusat Coin.",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = DangerRed
-                            )
-                        }
-                    }
-                } else if (client.isLowWarning) {
-                    Surface(
-                        color = WarningAmberContainer,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Peringatan: Sisa coin <= 15 (${client.usableCoins} coin). Segera isi ulang.",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = WarningAmber
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!coinState.lastError.isNullOrBlank()) {
+                CoinLetterBadge(sizeDp = 20, highlightDanger = isExhausted)
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = coinState.lastError,
+                    text = if (isExhausted) {
+                        "Koin habis / diblokir! Ketuk untuk Top Up di Pusat Koin."
+                    } else {
+                        "Sisa koin menipis (${client?.usableCoins ?: 0} Koin). Isi ulang di Pusat Koin."
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = DangerRed,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold,
+                    color = if (isExhausted) DangerRed else SlateTextPrimary
                 )
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onRefresh,
-                    enabled = coinState.isPhoneConfirmed && !coinState.isLoadingStatus,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.5f)),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .testTag("dashboard_coin_refresh_button")
-                ) {
-                    if (coinState.isLoadingStatus) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, color = PrimaryBlue, modifier = Modifier.size(14.dp))
-                    } else {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                    }
-                    Spacer(Modifier.width(5.dp))
-                    Text("Segarkan", color = PrimaryBlue, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = onOpenPusatCoin,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = PureWhite),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .testTag("dashboard_coin_center_button")
-                ) {
-                    Icon(Icons.Default.MonetizationOn, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Pusat Coin", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DashboardCoinPill(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = SlateBackground,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, SlateBorder),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
-            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = accent)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Pusat Koin",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = PrimaryBlue
+            )
         }
     }
 }

@@ -25,11 +25,11 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.domain.model.CoinClientStatus
@@ -70,6 +71,7 @@ import com.example.domain.model.CoinOrderSummary
 import com.example.domain.model.CoinPackage
 import com.example.domain.model.CoinPaymentInfo
 import com.example.domain.model.CoinServerConfig
+import com.example.ui.components.CoinLetterBadge
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
@@ -141,25 +143,20 @@ fun PusatCoinScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.MonetizationOn,
-                                        contentDescription = "Pusat Coin Server",
-                                        tint = PureWhite,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    CoinLetterBadge(sizeDp = 28)
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = "Pusat Coin Server",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
                                         color = PureWhite
                                     )
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Server: ${CoinServerConfig.DEFAULT_SERVER_CODE} • Hemat Egress (On-Demand)",
+                                    text = "Server: ${CoinServerConfig.DEFAULT_SERVER_CODE} • Sync Harga Harian 24 Jam",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = PureWhite.copy(alpha = 0.88f)
+                                    color = PureWhite.copy(alpha = 0.9f)
                                 )
                             }
                             OutlinedButton(
@@ -269,6 +266,16 @@ fun PusatCoinScreen(
             }
         }
 
+        if (coinState.pendingOfflineCoinCount > 0) {
+            item {
+                CoinAlertBanner(
+                    title = "${coinState.pendingOfflineCoinCount} Transaksi Offline Menunggu Sinkron",
+                    message = "Saat server gangguan, transaksi tetap aman berjalan & antrean koin otomatis disinkronkan saat koneksi kembali.",
+                    isDanger = false
+                )
+            }
+        }
+
         if (client != null) {
             if (client.isExhaustedOrBlocked) {
                 item {
@@ -301,6 +308,8 @@ fun PusatCoinScreen(
                     order = activeOrder,
                     fallbackPayment = paymentInfo,
                     clientPhone08 = coinState.phone08,
+                    isCheckingStatus = coinState.isLoadingStatus,
+                    onCheckStatus = { viewModel.refreshCoinStatus(silent = false) },
                     onSendProofWa = { msg, targetAdminWa ->
                         val res = WhatsAppManager.openWhatsAppChatWithMessage(
                             context = context,
@@ -316,20 +325,46 @@ fun PusatCoinScreen(
             }
         }
 
-        // Packages Section
+        // Packages Section + Daily Price Sync Pill
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Pilih Paket Top Up & Unlimited",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = SlateTextPrimary
-                )
-                Text(
-                    text = "1 Coin/transaksi • 50 Coin/ekspor laporan • Unlimited bebas potongan coin",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SlateTextSecondary
-                )
+            val lastSyncFormatted = remember(coinState.lastPackageSyncMs) {
+                if (coinState.lastPackageSyncMs <= 0L) "Paket Default (Belum sync hari ini)"
+                else java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale("id", "ID"))
+                    .format(java.util.Date(coinState.lastPackageSyncMs))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Pilih Paket Top Up & Unlimited",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = SlateTextPrimary
+                        )
+                        Text(
+                            text = "1 Coin/transaksi • 50 Coin/ekspor • Harga sync: $lastSyncFormatted",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateTextSecondary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.syncCoinPackagesDaily(force = true) },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, PrimaryBlue.copy(alpha = 0.5f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(38.dp)
+                            .testTag("coin_sync_packages_button")
+                    ) {
+                        Icon(Icons.Default.Sync, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Sync Harga", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = PrimaryBlue)
+                    }
+                }
             }
         }
 
@@ -528,13 +563,20 @@ private fun CoinBreakdownPanel(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (client.isUnlimited) Icons.Default.Verified else Icons.Default.MonetizationOn,
-                            contentDescription = null,
-                            tint = if (client.isUnlimited) PureWhite else if (client.isLowWarning || client.isExhaustedOrBlocked) DangerRed else PrimaryBlue,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
+                        if (client.isUnlimited) {
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = null,
+                                tint = PureWhite,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        } else {
+                            CoinLetterBadge(
+                                sizeDp = 16,
+                                highlightDanger = client.isLowWarning || client.isExhaustedOrBlocked
+                            )
+                        }
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = if (client.isUnlimited) "UNLIMITED" else "${client.usableCoins} COIN",
                             style = MaterialTheme.typography.labelMedium,
@@ -636,6 +678,8 @@ private fun ActiveCoinOrderCard(
     order: CoinOrderSummary,
     fallbackPayment: CoinPaymentInfo,
     clientPhone08: String,
+    isCheckingStatus: Boolean,
+    onCheckStatus: () -> Unit,
     onSendProofWa: (message: String, adminWa: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -797,6 +841,25 @@ private fun ActiveCoinOrderCard(
                 Spacer(Modifier.width(8.dp))
                 Text("Kirim Bukti Transfer via WhatsApp", fontWeight = FontWeight.Bold)
             }
+
+            OutlinedButton(
+                onClick = onCheckStatus,
+                enabled = !isCheckingStatus,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, SuccessGreen),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = SuccessGreen),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .testTag("coin_check_order_status_button")
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isCheckingStatus) "Memeriksa Status Koin..." else "Cek Status Pembayaran & Koin",
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
@@ -811,19 +874,20 @@ private fun CoinPackageCard(
 ) {
     val isNego = pkg.isNego
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isNego) PrimaryBlueContainer.copy(alpha = 0.4f) else PureWhite
+            containerColor = if (isNego) PrimaryBlueContainer.copy(alpha = 0.45f) else PureWhite
         ),
         border = BorderStroke(
-            width = if (isNego) 1.5.dp else 1.dp,
+            width = if (isNego) 1.8.dp else 1.dp,
             color = if (isNego) PrimaryBlue else SlateBorder
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isNego) 4.dp else 2.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -846,18 +910,24 @@ private fun CoinPackageCard(
                         }
                         Spacer(Modifier.height(6.dp))
                     }
-                    Text(
-                        text = pkg.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = SlateTextPrimary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CoinLetterBadge(sizeDp = 24, highlightDanger = isNego)
+                        Text(
+                            text = pkg.name,
+                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = SlateTextPrimary
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (isNego) "Nego WA" else Formatters.rupiah(pkg.priceIdr),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = if (isNego) DangerRed else PrimaryBlue
                 )
             }

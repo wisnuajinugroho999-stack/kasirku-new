@@ -41,11 +41,6 @@ class KasirApplication : Application(), Configuration.Provider {
             }
         )
     }
-
-    companion object {
-        @Volatile
-        var isActiveProcessDemoSession: Boolean = false
-    }
 }
 
 class KasirWorkerFactory : WorkerFactory() {

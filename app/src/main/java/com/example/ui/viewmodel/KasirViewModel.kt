@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.local.KasirDatabase
 import com.example.data.local.SessionPreferences
+import com.example.data.local.StoreProfileBackup
 import com.example.data.remote.AiGeneratedProductDraft
 import com.example.data.remote.AiProductGenerator
 import com.example.data.remote.CoinServerClient
@@ -19,9 +20,12 @@ import com.example.data.remote.SupabaseSyncClient
 import com.example.domain.model.ActivityLog
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
+import com.example.domain.model.CoinCacheCodec
 import com.example.domain.model.CoinErrorType
+import com.example.domain.model.CoinRuleHelper
 import com.example.domain.model.CoinServerException
 import com.example.domain.model.CoinStatusSnapshot
+import com.example.domain.model.CoinTopupSuccessNotice
 import com.example.domain.model.CoinUiState
 import com.example.domain.model.Customer
 import com.example.domain.model.DashboardQuickMenu
@@ -55,6 +59,8 @@ import com.example.domain.model.Supplier
 import com.example.domain.model.TransactionRecord
 import com.example.domain.model.UserAccount
 import com.example.domain.model.WarehouseSummary
+import com.example.sync.ResilientCloudSyncLayer
+import com.example.sync.ResilientLayerState
 import com.example.sync.SyncCoordinator
 import com.example.sync.SyncStatus
 import com.example.util.EscPosPrinterManager
@@ -65,6 +71,7 @@ import com.example.util.ReportExcelType
 import com.example.util.WhatsAppManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -77,6 +84,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -113,11 +121,6 @@ sealed interface ManualAiPhotoState {
 
 sealed interface SupabaseConnectionStatus {
     data object NotConfigured : SupabaseConnectionStatus
-    data object DemoMode : SupabaseConnectionStatus
-    data class LocalLimited(
-        val usedToday: Int,
-        val maxPerDay: Int = KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS
-    ) : SupabaseConnectionStatus
     data class Checking(val url: String) : SupabaseConnectionStatus
     data class ValidConnected(val url: String, val checkedAt: String) : SupabaseConnectionStatus
     data class Disconnected(
@@ -201,6 +204,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     val savedOwnerProfile: StateFlow<Pair<String, String>> = sessionPrefs.savedOwnerProfileFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, "" to "")
 
+    val savedStoreProfileBackup: StateFlow<StoreProfileBackup> = flow {
+        emit(sessionPrefs.getSavedStoreProfileBackup())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, StoreProfileBackup())
+
     val quickAccessMenuIds: StateFlow<List<String>> = sessionPrefs.quickAccessMenusFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, DashboardQuickMenu.DEFAULT_IDS)
 
@@ -225,6 +232,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val syncStatus: StateFlow<SyncStatus> = SyncCoordinator.syncStatus
+    val resilientLayerState: StateFlow<ResilientLayerState> = ResilientCloudSyncLayer.state
 
     val supabaseUrl: StateFlow<String> = sessionPrefs.supabaseUrlFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SupabaseSyncClient.DEFAULT_SUPABASE_URL)
@@ -275,25 +283,57 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val _coinUiState = MutableStateFlow(CoinUiState())
     val coinUiState: StateFlow<CoinUiState> = _coinUiState.asStateFlow()
 
+    private val _coinTopupSuccessNotice = MutableStateFlow<CoinTopupSuccessNotice?>(null)
+    val coinTopupSuccessNotice: StateFlow<CoinTopupSuccessNotice?> = _coinTopupSuccessNotice.asStateFlow()
+
+    private val _shouldAutoOpenSetupCloud = MutableStateFlow(false)
+    val shouldAutoOpenSetupCloud: StateFlow<Boolean> = _shouldAutoOpenSetupCloud.asStateFlow()
+
+    private var hasAutoOpenedSetupForLowCoin: Boolean = false
     private var previousOnlineState: Boolean? = null
+    private var coinPendingPollingJob: Job? = null
 
     init {
         viewModelScope.launch {
             val savedPhone = sessionPrefs.getCoinWaPhone()
-            if (savedPhone.isNotBlank()) {
-                _coinUiState.value = _coinUiState.value.copy(phone08 = savedPhone)
+            val cachedStatus = CoinCacheCodec.decodeStatusSnapshot(sessionPrefs.getCoinStatusCacheJson())
+            val (cachedPkgs, lastPkgSync) = ResilientCloudSyncLayer.loadCachedPackages(sessionPrefs)
+            _coinUiState.value = _coinUiState.value.copy(
+                phone08 = savedPhone,
+                statusSnapshot = cachedStatus,
+                packages = cachedPkgs,
+                lastPackageSyncMs = lastPkgSync
+            )
+            if (cachedStatus != null) {
+                if (CoinRuleHelper.shouldTriggerSetupForLowCoin(cachedStatus.client)) {
+                    if (!hasAutoOpenedSetupForLowCoin) {
+                        hasAutoOpenedSetupForLowCoin = true
+                        _shouldAutoOpenSetupCloud.value = true
+                    }
+                } else {
+                    hasAutoOpenedSetupForLowCoin = false
+                }
+                updateCoinPendingOrderPolling(cachedStatus)
+            }
+            if (networkMonitor.isCurrentlyOnline() && ResilientCloudSyncLayer.isPackageSyncStale(lastPkgSync)) {
+                syncCoinPackagesDaily(force = false)
+            }
+        }
+        viewModelScope.launch {
+            sessionPrefs.pendingCoinEventsCountFlow.collect { pendingCoin ->
+                _coinUiState.value = _coinUiState.value.copy(pendingOfflineCoinCount = pendingCoin)
             }
         }
         viewModelScope.launch {
             combine(sessionState, isOnline) { sess, online ->
                 Triple(
-                    sess.isDatabaseConnected && !sess.isDemoMode && sess.loggedInUserId.isNotBlank(),
+                    sess.isDatabaseConnected && sess.loggedInUserId.isNotBlank(),
                     sess.isCloudDatabase,
                     online
                 )
             }.distinctUntilChanged().collect { (hasActiveSession, _, online) ->
                 if (hasActiveSession && online && _coinUiState.value.phone08.isNotBlank() &&
-                    _coinUiState.value.statusSnapshot == null && !_coinUiState.value.isLoadingStatus
+                    !_coinUiState.value.isLoadingStatus
                 ) {
                     refreshCoinStatus(silent = true)
                 }
@@ -322,6 +362,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                             SyncCoordinator.triggerBackgroundSync(context)
                         }
                     }
+                    syncCoinPackagesDaily(force = false)
                 }
             }
         }
@@ -804,17 +845,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun verifySupabaseConnection(silent: Boolean = false) {
         viewModelScope.launch {
-            val sess = repository.sessionFlow.first()
-            if (sess.isDemoMode || sess.databaseId == KasirRepository.DEMO_DB_ID) {
-                _supabaseConnectionStatus.value = SupabaseConnectionStatus.DemoMode
-                return@launch
-            }
-            if (sess.isLocalLimitedMode || sess.databaseId == KasirRepository.LOCAL_LIMITED_DB_ID) {
-                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
-                _supabaseConnectionStatus.value = SupabaseConnectionStatus.LocalLimited(usedToday = usedToday)
-                return@launch
-            }
-
+            val sess = sessionState.value
             val savedUrl = sessionPrefs.getSupabaseUrl()
                 .ifBlank { sess.supabaseUrl }
                 .ifBlank { SupabaseSyncClient.DEFAULT_SUPABASE_URL }
@@ -822,11 +853,11 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 .ifBlank { SupabaseSyncClient.normalizeAnonKey(BuildConfig.SUPABASE_ANON_KEY) }
             val hasCreds = savedKey.isNotBlank() && !SupabaseSyncClient.isManagementToken(savedKey)
 
-            if (!sess.isDatabaseConnected || sess.databaseId.isBlank()) {
-                _supabaseConnectionStatus.value = if (hasCreds) {
+            if (!sess.isCloudDatabase || !sess.isDatabaseConnected || sess.databaseId.isBlank()) {
+                _supabaseConnectionStatus.value = if (hasCreds && savedUrl.isNotBlank()) {
                     SupabaseConnectionStatus.Disconnected(
                         url = savedUrl,
-                        reason = "Koneksi database sedang terputus. Tekan 'Hubungkan Kembali ke Database' untuk menyambungkan ulang.",
+                        reason = "Cloud Supabase belum terhubung. Tekan 'Hubungkan Kembali ke Cloud' untuk sinkronisasi multi-perangkat.",
                         hasSavedCredentials = true
                     )
                 } else {
@@ -834,8 +865,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (!silent) {
                     emitMessage(
-                        if (hasCreds) "Database terputus. Gunakan tombol Hubungkan Kembali ke Database."
-                        else "Supabase belum dikonfigurasi."
+                        if (hasCreds) "Cloud Supabase belum terhubung. Gunakan tombol Hubungkan Kembali ke Cloud."
+                        else "Cloud Supabase belum dikonfigurasi."
                     )
                 }
                 return@launch
@@ -963,12 +994,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncDatabase() {
-        if (sessionState.value.isDemoMode) {
-            emitMessage("Mode Demo berjalan penuh secara lokal (data terhapus saat keluar aplikasi).")
-            return
-        }
-        if (sessionState.value.isLocalLimitedMode) {
-            emitMessage("Database Lokal berjalan di perangkat (maks ${KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS} transaksi/hari).")
+        if (!sessionState.value.isCloudDatabase) {
+            refreshCoinStatus(silent = false)
             return
         }
         viewModelScope.launch {
@@ -991,12 +1018,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncPendingOfflineData() {
-        if (sessionState.value.isDemoMode) {
-            emitMessage("Mode Demo tidak memerlukan sinkronisasi cloud.")
-            return
-        }
-        if (sessionState.value.isLocalLimitedMode) {
-            emitMessage("Database Lokal tidak terhubung ke cloud.")
+        if (!sessionState.value.isCloudDatabase) {
+            emitMessage("Hubungkan Cloud Supabase terlebih dahulu di menu Setup Cloud.")
             return
         }
         viewModelScope.launch {
@@ -1023,66 +1046,17 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     fun enterLocalLimitedDatabase(onReady: (StartupDestination) -> Unit) {
         viewModelScope.launch {
             _isBusy.value = true
-            _busyMessage.value = "Menyiapkan Database Lokal..."
+            _busyMessage.value = "Menyiapkan Kasir KU..."
             clearCart()
             _lastCompletedTransaction.value = null
             val res = repository.startLocalLimitedDatabase()
             _isBusy.value = false
             res.onSuccess { destination ->
                 verifySupabaseConnection(silent = true)
-                emitMessage("Database Lokal aktif (maks ${KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS} transaksi/hari).")
                 onReady(destination)
             }.onFailure { err ->
-                emitMessage("Gagal menyiapkan Database Lokal: ${err.message}")
+                emitMessage("Gagal menyiapkan aplikasi: ${err.message}")
             }
-        }
-    }
-
-    fun enterDemoMode(autoLoginRole: String?, onReady: (StartupDestination) -> Unit) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            _busyMessage.value = "Menyiapkan Mode Demo Sementara..."
-            clearCart()
-            _lastCompletedTransaction.value = null
-            val res = repository.startDemoDatabase(autoLoginRole = autoLoginRole, freshSession = true)
-            _isBusy.value = false
-            res.onSuccess { destination ->
-                emitMessage("Mode Demo aktif! Data sementara tidak akan disimpan permanen.")
-                onReady(destination)
-            }.onFailure { err ->
-                emitMessage("Gagal membuka Mode Demo: ${err.message}")
-            }
-        }
-    }
-
-    fun resetDemo(onDone: () -> Unit = {}) {
-        if (!sessionState.value.isDemoMode) return
-        viewModelScope.launch {
-            _isBusy.value = true
-            _busyMessage.value = "Mereset data Mode Demo..."
-            clearCart()
-            _lastCompletedTransaction.value = null
-            val res = repository.resetDemoData()
-            _isBusy.value = false
-            res.onSuccess {
-                emitMessage("Data Demo berhasil di-reset ke awal (Full Akses).")
-                onDone()
-            }.onFailure { err ->
-                emitMessage("Gagal reset demo: ${err.message}")
-            }
-        }
-    }
-
-    fun exitDemoToSetup(onDone: () -> Unit) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            _busyMessage.value = "Menghapus data demo & keluar..."
-            clearCart()
-            _lastCompletedTransaction.value = null
-            repository.exitDemoMode()
-            _isBusy.value = false
-            emitMessage("Data Demo dibersihkan. Kembali ke Setup Database.")
-            onDone()
         }
     }
 
@@ -1143,11 +1117,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             clearCart()
             _lastCompletedTransaction.value = null
-            if (sessionState.value.isDemoMode) {
-                repository.exitDemoMode()
-            } else {
-                sessionPrefs.clearUserSession()
-            }
+            sessionPrefs.clearUserSession()
             onDone()
         }
     }
@@ -1155,17 +1125,20 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnectDatabase(onDone: () -> Unit = {}) {
         viewModelScope.launch {
             _isBusy.value = true
-            _busyMessage.value = "Memutuskan hubungan dengan database..."
+            _busyMessage.value = "Memutuskan koneksi Cloud Supabase..."
             clearCart()
             _lastCompletedTransaction.value = null
             val res = repository.disconnectDatabase()
+            if (res.isSuccess) {
+                repository.startLocalLimitedDatabase()
+            }
             _isBusy.value = false
             res.onSuccess {
                 verifySupabaseConnection(silent = true)
-                emitMessage("Hubungan dengan database berhasil diputuskan.")
+                emitMessage("Koneksi Cloud Supabase diputuskan.")
                 onDone()
             }.onFailure { err ->
-                emitMessage("Gagal memutuskan database: ${err.message}")
+                emitMessage("Gagal memutuskan koneksi Cloud: ${err.message}")
             }
         }
     }
@@ -1421,18 +1394,6 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (_isBusy.value) return
         viewModelScope.launch {
-            if (sessionState.value.isDemoMode) {
-                KasirRepository.validateDemoNewTransaction(transactions.value.size)?.let { err ->
-                    emitMessage(err)
-                    return@launch
-                }
-            } else if (sessionState.value.isLocalLimitedMode) {
-                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
-                KasirRepository.validateLocalDailyQuota(usedToday)?.let { err ->
-                    emitMessage(err)
-                    return@launch
-                }
-            }
             val liveStockMap = products.value.associate { it.id to it.stok }
             val calcResult = SplitBillCalculator.calculate(
                 input = input.copy(productStockById = liveStockMap),
@@ -1537,18 +1498,6 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            if (sessionState.value.isDemoMode) {
-                KasirRepository.validateDemoNewTransaction(transactions.value.size)?.let { err ->
-                    emitMessage(err)
-                    return@launch
-                }
-            } else if (sessionState.value.isLocalLimitedMode) {
-                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
-                KasirRepository.validateLocalDailyQuota(usedToday)?.let { err ->
-                    emitMessage(err)
-                    return@launch
-                }
-            }
             val total = items.sumOf { it.subtotal }
             // Verify every cart product quantity is 100% allocated across splitParts
             val cartQtyById = items.groupBy { it.productId }.mapValues { (_, list) -> list.sumOf { it.qty } }
@@ -1646,18 +1595,6 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            if (sessionState.value.isDemoMode) {
-                KasirRepository.validateDemoNewTransaction(transactions.value.size)?.let { err ->
-                    emitMessage(err)
-                    return@launch
-                }
-            } else if (sessionState.value.isLocalLimitedMode) {
-                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
-                KasirRepository.validateLocalDailyQuota(usedToday)?.let { err ->
-                    emitMessage(err)
-                    return@launch
-                }
-            }
             _isBusy.value = true
             _busyMessage.value = "Menyimpan transaksi..."
             val cashierName = currentUser.value?.nama ?: "Karyawan"
@@ -2123,18 +2060,6 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            if (sessionState.value.isDemoMode) {
-                KasirRepository.validateDemoNewTransaction(transactions.value.size)?.let { err ->
-                    emitMessage(err)
-                    return@launch
-                }
-            } else if (sessionState.value.isLocalLimitedMode) {
-                val usedToday = sessionPrefs.getLocalDailyTransactionCount(Formatters.todayDate())
-                KasirRepository.validateLocalDailyQuota(usedToday)?.let { err ->
-                    emitMessage(err)
-                    return@launch
-                }
-            }
             _isBusy.value = true
             _busyMessage.value = "Menggabungkan pesanan..."
             val selected = transactions.value.filter { it.idTransaksi in orderIds }
@@ -3481,7 +3406,100 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Coin Server Integration (Zero-Polling, Lock-Safe, Low Egress) ---
+    // --- Coin Server Integration (Zero-Polling, Lock-Safe, Low Egress + Daily Price Sync) ---
+
+    fun dismissCoinTopupSuccessNotice() {
+        _coinTopupSuccessNotice.value = null
+    }
+
+    fun consumeAutoOpenSetupCloud() {
+        _shouldAutoOpenSetupCloud.value = false
+    }
+
+    private suspend fun persistCoinSnapshotAndEvaluateRules(snapshot: CoinStatusSnapshot) {
+        sessionPrefs.saveCoinStatusCacheJson(CoinCacheCodec.encodeStatusSnapshot(snapshot))
+        val client = snapshot.client
+        val baseline = sessionPrefs.getCoinTopupBaseline()
+        val notice = CoinRuleHelper.detectTopupSuccess(
+            prevPhone08 = baseline.phone08,
+            prevTotalCoins = baseline.totalCoins,
+            prevUnlimited = baseline.isUnlimited,
+            lastCelebratedOrderCode = baseline.lastCelebratedOrderCode,
+            newSnapshot = snapshot,
+            activeOrderCode = _coinUiState.value.activeOrder?.orderCode.orEmpty()
+        )
+        if (notice != null) {
+            _coinTopupSuccessNotice.value = notice
+            if (notice.orderCode.isNotBlank() &&
+                _coinUiState.value.activeOrder?.orderCode == notice.orderCode
+            ) {
+                _coinUiState.value = _coinUiState.value.copy(activeOrder = null)
+            }
+        }
+        val nextCelebrated = notice?.orderCode?.ifBlank { baseline.lastCelebratedOrderCode }
+            ?: baseline.lastCelebratedOrderCode
+        val resolvedPhone = client.noWa.ifBlank { _coinUiState.value.phone08 }
+        if (resolvedPhone.isNotBlank()) {
+            sessionPrefs.saveCoinTopupBaseline(
+                phone08 = resolvedPhone,
+                totalCoins = client.usableCoins,
+                isUnlimited = client.isUnlimited,
+                celebratedOrderCode = nextCelebrated
+            )
+        }
+        if (CoinRuleHelper.shouldTriggerSetupForLowCoin(client)) {
+            if (!hasAutoOpenedSetupForLowCoin) {
+                hasAutoOpenedSetupForLowCoin = true
+                _shouldAutoOpenSetupCloud.value = true
+            }
+        } else {
+            hasAutoOpenedSetupForLowCoin = false
+        }
+        updateCoinPendingOrderPolling(snapshot)
+    }
+
+    private fun updateCoinPendingOrderPolling(snapshot: CoinStatusSnapshot?) {
+        val activePending = _coinUiState.value.activeOrder?.status?.equals("PENDING", ignoreCase = true) == true
+        val hasPendingOrders = activePending || snapshot?.recentOrders.orEmpty().any {
+            it.status.equals("PENDING", ignoreCase = true)
+        }
+        if (!hasPendingOrders) {
+            coinPendingPollingJob?.cancel()
+            coinPendingPollingJob = null
+            return
+        }
+        if (coinPendingPollingJob?.isActive == true) return
+        coinPendingPollingJob = viewModelScope.launch {
+            while (true) {
+                delay(10_000L)
+                val phone = _coinUiState.value.phone08
+                if (phone.isBlank()) break
+                if (networkMonitor.isCurrentlyOnline() && !_coinUiState.value.isLoadingStatus) {
+                    refreshCoinStatus(silent = true)
+                }
+            }
+        }
+    }
+
+    fun syncCoinPackagesDaily(force: Boolean = false) {
+        viewModelScope.launch {
+            val res = ResilientCloudSyncLayer.syncCoinPackagesIfStale(
+                sessionPrefs = sessionPrefs,
+                coinClient = coinClient,
+                force = force
+            )
+            _coinUiState.value = _coinUiState.value.copy(
+                packages = res.packages,
+                lastPackageSyncMs = res.lastSyncMs
+            )
+            if (force) {
+                emitMessage(
+                    if (res.refreshedFromServer) "Daftar harga paket Coin berhasil disinkronkan."
+                    else "Harga paket Coin tetap menggunakan daftar terbaru tersimpan."
+                )
+            }
+        }
+    }
 
     fun saveAndRefreshCoinPhone(rawPhone: String, onDone: () -> Unit = {}) {
         if (_coinUiState.value.isLoadingStatus) return
@@ -3504,17 +3522,23 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 lastErrorType = null
             )
             val statusRes = coinClient.getStatus(normalized)
-            val packages = coinClient.getPackages().getOrNull() ?: _coinUiState.value.packages
+            val pkgRes = ResilientCloudSyncLayer.syncCoinPackagesIfStale(
+                sessionPrefs = sessionPrefs,
+                coinClient = coinClient,
+                force = false
+            )
             statusRes.onSuccess { snapshot ->
                 _coinUiState.value = _coinUiState.value.copy(
                     phone08 = normalized,
                     isLoadingStatus = false,
                     statusSnapshot = snapshot,
-                    packages = packages,
+                    packages = pkgRes.packages,
+                    lastPackageSyncMs = pkgRes.lastSyncMs,
                     lastError = null,
                     lastErrorType = null,
                     lastUpdatedLabel = Formatters.currentTime()
                 )
+                persistCoinSnapshotAndEvaluateRules(snapshot)
                 emitMessage("Status Coin Server berhasil dimuat untuk $normalized.")
                 onDone()
             }.onFailure { err ->
@@ -3523,7 +3547,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 _coinUiState.value = _coinUiState.value.copy(
                     phone08 = normalized,
                     isLoadingStatus = false,
-                    packages = packages,
+                    packages = pkgRes.packages,
+                    lastPackageSyncMs = pkgRes.lastSyncMs,
                     lastError = msg,
                     lastErrorType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
                 )
@@ -3537,6 +3562,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val savedPhone = _coinUiState.value.phone08.ifBlank { sessionPrefs.getCoinWaPhone() }
             if (savedPhone.isBlank()) {
+                syncCoinPackagesDaily(force = !silent)
                 if (!silent) {
                     emitMessage("Masukkan dan simpan nomor WhatsApp (08...) Anda terlebih dahulu.")
                 }
@@ -3548,31 +3574,36 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 lastError = null,
                 lastErrorType = null
             )
+            val (_, flushedClient) = ResilientCloudSyncLayer.flushPendingCoinEvents(sessionPrefs, coinClient)
             val statusRes = coinClient.getStatus(savedPhone)
-            val packages = if (!silent || _coinUiState.value.packages.isEmpty()) {
-                coinClient.getPackages().getOrNull() ?: _coinUiState.value.packages
-            } else {
-                _coinUiState.value.packages
-            }
+            val pkgRes = ResilientCloudSyncLayer.syncCoinPackagesIfStale(
+                sessionPrefs = sessionPrefs,
+                coinClient = coinClient,
+                force = !silent
+            )
             statusRes.onSuccess { snapshot ->
+                val effectiveSnapshot = if (flushedClient != null) snapshot.copy(client = flushedClient) else snapshot
                 _coinUiState.value = _coinUiState.value.copy(
                     phone08 = savedPhone,
                     isLoadingStatus = false,
-                    statusSnapshot = snapshot,
-                    packages = packages,
+                    statusSnapshot = effectiveSnapshot,
+                    packages = pkgRes.packages,
+                    lastPackageSyncMs = pkgRes.lastSyncMs,
                     lastError = null,
                     lastErrorType = null,
                     lastUpdatedLabel = Formatters.currentTime()
                 )
+                persistCoinSnapshotAndEvaluateRules(effectiveSnapshot)
                 if (!silent) {
-                    emitMessage("Saldo Coin Server diperbarui.")
+                    emitMessage("Saldo Coin Server & daftar harga paket diperbarui.")
                 }
             }.onFailure { err ->
                 val coinErr = err as? CoinServerException
                 val msg = coinErr?.message ?: (err.message ?: "Gagal memperbarui status Coin Server.")
                 _coinUiState.value = _coinUiState.value.copy(
                     isLoadingStatus = false,
-                    packages = packages,
+                    packages = pkgRes.packages,
+                    lastPackageSyncMs = pkgRes.lastSyncMs,
                     lastError = msg,
                     lastErrorType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
                 )
@@ -3612,6 +3643,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     activeOrder = created.order,
                     lastUpdatedLabel = Formatters.currentTime()
                 )
+                sessionPrefs.saveCoinStatusCacheJson(CoinCacheCodec.encodeStatusSnapshot(updatedSnap))
+                updateCoinPendingOrderPolling(updatedSnap)
                 emitMessage(created.message.ifBlank { "Order ${created.order.orderCode} berhasil dibuat!" })
             }.onFailure { err ->
                 val coinErr = err as? CoinServerException
@@ -3631,10 +3664,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun consumeCoinForTransactionOrShowError(refCode: String): Boolean {
-        if (sessionState.value.isDemoMode) return true
         val savedPhone = _coinUiState.value.phone08.ifBlank { sessionPrefs.getCoinWaPhone() }
         if (savedPhone.isBlank()) {
-            val msg = "Konfirmasi nomor WhatsApp (08...) di menu Pusat Coin atau Dashboard terlebih dahulu sebelum bertransaksi."
+            val msg = "Konfirmasi nomor WhatsApp (08...) di menu Pusat Coin terlebih dahulu sebelum bertransaksi."
             _coinUiState.value = _coinUiState.value.copy(
                 lastError = msg,
                 lastErrorType = CoinErrorType.INVALID_PHONE
@@ -3659,18 +3691,39 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     lastErrorType = null,
                     lastUpdatedLabel = Formatters.currentTime()
                 )
+                if (nextSnap != null) {
+                    persistCoinSnapshotAndEvaluateRules(nextSnap)
+                }
                 true
             },
             onFailure = { err ->
                 val coinErr = err as? CoinServerException
-                val msg = coinErr?.message ?: (err.message ?: "Transaksi ditahan oleh Coin Server.")
-                _coinUiState.value = _coinUiState.value.copy(
-                    isCoinActionBusy = false,
-                    lastError = msg,
-                    lastErrorType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
-                )
-                emitMessage(msg)
-                false
+                val errType = coinErr?.errorType ?: CoinErrorType.SERVER_ERROR
+                if (ResilientCloudSyncLayer.isTransientOutage(errType)) {
+                    // Resilient fallback: NEVER fail checkout during Cloud/network outage.
+                    val queuedCount = ResilientCloudSyncLayer.enqueueOfflineCoinEvent(
+                        sessionPrefs = sessionPrefs,
+                        phone08 = savedPhone,
+                        refCode = refCode
+                    )
+                    _coinUiState.value = _coinUiState.value.copy(
+                        isCoinActionBusy = false,
+                        pendingOfflineCoinCount = queuedCount,
+                        lastError = null,
+                        lastErrorType = null
+                    )
+                    emitMessage("Koneksi cloud terganggu — transaksi tetap disimpan di perangkat (antrean: $queuedCount) & sinkron otomatis saat online.")
+                    true
+                } else {
+                    val msg = coinErr?.message ?: (err.message ?: "Transaksi ditahan oleh Coin Server.")
+                    _coinUiState.value = _coinUiState.value.copy(
+                        isCoinActionBusy = false,
+                        lastError = msg,
+                        lastErrorType = errType
+                    )
+                    emitMessage(msg)
+                    false
+                }
             }
         )
     }
@@ -3681,14 +3734,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         onExportAction: () -> Unit
     ) {
         if (_coinUiState.value.isCoinActionBusy || _isBusy.value) return
-        if (sessionState.value.isDemoMode) {
-            onExportAction()
-            return
-        }
         viewModelScope.launch {
             val savedPhone = _coinUiState.value.phone08.ifBlank { sessionPrefs.getCoinWaPhone() }
             if (savedPhone.isBlank()) {
-                val msg = "Konfirmasi nomor WhatsApp (08...) di menu Pusat Coin atau Dashboard terlebih dahulu untuk ekspor data (50 Coin)."
+                val msg = "Konfirmasi nomor WhatsApp (08...) di menu Pusat Coin terlebih dahulu untuk ekspor data (50 Coin)."
                 _coinUiState.value = _coinUiState.value.copy(
                     lastError = msg,
                     lastErrorType = CoinErrorType.INVALID_PHONE
@@ -3719,6 +3768,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     lastErrorType = null,
                     lastUpdatedLabel = Formatters.currentTime()
                 )
+                if (nextSnap != null) {
+                    persistCoinSnapshotAndEvaluateRules(nextSnap)
+                }
                 if (consumed.client == null) {
                     refreshCoinStatus(silent = true)
                 }

@@ -41,11 +41,31 @@ export interface CoinOrderRecord {
   order_code: string;
   package_id: string;
   package_name: string;
+  package_type?: 'COIN' | 'UNLIMITED' | 'NEGO' | string;
+  coin_amount?: number;
+  duration_months?: number;
   amount_idr: number;
   status: string;
   qr_code_url?: string;
   payment_payload?: string;
   created_at?: string;
+  processed_at?: string;
+}
+
+export interface CoinOrderApprovalNotice {
+  order_code: string;
+  no_wa: string;
+  package_name?: string;
+  package_type?: 'COIN' | 'UNLIMITED' | 'NEGO' | string;
+  coin_amount?: number;
+  duration_months?: number;
+  total_coins?: number;
+}
+
+export interface CoinOrderApprovalCallbacks {
+  onStatusUpdate: (statusData: CoinStatusPayload) => void;
+  onOrderApproved?: (notice: CoinOrderApprovalNotice) => void;
+  onConfigUpdate?: () => void;
 }
 
 export interface CoinPackageItem {
@@ -210,6 +230,10 @@ export class CoinServerConnector {
   readonly config: CoinConnectorConfig;
   private readonly supabase: SupabaseClient;
 
+  get client(): SupabaseClient {
+    return this.supabase;
+  }
+
   constructor(config: CoinConnectorConfig) {
     this.config = {
       serverCode: (config.serverCode || FALLBACK_COIN_CONFIG.serverCode).trim(),
@@ -338,11 +362,15 @@ export class CoinServerConnector {
         order_code: String(rec.order_code ?? rec.id ?? ''),
         package_id: String(rec.package_id ?? ''),
         package_name: String(rec.package_name ?? ''),
+        package_type: rec.package_type ? String(rec.package_type) : undefined,
+        coin_amount: rec.coin_amount != null ? Number(rec.coin_amount) : undefined,
+        duration_months: rec.duration_months != null ? Number(rec.duration_months) : undefined,
         amount_idr: Number(rec.amount_idr ?? rec.price_idr ?? 0),
         status: String(rec.status ?? 'PENDING'),
         qr_code_url: rec.qr_code_url ? String(rec.qr_code_url) : '',
         payment_payload: rec.payment_payload ? String(rec.payment_payload) : '',
         created_at: rec.created_at ? String(rec.created_at) : '',
+        processed_at: rec.processed_at ? String(rec.processed_at) : undefined,
       };
     });
 
@@ -522,6 +550,167 @@ export class CoinServerConnector {
       qr_payload: qrPayload,
       payment_info: (obj.payment_info as Partial<CoinPaymentInfo> | undefined) || undefined,
       message: obj.message ? String(obj.message) : undefined,
+    };
+  }
+
+  /**
+   * Sinkronisasi & notifikasi otomatis saat order disetujui via:
+   * 1) Supabase Realtime Broadcast channel `mahika-client-sync` (`ORDER_APPROVED`, `CONFIG_UPDATED`)
+   * 2) Polling 10 detik HANYA saat ada order berstatus `PENDING` dan tab terlihat
+   * 3) Window focus / visibility sync
+   */
+  subscribeOrderApproval(
+    rawPhone: string,
+    callbacks: CoinOrderApprovalCallbacks
+  ): () => void {
+    const phone = CoinServerConnector.normalizePhone08(rawPhone);
+    if (!phone) {
+      throw new CoinServerError('INVALID_PHONE', 'Nomor HP/WA tidak valid (wajib format 08...).');
+    }
+
+    const seenKey = `mahika_seen_approved_${phone}`;
+    let seenCodes: Set<string>;
+    try {
+      const rawSeen =
+        typeof localStorage !== 'undefined' ? localStorage.getItem(seenKey) || '[]' : '[]';
+      const parsedSeen = JSON.parse(rawSeen);
+      seenCodes = new Set(Array.isArray(parsedSeen) ? parsedSeen.map(String) : []);
+    } catch {
+      seenCodes = new Set();
+    }
+    const pendingCodes = new Set<string>();
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let disposed = false;
+
+    const saveSeen = () => {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(seenKey, JSON.stringify(Array.from(seenCodes).slice(-30)));
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+
+    const syncNow = async () => {
+      if (disposed) return;
+      try {
+        const res = await this.getStatus(phone);
+        if (disposed) return;
+        callbacks.onStatusUpdate(res);
+
+        const orders = Array.isArray(res?.recent_orders) ? res.recent_orders : [];
+        let hasPending = false;
+
+        for (const ord of orders) {
+          const statusUpper = String(ord.status || '').toUpperCase();
+          if (statusUpper === 'PENDING') {
+            hasPending = true;
+            if (ord.order_code) pendingCodes.add(ord.order_code);
+          } else if (
+            (statusUpper === 'APPROVED' || statusUpper === 'PAID') &&
+            ord.order_code &&
+            !seenCodes.has(ord.order_code)
+          ) {
+            const approvedAtStr = ord.processed_at || ord.created_at || '';
+            const approvedAt = approvedAtStr ? new Date(approvedAtStr).getTime() : NaN;
+            const isFresh =
+              pendingCodes.has(ord.order_code) ||
+              (!Number.isNaN(approvedAt) && Date.now() - approvedAt <= 180000);
+            seenCodes.add(ord.order_code);
+            pendingCodes.delete(ord.order_code);
+            if (isFresh) {
+              callbacks.onOrderApproved?.({
+                order_code: ord.order_code,
+                no_wa: phone,
+                package_name: ord.package_name,
+                package_type: ord.package_type,
+                coin_amount: ord.coin_amount,
+                duration_months: ord.duration_months,
+                total_coins: res?.client?.total_coins,
+              });
+            }
+          }
+        }
+        saveSeen();
+
+        if (hasPending && !timer && !disposed) {
+          timer = setInterval(() => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+              void syncNow();
+            }
+          }, 10000);
+        } else if (!hasPending && timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      } catch {
+        // Keep silent during transient outages so UI remains responsive
+      }
+    };
+
+    const channel = this.client
+      .channel('mahika-client-sync', { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'sync' }, ({ payload }) => {
+        if (disposed || !payload || typeof payload !== 'object') return;
+        const evt = payload as Record<string, unknown>;
+        if (evt.event === 'CONFIG_UPDATED') {
+          callbacks.onConfigUpdate?.();
+          void syncNow();
+          return;
+        }
+        if (evt.no_wa && String(evt.no_wa) !== phone) return;
+
+        const orderCode = evt.order_code ? String(evt.order_code) : '';
+        if (evt.event === 'ORDER_APPROVED' && orderCode && !seenCodes.has(orderCode)) {
+          seenCodes.add(orderCode);
+          pendingCodes.delete(orderCode);
+          saveSeen();
+          callbacks.onOrderApproved?.({
+            order_code: orderCode,
+            no_wa: phone,
+            package_name: evt.package_name ? String(evt.package_name) : undefined,
+            package_type: evt.package_type
+              ? (String(evt.package_type) as CoinOrderApprovalNotice['package_type'])
+              : undefined,
+            coin_amount: evt.coin_amount != null ? Number(evt.coin_amount) : undefined,
+            duration_months: evt.duration_months != null ? Number(evt.duration_months) : undefined,
+            total_coins: evt.total_coins != null ? Number(evt.total_coins) : undefined,
+          });
+        }
+        void syncNow();
+      })
+      .subscribe();
+
+    const onFocus = () => {
+      void syncNow();
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void syncNow();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    void syncNow();
+
+    return () => {
+      disposed = true;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onFocus);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      void this.client.removeChannel(channel);
     };
   }
 }

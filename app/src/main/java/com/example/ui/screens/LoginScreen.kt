@@ -22,16 +22,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -39,9 +34,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,7 +59,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.UserAccount
 import com.example.ui.components.OfflineModeBanner
-import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SlateBackground
@@ -74,16 +66,13 @@ import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateTextMuted
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
 
 @Composable
 fun LoginScreen(
     viewModel: KasirViewModel,
     onLoginSuccess: (UserAccount) -> Unit,
-    onOpenSetup: () -> Unit,
-    onExitDemoToSetup: () -> Unit = onOpenSetup
+    onOpenSetup: () -> Unit
 ) {
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
@@ -92,7 +81,6 @@ fun LoginScreen(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var showResetDemoConfirm by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -117,7 +105,6 @@ fun LoginScreen(
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
-                    isDemoMode = session.isDemoMode,
                     isLocalLimitedMode = session.isLocalLimitedMode,
                     localDailyUsed = localDailyUsed,
                     modifier = Modifier.padding(bottom = 14.dp)
@@ -221,98 +208,21 @@ fun LoginScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                if (session.isDemoMode) {
-                    Surface(
-                        color = WarningAmberContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Mode Demo (Maks 10 Transaksi • Terhapus Saat Keluar)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = WarningAmber
-                                )
-                            }
-                            Text(
-                                text = "Akun Demo: Owner (owner / owner123) • Karyawan (karyawan / karyawan123)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateTextPrimary
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { showResetDemoConfirm = true },
-                                    modifier = Modifier.weight(1f).testTag("login_reset_demo_button"),
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, DangerRed),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
-                                ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Reset Demo")
-                                }
-                                OutlinedButton(
-                                    onClick = { viewModel.exitDemoToSetup(onExitDemoToSetup) },
-                                    modifier = Modifier.weight(1f).testTag("login_exit_demo_button"),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("Keluar Demo")
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    if (session.supabaseUrl.isNotBlank() || session.connectionLabel.isNotBlank()) {
-                        Text(
-                            text = if (session.supabaseUrl.isNotBlank()) {
-                                "Terhubung ke Supabase (${session.supabaseUrl})"
-                            } else {
-                                "Terhubung: ${session.connectionLabel}"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextMuted,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                    TextButton(
-                        onClick = onOpenSetup,
-                        modifier = Modifier.testTag("login_open_setup_button")
-                    ) {
-                        Text("Pengaturan Database", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
-                    }
+                if (session.isCloudDatabase && session.supabaseUrl.isNotBlank()) {
+                    Text(
+                        text = "Terhubung ke Cloud (${session.supabaseUrl})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateTextMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                TextButton(
+                    onClick = onOpenSetup,
+                    modifier = Modifier.testTag("login_open_setup_button")
+                ) {
+                    Text("Setup Cloud", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-    }
-
-    if (showResetDemoConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetDemoConfirm = false },
-            icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = DangerRed) },
-            title = { Text("Reset Data Demo?") },
-            text = { Text("Semua produk, kategori, transaksi, dan kas demo akan dikembalikan ke 0 dengan akun default owner/karyawan.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showResetDemoConfirm = false
-                        viewModel.resetDemo()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) { Text("Reset Demo") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetDemoConfirm = false }) { Text("Batal") }
-            }
-        )
     }
 }

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
@@ -59,9 +60,9 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -111,7 +112,6 @@ import com.example.R
 import com.example.data.remote.StartupDestination
 import com.example.data.remote.SupabaseSyncClient
 import com.example.domain.model.OneClickSetupStage
-import com.example.ui.components.OfflineModeBanner
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
@@ -128,13 +128,15 @@ import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.ui.viewmodel.SupabaseConnectionStatus
+import com.example.util.WhatsAppManager
 
 @Composable
 fun SetupDatabaseScreen(
     viewModel: KasirViewModel,
     onNavigateToLogin: () -> Unit,
     onNavigateToMain: (StartupDestination) -> Unit = {},
-    onBackToModeSelect: () -> Unit = {}
+    onBackToModeSelect: () -> Unit = {},
+    isEmbedded: Boolean = false
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -144,15 +146,19 @@ fun SetupDatabaseScreen(
     val savedSupabaseUrl by viewModel.supabaseUrl.collectAsStateWithLifecycle()
     val savedSupabaseKey by viewModel.supabaseAnonKey.collectAsStateWithLifecycle()
     val connectionStatus by viewModel.supabaseConnectionStatus.collectAsStateWithLifecycle()
+    val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
     val wizardState by viewModel.oneClickWizardState.collectAsStateWithLifecycle()
+    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
+    val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
-    val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
+
+    val serverAdminWa = coinState.statusSnapshot?.paymentInfo?.adminWa
+        ?.ifBlank { "081234567890" }
+        ?: "081234567890"
 
     LaunchedEffect(
         session.isDatabaseConnected,
         session.databaseId,
-        session.isDemoMode,
         savedSupabaseUrl,
         savedSupabaseKey,
         isOnline
@@ -198,7 +204,7 @@ fun SetupDatabaseScreen(
         }
     }
 
-    BackHandler(enabled = !session.isDatabaseConnected || session.databaseId.isBlank()) {
+    BackHandler(enabled = !isEmbedded && (!session.isDatabaseConnected || session.databaseId.isBlank())) {
         onBackToModeSelect()
     }
 
@@ -217,8 +223,7 @@ fun SetupDatabaseScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(SlateBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .let { mod -> if (isEmbedded) mod else mod.statusBarsPadding().navigationBarsPadding() }
     ) {
         Column(
             modifier = Modifier
@@ -232,33 +237,26 @@ fun SetupDatabaseScreen(
                 modifier = Modifier.widthIn(max = 520.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = onBackToModeSelect,
-                        modifier = Modifier.testTag("setup_back_to_mode_button")
+                if (!isEmbedded) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Kembali ke Pilihan Mode",
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Pilih Mode Database", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
+                        TextButton(
+                            onClick = onBackToModeSelect,
+                            modifier = Modifier.testTag("setup_back_to_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Kembali",
+                                tint = PrimaryBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Kembali", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-
-                OfflineModeBanner(
-                    isOnline = isOnline,
-                    pendingCount = pendingSyncCount,
-                    isDemoMode = session.isDemoMode,
-                    isLocalLimitedMode = session.isLocalLimitedMode,
-                    localDailyUsed = localDailyUsed,
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
 
                 Image(
                     painter = painterResource(R.drawable.logo_kasir_ku),
@@ -269,7 +267,7 @@ fun SetupDatabaseScreen(
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Setup Database Supabase",
+                    text = "Setup Cloud 1-Klik",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = SlateTextPrimary,
@@ -277,7 +275,7 @@ fun SetupDatabaseScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Hubungkan Kasir KU ke Cloud Supabase otomatis tanpa salin-tempel SQL, lengkap dengan database lokal offline-first.",
+                    text = "Hubungkan Kasir KU ke Supabase secara otomatis — seluruh tabel SQL & akses sinkronisasi dibuat otomatis dalam 1 klik.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SlateTextSecondary,
                     textAlign = TextAlign.Center
@@ -375,7 +373,7 @@ fun SetupDatabaseScreen(
                                 }
 
                                 Button(
-                                    onClick = onNavigateToLogin,
+                                    onClick = if (isEmbedded) onBackToModeSelect else onNavigateToLogin,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(54.dp)
@@ -391,7 +389,7 @@ fun SetupDatabaseScreen(
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        text = "MASUK KE KASIR KU",
+                                        text = if (isEmbedded) "KEMBALI KE DASHBOARD" else "MASUK KE KASIR KU",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -406,6 +404,21 @@ fun SetupDatabaseScreen(
                                             viewModel.emitMessage("$label berhasil disalin ke clipboard!")
                                         }
                                     )
+                                }
+
+                                OutlinedButton(
+                                    onClick = { viewModel.disconnectDatabase() },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.2.dp, DangerRed),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("setup_disconnect_cloud_button")
+                                ) {
+                                    Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Putuskan Koneksi Cloud", fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -451,101 +464,6 @@ fun SetupDatabaseScreen(
                                         color = SlateTextPrimary
                                     )
                                 }
-                            }
-                        }
-                    }
-
-                    is SupabaseConnectionStatus.DemoMode -> {
-                        Surface(
-                            color = WarningAmberContainer,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.2.dp, WarningAmber.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_connection_status_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber)
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Surface(
-                                            color = WarningAmber,
-                                            shape = RoundedCornerShape(6.dp),
-                                            modifier = Modifier.testTag("supabase_status_badge")
-                                        ) {
-                                            Text(
-                                                text = "MODE DEMO LOKAL (NON-SUPABASE)",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = PureWhite,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = "Semua fitur terbuka • Data lokal terhapus otomatis saat keluar",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SlateTextPrimary
-                                        )
-                                    }
-                                    TextButton(onClick = { viewModel.resetDemo() }) {
-                                        Text("Reset")
-                                    }
-                                }
-                                if (activeAnonKey.isNotBlank()) {
-                                    Button(
-                                        onClick = onQuickReconnect,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("reconnect_database_button"),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
-                                    ) {
-                                        Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Hubungkan Kembali ke Supabase", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    is SupabaseConnectionStatus.LocalLimited -> {
-                        Surface(
-                            color = PrimaryBlueContainer.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_connection_status_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Surface(
-                                    color = PrimaryBlue,
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.testTag("supabase_status_badge")
-                                ) {
-                                    Text(
-                                        text = "DATABASE LOKAL (${status.usedToday}/${status.maxPerDay} HARI INI)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PureWhite,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "Anda saat ini menggunakan Database Lokal perangkat. Hubungkan akun Supabase di bawah untuk meng-upgrade ke Cloud Unlimited.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SlateTextPrimary
-                                )
                             }
                         }
                     }
@@ -636,9 +554,9 @@ fun SetupDatabaseScreen(
 
                     is SupabaseConnectionStatus.NotConfigured -> {
                         Surface(
-                            color = DangerRedContainer.copy(alpha = 0.55f),
+                            color = PrimaryBlueContainer.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.2.dp, DangerRed.copy(alpha = 0.4f)),
+                            border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("setup_connection_status_card")
@@ -649,19 +567,19 @@ fun SetupDatabaseScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = "Belum Terhubung",
-                                    tint = DangerRed,
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "Siap Hubungkan Cloud",
+                                    tint = PrimaryBlue,
                                     modifier = Modifier.size(26.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Surface(
-                                        color = DangerRed,
+                                        color = PrimaryBlue,
                                         shape = RoundedCornerShape(6.dp),
                                         modifier = Modifier.testTag("supabase_status_badge")
                                     ) {
                                         Text(
-                                            text = "BELUM TERHUBUNG KE SUPABASE",
+                                            text = "SIAP HUBUNGKAN CLOUD",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = PureWhite,
@@ -670,7 +588,7 @@ fun SetupDatabaseScreen(
                                     }
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = "Gunakan Wizard One-Click Setup di bawah untuk menghubungkan atau membuat project Supabase secara otomatis.",
+                                        text = "Hubungkan Cloud Supabase 1-Klik di bawah agar seluruh data toko tersinkron multi-perangkat.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SlateTextPrimary
                                     )
@@ -1491,9 +1409,103 @@ fun SetupDatabaseScreen(
                     }
                 }
 
+                if (session.isCloudDatabase) {
+                    Spacer(Modifier.height(14.dp))
+
+                    // CARD: PENJAGA SUPABASE AKTIF (ANTI-PAUSE) — pindahan dari Pengaturan
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.dp, SlateBorder),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_keep_alive_card")
+                    ) {
+                        val lastPingLabel = remember(keepAliveStatus.lastPingMs) {
+                            if (keepAliveStatus.lastPingMs <= 0L) {
+                                "Belum ada ping tercatat"
+                            } else {
+                                java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale("id", "ID"))
+                                    .format(java.util.Date(keepAliveStatus.lastPingMs))
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CloudDone, contentDescription = null, tint = PrimaryBlue)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Penjaga Supabase Aktif (Anti-Pause)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary
+                                )
+                            }
+                            Surface(
+                                color = when (keepAliveStatus.lastSuccess) {
+                                    true -> SuccessGreenContainer
+                                    false -> DangerRedContainer
+                                    null -> PrimaryBlueContainer.copy(alpha = 0.55f)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Jadwal Otomatis: Setiap 24 Jam (WorkManager)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryBlue
+                                    )
+                                    Text(
+                                        text = "Ping terakhir: $lastPingLabel",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateTextPrimary
+                                    )
+                                    if (keepAliveStatus.lastMessage.isNotBlank()) {
+                                        Text(
+                                            text = "Hasil: ${keepAliveStatus.lastMessage}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = when (keepAliveStatus.lastSuccess) {
+                                                true -> SuccessGreen
+                                                false -> DangerRed
+                                                null -> SlateTextSecondary
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Menjaga proyek Supabase Anda tetap aktif setiap hari agar tidak di-pause otomatis oleh server.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateTextSecondary
+                            )
+                            Button(
+                                onClick = { viewModel.pingSupabaseNow() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_test_keep_alive_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Tes Ping Sekarang", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(14.dp))
 
-                // CARD 3: AKUN OWNER DEFAULT + MODE DEMO
+                // CARD 3: AKUN OWNER DEFAULT (TANPA DEMO)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = PureWhite),
@@ -1575,50 +1587,127 @@ fun SetupDatabaseScreen(
                                 }
                             }
                         }
+                    }
+                }
 
-                        HorizontalDivider(color = SlateBorder)
+                Spacer(Modifier.height(14.dp))
 
+                // CARD 4: PUSAT BANTUAN (WHATSAPP SERVER)
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.45f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_help_center_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.enterDemoMode("Owner") { dest -> onNavigateToMain(dest) }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("setup_demo_owner_button"),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, WarningAmber)
+                            Surface(
+                                color = SuccessGreenContainer,
+                                shape = CircleShape,
+                                modifier = Modifier.size(42.dp)
                             ) {
-                                Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Demo Owner", color = SlateTextPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.SupportAgent,
+                                        contentDescription = "Pusat Bantuan WhatsApp Server",
+                                        tint = SuccessGreen,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.enterDemoMode("Karyawan") { dest -> onNavigateToMain(dest) }
-                                },
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Pusat Bantuan Setup & Server",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary
+                                )
+                                Text(
+                                    text = "Butuh bantuan aktivasi Cloud Supabase atau Koin? Hubungi Admin Server WhatsApp resmi.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateTextSecondary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = SlateBackground,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, SlateBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("setup_demo_kasir_button"),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, WarningAmber)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(Icons.Default.Science, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Demo Kasir", color = SlateTextPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Column {
+                                    Text(
+                                        text = "WhatsApp Server Resmi",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateTextMuted
+                                    )
+                                    Text(
+                                        text = serverAdminWa,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = SlateTextPrimary,
+                                        modifier = Modifier.testTag("setup_server_wa_number")
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(serverAdminWa))
+                                        viewModel.emitMessage("Nomor WA Pusat Bantuan ($serverAdminWa) disalin!")
+                                    },
+                                    modifier = Modifier.testTag("setup_copy_server_wa_button")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Salin Nomor WA Server", tint = PrimaryBlue)
+                                }
                             }
+                        }
+
+                        Button(
+                            onClick = {
+                                val res = WhatsAppManager.openDirectWhatsAppChat(
+                                    context = context,
+                                    phone = serverAdminWa,
+                                    message = "Halo Pusat Bantuan Kasir KU, saya butuh bantuan setup database Cloud / informasi Server.",
+                                    preferBusiness = storeSettings.waPreferBusiness
+                                )
+                                res.onFailure {
+                                    viewModel.emitMessage(it.message ?: "Gagal membuka WhatsApp.")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("setup_chat_server_wa_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                        ) {
+                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Chat Pusat Bantuan via WhatsApp", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Offline-First Active: Semua perubahan tersimpan cepat di database lokal Room dan otomatis disinkronkan ke Supabase secara berkesinambungan.",
+                    text = "Resilient Cloud Sync Active: Transaksi tetap tersimpan di database lokal Room & otomatis disinkronkan saat koneksi kembali.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateTextMuted,
                     textAlign = TextAlign.Center

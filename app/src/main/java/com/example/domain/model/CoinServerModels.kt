@@ -81,9 +81,12 @@ data class CoinOrderSummary(
     val packageId: String = "",
     val packageName: String = "",
     val packageType: String = "",
+    val coinAmount: Int = 0,
+    val durationMonths: Int = 0,
     val amountIdr: Long = 0L,
     val status: String = "PENDING",
     val createdAt: String = "",
+    val processedAt: String = "",
     val qrPayload: String = "",
     val qrCodeUrl: String = "",
     val bankName: String = "",
@@ -128,6 +131,16 @@ data class CoinCreateOrderResult(
     val message: String = ""
 )
 
+data class CoinTopupSuccessNotice(
+    val title: String = "Pembelian Koin Berhasil!",
+    val subtitle: String,
+    val addedCoins: Int = 0,
+    val newTotalCoins: Int = 0,
+    val isUnlimitedActivated: Boolean = false,
+    val unlimitedUntil: String? = null,
+    val orderCode: String = ""
+)
+
 data class CoinUiState(
     val phone08: String = "",
     val isLoadingStatus: Boolean = false,
@@ -138,9 +151,290 @@ data class CoinUiState(
     val activeOrder: CoinOrderSummary? = null,
     val lastError: String? = null,
     val lastErrorType: CoinErrorType? = null,
-    val lastUpdatedLabel: String = ""
+    val lastUpdatedLabel: String = "",
+    val lastPackageSyncMs: Long = 0L,
+    val pendingOfflineCoinCount: Int = 0
 ) {
     val isPhoneConfirmed: Boolean get() = phone08.isNotBlank()
+}
+
+data class PendingCoinTransactionEvent(
+    val refCode: String,
+    val phone08: String,
+    val actionType: String = "TRANSAKSI",
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+object CoinRuleHelper {
+    const val LOW_COIN_SETUP_THRESHOLD = 5
+
+    fun shouldTriggerSetupForLowCoin(client: CoinClientStatus?): Boolean {
+        if (client == null || client.isUnlimited) return false
+        return client.usableCoins <= LOW_COIN_SETUP_THRESHOLD
+    }
+
+    fun detectTopupSuccess(
+        prevPhone08: String,
+        prevTotalCoins: Int,
+        prevUnlimited: Boolean,
+        lastCelebratedOrderCode: String,
+        newSnapshot: CoinStatusSnapshot,
+        activeOrderCode: String = ""
+    ): CoinTopupSuccessNotice? {
+        val client = newSnapshot.client
+        val samePhone = prevPhone08.isNotBlank() && prevPhone08 == client.noWa
+        if (!samePhone) return null
+
+        val settledOrder = newSnapshot.recentOrders.firstOrNull { order ->
+            (order.status.equals("PAID", ignoreCase = true) ||
+                order.status.equals("APPROVED", ignoreCase = true)) &&
+                order.orderCode.isNotBlank() &&
+                order.orderCode != lastCelebratedOrderCode &&
+                (activeOrderCode.isBlank() || order.orderCode == activeOrderCode)
+        }
+
+        if (!prevUnlimited && client.isUnlimited) {
+            val durMonths = settledOrder?.durationMonths?.takeIf { it > 0 } ?: 1
+            return CoinTopupSuccessNotice(
+                subtitle = settledOrder?.packageName?.takeIf { it.isNotBlank() }
+                    ?: "Paket Unlimited $durMonths Bulan telah aktif di akun Anda.",
+                newTotalCoins = client.usableCoins,
+                isUnlimitedActivated = true,
+                unlimitedUntil = client.unlimitedUntil,
+                orderCode = settledOrder?.orderCode.orEmpty()
+            )
+        }
+
+        if (prevTotalCoins >= 0 && client.usableCoins > prevTotalCoins) {
+            val delta = client.usableCoins - prevTotalCoins
+            val added = settledOrder?.coinAmount?.takeIf { it > 0 } ?: delta
+            return CoinTopupSuccessNotice(
+                subtitle = settledOrder?.packageName?.takeIf { it.isNotBlank() }
+                    ?: "+$added Coin Reguler ditambahkan dan siap digunakan.",
+                addedCoins = added,
+                newTotalCoins = client.usableCoins,
+                isUnlimitedActivated = client.isUnlimited,
+                unlimitedUntil = client.unlimitedUntil,
+                orderCode = settledOrder?.orderCode.orEmpty()
+            )
+        }
+
+        return null
+    }
+}
+
+object CoinCacheCodec {
+    const val PACKAGE_SYNC_INTERVAL_MS: Long = 24L * 60L * 60L * 1000L
+
+    fun encodeStatusSnapshot(snapshot: CoinStatusSnapshot): String {
+        val client = snapshot.client
+        val pay = snapshot.paymentInfo
+        val clientObj = org.json.JSONObject().apply {
+            put("no_wa", client.noWa)
+            put("customer_name", client.customerName)
+            put("coin_free", client.coinFree)
+            put("coin_reguler", client.coinReguler)
+            put("coin_cadangan", client.coinCadangan)
+            put("total_coins", client.totalCoins)
+            put("is_unlimited", client.isUnlimited)
+            put("unlimited_until", client.unlimitedUntil ?: org.json.JSONObject.NULL)
+            put("free_reset_month", client.freeResetMonth)
+            put("low_coin_warning", client.lowCoinWarning)
+            put("cadangan_terpakai", client.cadanganTerpakai)
+            put("cadangan_reset_at", client.cadanganResetAt)
+            put("stop_next_day", client.stopNextDay)
+            put("is_blocked_next_day", client.isBlockedNextDay)
+            put("stop_triggered_date", client.stopTriggeredDate ?: org.json.JSONObject.NULL)
+            put("used_coin_accumulator", client.usedCoinAccumulator)
+            put("server_purchase_units", client.serverPurchaseUnits)
+        }
+        val payObj = org.json.JSONObject().apply {
+            put("admin_wa", pay.adminWa)
+            put("bank_name", pay.bankName)
+            put("bank_account_no", pay.bankAccountNo)
+            put("bank_account_name", pay.bankAccountName)
+            put("qr_code_url", pay.qrCodeUrl)
+            put("default_free_coins", pay.defaultFreeCoins)
+            put("default_cadangan_coins", pay.defaultCadanganCoins)
+        }
+        val ordersArr = org.json.JSONArray()
+        snapshot.recentOrders.forEach { o ->
+            ordersArr.put(
+                org.json.JSONObject().apply {
+                    put("order_code", o.orderCode)
+                    put("package_id", o.packageId)
+                    put("package_name", o.packageName)
+                    put("package_type", o.packageType)
+                    put("coin_amount", o.coinAmount)
+                    put("duration_months", o.durationMonths)
+                    put("amount_idr", o.amountIdr)
+                    put("status", o.status)
+                    put("created_at", o.createdAt)
+                    put("processed_at", o.processedAt)
+                    put("qr_payload", o.qrPayload)
+                    put("qr_code_url", o.qrCodeUrl)
+                    put("bank_name", o.bankName)
+                    put("bank_account_no", o.bankAccountNo)
+                    put("bank_account_name", o.bankAccountName)
+                    put("admin_wa", o.adminWa)
+                }
+            )
+        }
+        return org.json.JSONObject().apply {
+            put("client", clientObj)
+            put("payment_info", payObj)
+            put("recent_orders", ordersArr)
+            put("server_time_jakarta", snapshot.serverTimeJakarta)
+            put("fetched_at_ms", snapshot.fetchedAtMs)
+        }.toString()
+    }
+
+    fun decodeStatusSnapshot(rawJson: String): CoinStatusSnapshot? {
+        if (rawJson.isBlank()) return null
+        return runCatching {
+            val root = org.json.JSONObject(rawJson)
+            val c = root.optJSONObject("client") ?: return@runCatching null
+            val client = CoinClientStatus(
+                noWa = c.optString("no_wa", ""),
+                customerName = c.optString("customer_name", ""),
+                coinFree = c.optInt("coin_free", 0),
+                coinReguler = c.optInt("coin_reguler", 0),
+                coinCadangan = c.optInt("coin_cadangan", 0),
+                totalCoins = c.optInt("total_coins", 0),
+                isUnlimited = c.optBoolean("is_unlimited", false),
+                unlimitedUntil = c.optString("unlimited_until", "").takeIf { it.isNotBlank() && it != "null" },
+                freeResetMonth = c.optString("free_reset_month", ""),
+                lowCoinWarning = c.optBoolean("low_coin_warning", false),
+                cadanganTerpakai = c.optInt("cadangan_terpakai", 0),
+                cadanganResetAt = c.optString("cadangan_reset_at", ""),
+                stopNextDay = c.optBoolean("stop_next_day", false),
+                isBlockedNextDay = c.optBoolean("is_blocked_next_day", false),
+                stopTriggeredDate = c.optString("stop_triggered_date", "").takeIf { it.isNotBlank() && it != "null" },
+                usedCoinAccumulator = c.optInt("used_coin_accumulator", 0),
+                serverPurchaseUnits = c.optInt("server_purchase_units", 0)
+            )
+            val p = root.optJSONObject("payment_info")
+            val pay = if (p != null) {
+                CoinPaymentInfo(
+                    adminWa = p.optString("admin_wa", "081234567890"),
+                    bankName = p.optString("bank_name", "BCA"),
+                    bankAccountNo = p.optString("bank_account_no", "1234567890"),
+                    bankAccountName = p.optString("bank_account_name", "PT Coin Server Nusantara"),
+                    qrCodeUrl = p.optString("qr_code_url", ""),
+                    defaultFreeCoins = p.optInt("default_free_coins", 300),
+                    defaultCadanganCoins = p.optInt("default_cadangan_coins", 100)
+                )
+            } else CoinPaymentInfo()
+            val arr = root.optJSONArray("recent_orders")
+            val orders = if (arr != null) {
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val code = o.optString("order_code").trim()
+                    if (code.isBlank()) return@mapNotNull null
+                    CoinOrderSummary(
+                        orderCode = code,
+                        packageId = o.optString("package_id", ""),
+                        packageName = o.optString("package_name", ""),
+                        packageType = o.optString("package_type", ""),
+                        coinAmount = o.optInt("coin_amount", 0),
+                        durationMonths = o.optInt("duration_months", 0),
+                        amountIdr = o.optLong("amount_idr", 0L),
+                        status = o.optString("status", "PENDING"),
+                        createdAt = o.optString("created_at", ""),
+                        processedAt = o.optString("processed_at", ""),
+                        qrPayload = o.optString("qr_payload", ""),
+                        qrCodeUrl = o.optString("qr_code_url", ""),
+                        bankName = o.optString("bank_name", ""),
+                        bankAccountNo = o.optString("bank_account_no", ""),
+                        bankAccountName = o.optString("bank_account_name", ""),
+                        adminWa = o.optString("admin_wa", "")
+                    )
+                }
+            } else emptyList()
+            CoinStatusSnapshot(
+                client = client,
+                paymentInfo = pay,
+                recentOrders = orders,
+                serverTimeJakarta = root.optString("server_time_jakarta", ""),
+                fetchedAtMs = root.optLong("fetched_at_ms", System.currentTimeMillis())
+            )
+        }.getOrNull()
+    }
+
+    fun encodePackages(packages: List<CoinPackage>): String {
+        val arr = org.json.JSONArray()
+        packages.forEach { p ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("packageType", p.packageType)
+                    put("coinAmount", p.coinAmount)
+                    put("durationMonths", p.durationMonths)
+                    put("priceIdr", p.priceIdr)
+                    put("description", p.description)
+                    put("sortOrder", p.sortOrder)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodePackages(rawJson: String): List<CoinPackage> {
+        if (rawJson.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(rawJson)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = obj.optString("id").trim()
+                if (id.isBlank()) return@mapNotNull null
+                CoinPackage(
+                    id = id,
+                    name = obj.optString("name", id),
+                    packageType = obj.optString("packageType", "COIN"),
+                    coinAmount = obj.optInt("coinAmount", 0),
+                    durationMonths = obj.optInt("durationMonths", 0),
+                    priceIdr = obj.optLong("priceIdr", 0L),
+                    description = obj.optString("description", ""),
+                    sortOrder = obj.optInt("sortOrder", i + 1)
+                )
+            }.sortedBy { it.sortOrder }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodePendingEvents(events: List<PendingCoinTransactionEvent>): String {
+        val arr = org.json.JSONArray()
+        events.forEach { e ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("refCode", e.refCode)
+                    put("phone08", e.phone08)
+                    put("actionType", e.actionType)
+                    put("createdAtMs", e.createdAtMs)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodePendingEvents(rawJson: String): List<PendingCoinTransactionEvent> {
+        if (rawJson.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(rawJson)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val ref = obj.optString("refCode").trim()
+                val phone = obj.optString("phone08").trim()
+                if (ref.isBlank() || phone.isBlank()) return@mapNotNull null
+                PendingCoinTransactionEvent(
+                    refCode = ref,
+                    phone08 = phone,
+                    actionType = obj.optString("actionType", "TRANSAKSI"),
+                    createdAtMs = obj.optLong("createdAtMs", 0L)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
 }
 
 val FALLBACK_COIN_PACKAGES = listOf(

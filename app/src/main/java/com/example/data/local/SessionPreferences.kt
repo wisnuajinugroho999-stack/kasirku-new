@@ -91,6 +91,13 @@ class SessionPreferences(private val context: Context) {
         val LOCAL_DAILY_TRX_COUNT = intPreferencesKey("local_daily_trx_count")
         val COIN_WA_PHONE = stringPreferencesKey("coin_wa_phone")
         val COIN_STATUS_CACHE_JSON = stringPreferencesKey("coin_status_cache_json")
+        val COIN_PACKAGES_SYNC_MS = longPreferencesKey("coin_packages_sync_ms")
+        val COIN_PACKAGES_CACHE_JSON = stringPreferencesKey("coin_packages_cache_json")
+        val PENDING_COIN_EVENTS_JSON = stringPreferencesKey("pending_coin_events_json")
+        val LAST_KNOWN_COIN_PHONE = stringPreferencesKey("last_known_coin_phone")
+        val LAST_KNOWN_COIN_TOTAL = intPreferencesKey("last_known_coin_total")
+        val LAST_KNOWN_COIN_UNLIMITED = booleanPreferencesKey("last_known_coin_unlimited")
+        val LAST_CELEBRATED_COIN_ORDER = stringPreferencesKey("last_celebrated_coin_order")
     }
 
     companion object {
@@ -99,9 +106,9 @@ class SessionPreferences(private val context: Context) {
 
     val sessionFlow: Flow<SessionState> = context.kasirDataStore.data.map { prefs ->
         val rawDbId = prefs[Keys.DATABASE_ID] ?: ""
-        val validDb = rawDbId.isNotBlank() && rawDbId != "LOCAL_OFFLINE_DB"
+        val legacyDemo = (prefs[Keys.IS_DEMO_MODE] ?: false) || rawDbId == "DEMO_MODE_DB"
+        val validDb = rawDbId.isNotBlank() && rawDbId != "LOCAL_OFFLINE_DB" && !legacyDemo
         val isLocalLimited = validDb && rawDbId == "LOCAL_LIMITED_DB"
-        val isDemo = validDb && !isLocalLimited && ((prefs[Keys.IS_DEMO_MODE] ?: false) || rawDbId == "DEMO_MODE_DB")
         SessionState(
             isDatabaseConnected = (prefs[Keys.IS_CONNECTED] ?: false) && validDb,
             connectionLabel = if (validDb) (prefs[Keys.CONNECTION_LABEL] ?: "") else "",
@@ -110,7 +117,6 @@ class SessionPreferences(private val context: Context) {
             databaseId = if (validDb) rawDbId else "",
             loggedInUserId = if (validDb) (prefs[Keys.LOGGED_IN_USER_ID] ?: "") else "",
             loggedInUserRole = if (validDb) (prefs[Keys.LOGGED_IN_USER_ROLE] ?: "") else "",
-            isDemoMode = isDemo,
             isLocalLimitedMode = isLocalLimited
         )
     }.distinctUntilChanged()
@@ -218,12 +224,17 @@ class SessionPreferences(private val context: Context) {
         prefs[Keys.COIN_STATUS_CACHE_JSON] ?: ""
     }.distinctUntilChanged()
 
+    val pendingCoinEventsCountFlow: Flow<Int> = context.kasirDataStore.data.map { prefs ->
+        com.example.domain.model.CoinCacheCodec
+            .decodePendingEvents(prefs[Keys.PENDING_COIN_EVENTS_JSON] ?: "")
+            .size
+    }.distinctUntilChanged()
+
     suspend fun saveDatabaseConnection(
         connectionLabel: String,
         supabaseUrl: String,
         storageBucket: String,
-        databaseId: String,
-        isDemoMode: Boolean = false
+        databaseId: String
     ) {
         context.kasirDataStore.edit { prefs ->
             prefs[Keys.IS_CONNECTED] = databaseId.isNotBlank()
@@ -231,7 +242,7 @@ class SessionPreferences(private val context: Context) {
             prefs[Keys.ACTIVE_SUPABASE_URL] = supabaseUrl
             prefs[Keys.STORAGE_BUCKET] = storageBucket
             prefs[Keys.DATABASE_ID] = databaseId
-            prefs[Keys.IS_DEMO_MODE] = isDemoMode
+            prefs[Keys.IS_DEMO_MODE] = false
         }
     }
 
@@ -782,7 +793,74 @@ class SessionPreferences(private val context: Context) {
             }
         }
     }
+
+    suspend fun getCoinStatusCacheJson(): String =
+        context.kasirDataStore.data.first()[Keys.COIN_STATUS_CACHE_JSON] ?: ""
+
+    suspend fun getCoinTopupBaseline(): CoinTopupBaseline {
+        val prefs = context.kasirDataStore.data.first()
+        return CoinTopupBaseline(
+            phone08 = prefs[Keys.LAST_KNOWN_COIN_PHONE] ?: "",
+            totalCoins = prefs[Keys.LAST_KNOWN_COIN_TOTAL] ?: -1,
+            isUnlimited = prefs[Keys.LAST_KNOWN_COIN_UNLIMITED] ?: false,
+            lastCelebratedOrderCode = prefs[Keys.LAST_CELEBRATED_COIN_ORDER] ?: ""
+        )
+    }
+
+    suspend fun saveCoinTopupBaseline(
+        phone08: String,
+        totalCoins: Int,
+        isUnlimited: Boolean,
+        celebratedOrderCode: String? = null
+    ) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.LAST_KNOWN_COIN_PHONE] = phone08.trim()
+            prefs[Keys.LAST_KNOWN_COIN_TOTAL] = totalCoins
+            prefs[Keys.LAST_KNOWN_COIN_UNLIMITED] = isUnlimited
+            if (!celebratedOrderCode.isNullOrBlank()) {
+                prefs[Keys.LAST_CELEBRATED_COIN_ORDER] = celebratedOrderCode.trim()
+            }
+        }
+    }
+
+    suspend fun getCoinPackagesCache(): Pair<Long, String> {
+        val prefs = context.kasirDataStore.data.first()
+        val ms = prefs[Keys.COIN_PACKAGES_SYNC_MS] ?: 0L
+        val json = prefs[Keys.COIN_PACKAGES_CACHE_JSON] ?: ""
+        return ms to json
+    }
+
+    suspend fun saveCoinPackagesCache(syncMs: Long, rawJson: String) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.COIN_PACKAGES_SYNC_MS] = syncMs
+            if (rawJson.isBlank()) {
+                prefs.remove(Keys.COIN_PACKAGES_CACHE_JSON)
+            } else {
+                prefs[Keys.COIN_PACKAGES_CACHE_JSON] = rawJson
+            }
+        }
+    }
+
+    suspend fun getPendingCoinEventsJson(): String =
+        context.kasirDataStore.data.first()[Keys.PENDING_COIN_EVENTS_JSON] ?: ""
+
+    suspend fun savePendingCoinEventsJson(rawJson: String) {
+        context.kasirDataStore.edit { prefs ->
+            if (rawJson.isBlank()) {
+                prefs.remove(Keys.PENDING_COIN_EVENTS_JSON)
+            } else {
+                prefs[Keys.PENDING_COIN_EVENTS_JSON] = rawJson
+            }
+        }
+    }
 }
+
+data class CoinTopupBaseline(
+    val phone08: String = "",
+    val totalCoins: Int = -1,
+    val isUnlimited: Boolean = false,
+    val lastCelebratedOrderCode: String = ""
+)
 
 data class StoreProfileBackup(
     val namaWarung: String = "",

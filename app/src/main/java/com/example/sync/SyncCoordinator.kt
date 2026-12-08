@@ -390,7 +390,13 @@ object SyncCoordinator {
             } while (hasQueuedFollowUpSync && lastResult.isSuccess)
 
             if (lastResult.isSuccess) {
-                recordSyncSuccess(appContext, sessionPrefs, totalSyncedChanges)
+                val (flushedCoins, _) = runCatching {
+                    ResilientCloudSyncLayer.flushPendingCoinEvents(
+                        sessionPrefs = sessionPrefs,
+                        coinClient = com.example.data.remote.CoinServerClient()
+                    )
+                }.getOrDefault(0 to null)
+                recordSyncSuccess(appContext, sessionPrefs, totalSyncedChanges + flushedCoins)
                 if (repo.hasRetryablePendingLocalChanges(_unavailableOptionalTables.value)) {
                     scheduleBackgroundSyncWorker(appContext, replace = false)
                     startContinuousRetryLoop(appContext)
@@ -398,7 +404,7 @@ object SyncCoordinator {
                     autoRetryJob?.cancel()
                     runCatching { WorkManager.getInstance(appContext).cancelUniqueWork(WORK_UNIQUE_NAME) }
                 }
-                Result.success(totalSyncedChanges)
+                Result.success(totalSyncedChanges + flushedCoins)
             } else {
                 lastResult
             }

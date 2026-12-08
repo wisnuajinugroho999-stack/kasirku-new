@@ -183,16 +183,28 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun demoModeProvidesFullUnrestrictedAccess() {
-        val products = (1..10).map { idx ->
-            Product("PRD-$idx", "10$idx", "Produk $idx", "Kategori $idx", 5000L, 10000L, 10, "pcs")
-        }
+    fun resilientCoinPackageSyncPaymentModeAndGoogleSitesEmbedWorkCorrectly() {
+        val now = 1_700_000_000_000L
+        assertTrue(com.example.sync.ResilientCloudSyncLayer.isPackageSyncStale(0L, now))
+        assertFalse(com.example.sync.ResilientCloudSyncLayer.isPackageSyncStale(now - 3_600_000L, now))
+        assertTrue(
+            com.example.sync.ResilientCloudSyncLayer.isPackageSyncStale(
+                now - com.example.domain.model.CoinCacheCodec.PACKAGE_SYNC_INTERVAL_MS - 1L,
+                now
+            )
+        )
 
-        assertNull(KasirRepository.validateDemoProductSave(products, null, "Kategori Baru"))
-        assertNull(KasirRepository.validateDemoBatchProducts(products, products))
-        assertEquals(10, KasirRepository.MAX_DEMO_TRANSACTIONS)
-        assertNull(KasirRepository.validateDemoNewTransaction(9))
-        org.junit.Assert.assertNotNull(KasirRepository.validateDemoNewTransaction(10))
+        // Buat Pesanan appears right next to Bayar Langsung
+        val modes = com.example.domain.model.PaymentOrderMode.entries
+        assertEquals(com.example.domain.model.PaymentOrderMode.BAYAR_LANGSUNG, modes[0])
+        assertEquals(com.example.domain.model.PaymentOrderMode.BUAT_PESANAN, modes[1])
+
+        // Google Sites embed snippet contains responsive iframe and target URL
+        val embedHtml = com.example.ui.components.buildGoogleSitesEmbedHtml(
+            com.example.data.local.SessionPreferences.DEFAULT_WEB_APP_URL
+        )
+        assertTrue(embedHtml.contains("<iframe"))
+        assertTrue(embedHtml.contains(com.example.data.local.SessionPreferences.DEFAULT_WEB_APP_URL))
     }
 
     @Test

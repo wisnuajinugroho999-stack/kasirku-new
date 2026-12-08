@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -33,14 +34,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.data.local.KasirDatabase
-import com.example.data.local.SessionPreferences
 import com.example.sync.SyncCoordinator
 import com.example.ui.components.BusyOverlayDialog
 import com.example.ui.screens.DatabaseModeSelectionScreen
@@ -52,10 +54,6 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.KasirKuTheme
 import com.example.ui.viewmodel.KasirViewModel
 import com.example.util.configureAppCheck
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 object KasirRoutes {
     const val ROUTE_SPLASH = "splash"
@@ -94,37 +92,6 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         SyncCoordinator.onAppBackground(applicationContext)
     }
-
-    override fun onDestroy() {
-        if (isFinishing && KasirApplication.isActiveProcessDemoSession) {
-            val appContext = applicationContext
-            KasirApplication.isActiveProcessDemoSession = false
-            CoroutineScope(Dispatchers.IO).launch {
-                runCatching {
-                    val prefs = SessionPreferences(appContext)
-                    val sess = prefs.sessionFlow.first()
-                    if (sess.isDemoMode) {
-                        val dao = KasirDatabase.getInstance(appContext).kasirDao()
-                        dao.clearSalesReturns()
-                        dao.clearPromoVouchers()
-                        dao.clearTransactions()
-                        dao.clearCashFlows()
-                        dao.clearTutupKasir()
-                        dao.clearStockMovements()
-                        dao.clearStockOpnames()
-                        dao.clearSuppliers()
-                        dao.clearProducts()
-                        dao.clearCustomers()
-                        dao.clearUsers()
-                        dao.clearProductDiscounts()
-                        dao.clearActivityLogs()
-                        prefs.disconnectDatabase()
-                    }
-                }
-            }
-        }
-        super.onDestroy()
-    }
 }
 
 @Composable
@@ -161,7 +128,23 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
         }
     }
 
-    // Auto-open Mode Selection landing page automatically whenever database is disconnected
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
+
+    DisposableEffect(lifecycleOwner, sessionState.isDatabaseConnected, coinState.isPhoneConfirmed) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME &&
+                sessionState.isDatabaseConnected &&
+                coinState.isPhoneConfirmed
+            ) {
+                viewModel.refreshCoinStatus(silent = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Ensure default internal phone storage is always active without auto-opening Setup
     LaunchedEffect(sessionState.isDatabaseConnected, sessionState.databaseId, currentRoute) {
         val dbDisconnected = !sessionState.isDatabaseConnected || sessionState.databaseId.isBlank()
         if (dbDisconnected &&
@@ -170,8 +153,15 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
             currentRoute != KasirRoutes.ROUTE_MODE_SELECT &&
             currentRoute != KasirRoutes.ROUTE_SETUP
         ) {
-            navController.navigate(KasirRoutes.ROUTE_MODE_SELECT) {
-                popUpTo(0) { inclusive = true }
+            viewModel.enterLocalLimitedDatabase { destination ->
+                val target = when (destination) {
+                    com.example.data.remote.StartupDestination.OWNER_MAIN -> KasirRoutes.ROUTE_OWNER_MAIN
+                    com.example.data.remote.StartupDestination.KASIR_MAIN -> KasirRoutes.ROUTE_KASIR_MAIN
+                    else -> KasirRoutes.ROUTE_LOGIN
+                }
+                navController.navigate(target) {
+                    popUpTo(0) { inclusive = true }
+                }
             }
         }
     }
@@ -296,11 +286,6 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                         navController.navigate(KasirRoutes.ROUTE_SETUP) {
                             popUpTo(KasirRoutes.ROUTE_LOGIN) { inclusive = true }
                         }
-                    },
-                    onExitDemoToSetup = {
-                        navController.navigate(KasirRoutes.ROUTE_MODE_SELECT) {
-                            popUpTo(0) { inclusive = true }
-                        }
                     }
                 )
             }
@@ -309,17 +294,7 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                 OwnerMainScreen(
                     viewModel = viewModel,
                     onLogout = {
-                        val target = if (sessionState.isDemoMode) {
-                            KasirRoutes.ROUTE_MODE_SELECT
-                        } else {
-                            KasirRoutes.ROUTE_LOGIN
-                        }
-                        navController.navigate(target) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    },
-                    onExitDemoToSetup = {
-                        navController.navigate(KasirRoutes.ROUTE_MODE_SELECT) {
+                        navController.navigate(KasirRoutes.ROUTE_LOGIN) {
                             popUpTo(0) { inclusive = true }
                         }
                     }
@@ -330,17 +305,7 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                 KasirMainScreen(
                     viewModel = viewModel,
                     onLogout = {
-                        val target = if (sessionState.isDemoMode) {
-                            KasirRoutes.ROUTE_MODE_SELECT
-                        } else {
-                            KasirRoutes.ROUTE_LOGIN
-                        }
-                        navController.navigate(target) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    },
-                    onExitDemoToSetup = {
-                        navController.navigate(KasirRoutes.ROUTE_MODE_SELECT) {
+                        navController.navigate(KasirRoutes.ROUTE_LOGIN) {
                             popUpTo(0) { inclusive = true }
                         }
                     }

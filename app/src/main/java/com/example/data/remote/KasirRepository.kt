@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import com.example.BuildConfig
-import com.example.KasirApplication
 import com.example.data.local.ActivityLogEntity
 import com.example.data.local.CashFlowEntity
 import com.example.data.local.CustomerEntity
@@ -27,7 +26,6 @@ import com.example.domain.model.ActivityLog
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.Customer
-import com.example.domain.model.DemoAccountProfile
 import com.example.domain.model.LoyaltyConfig
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
@@ -79,7 +77,7 @@ data class OpnameDraftEntry(
 
 /**
  * Unified offline-first repository backed by Room (local SQLite),
- * Supabase PostgreSQL + Storage (cloud sync), Local Limited (20 trx/day), and Ephemeral Demo Mode.
+ * Supabase PostgreSQL + Storage (cloud sync), and Local Limited (20 trx/day).
  */
 class KasirRepository(
     private val context: Context,
@@ -90,75 +88,13 @@ class KasirRepository(
     companion object {
         private val syncMutex = Mutex()
 
-        const val DEMO_DB_ID = "DEMO_MODE_DB"
         const val LOCAL_LIMITED_DB_ID = "LOCAL_LIMITED_DB"
-        const val DEMO_OWNER_ID = "USR-OWNER"
-        const val DEMO_KASIR_ID = "USR-KASIR-DEMO"
-        const val MAX_DEMO_PRODUCTS = Int.MAX_VALUE
-        const val MAX_DEMO_CATEGORIES = Int.MAX_VALUE
-        const val MAX_DEMO_TRANSACTIONS = 10
         const val MAX_LOCAL_DAILY_TRANSACTIONS = 20
-
-        val DEMO_ACCOUNTS = listOf(
-            DemoAccountProfile(
-                id = DEMO_OWNER_ID,
-                role = "Owner",
-                displayName = "Owner Demo",
-                subtitle = "Pemilik Usaha & Manajemen Penuh",
-                username = "owner",
-                accessBadge = "Akses Penuh",
-                highlights = listOf(
-                    "Dashboard omzet, profit & grafik arus kas",
-                    "Manajemen produk, gudang, diskon & AI",
-                    "Riwayat penjualan, laporan Excel/PDF & loyalitas",
-                    "Kelola karyawan, layanan & seluruh pengaturan"
-                )
-            ),
-            DemoAccountProfile(
-                id = DEMO_KASIR_ID,
-                role = "Karyawan",
-                displayName = "Karyawan Demo",
-                subtitle = "Kasir POS & Operasional Harian",
-                username = "karyawan",
-                accessBadge = "Operasional POS",
-                highlights = listOf(
-                    "Transaksi POS cepat + scan barcode/QR",
-                    "Bayar terpisah (1 struk) & gabung pesanan",
-                    "Data pelanggan, retur penjualan & tutup kasir",
-                    "Cetak struk thermal & kirim nota WhatsApp"
-                )
-            )
-        )
 
         fun countDistinctCategories(products: List<Product>): Int =
             products.map { it.kategori.trim().ifBlank { "Umum" }.lowercase() }.toSet().size
 
-        fun validateDemoProductSave(
-            @Suppress("UNUSED_PARAMETER") existingProducts: List<Product>,
-            @Suppress("UNUSED_PARAMETER") editingProductId: String?,
-            @Suppress("UNUSED_PARAMETER") category: String
-        ): String? = null // Mode Demo memiliki akses penuh untuk produk; data terhapus saat keluar aplikasi
-
-        fun validateDemoBatchProducts(
-            @Suppress("UNUSED_PARAMETER") existingProducts: List<Product>,
-            @Suppress("UNUSED_PARAMETER") incomingProducts: List<Product>
-        ): String? = null
-
-        fun validateDemoNewTransaction(existingTransactionsCount: Int): String? {
-            return if (existingTransactionsCount >= MAX_DEMO_TRANSACTIONS) {
-                "Mode Demo dibatasi maksimal $MAX_DEMO_TRANSACTIONS transaksi. Hubungkan database Supabase untuk transaksi tanpa batas."
-            } else {
-                null
-            }
-        }
-
-        fun validateLocalDailyQuota(todayCount: Int): String? {
-            return if (todayCount >= MAX_LOCAL_DAILY_TRANSACTIONS) {
-                "Kuota Database Lokal hari ini ($MAX_LOCAL_DAILY_TRANSACTIONS transaksi/hari) sudah habis. Gunakan Database Cloud Supabase untuk transaksi tanpa batas."
-            } else {
-                null
-            }
-        }
+        fun validateLocalDailyQuota(todayCount: Int): String? = null
 
         fun computeWarehouseSummary(
             products: List<Product>,
@@ -269,15 +205,17 @@ class KasirRepository(
                 throw IllegalArgumentException("Kode berawalan 'sbp_' adalah Access Token. Gunakan tombol 'Konfig & Hubungkan 1 Klik' untuk mengubahnya menjadi Anon Key.")
             }
 
+            val wasCloud = sessionPrefs.sessionFlow.first().isCloudDatabase
             sessionPrefs.saveSupabaseConfig(cleanUrl, cleanKey)
             sessionPrefs.saveDatabaseConnection(
                 connectionLabel = "supabase@kasirku.app",
                 supabaseUrl = cleanUrl,
                 storageBucket = SupabaseSyncClient.STORAGE_BUCKET_IMAGES,
-                databaseId = SupabaseSyncClient.buildDatabaseTag(cleanUrl),
-                isDemoMode = false
+                databaseId = SupabaseSyncClient.buildDatabaseTag(cleanUrl)
             )
-            KasirApplication.isActiveProcessDemoSession = false
+            if (!wasCloud) {
+                dao.markAllLocalBusinessDataPendingSync()
+            }
             ensureLocalOwnerUserIfEmpty("supabase@kasirku.app")
             cleanUrl to cleanKey
         }
@@ -327,15 +265,17 @@ class KasirRepository(
             onProgress("Menguji koneksi & verifikasi database Supabase...")
             SupabaseSyncClient.testConnection(cleanUrl, cleanKey)
 
+            val wasCloud = sessionPrefs.sessionFlow.first().isCloudDatabase
             sessionPrefs.saveSupabaseConfig(cleanUrl, cleanKey)
             sessionPrefs.saveDatabaseConnection(
                 connectionLabel = resolvedLabel,
                 supabaseUrl = cleanUrl,
                 storageBucket = SupabaseSyncClient.STORAGE_BUCKET_IMAGES,
-                databaseId = SupabaseSyncClient.buildDatabaseTag(cleanUrl),
-                isDemoMode = false
+                databaseId = SupabaseSyncClient.buildDatabaseTag(cleanUrl)
             )
-            KasirApplication.isActiveProcessDemoSession = false
+            if (!wasCloud) {
+                dao.markAllLocalBusinessDataPendingSync()
+            }
             ensureLocalOwnerUserIfEmpty(resolvedLabel)
 
             onProgress("Menyinkronkan data Supabase dengan database lokal...")
@@ -467,7 +407,7 @@ class KasirRepository(
         syncMutex.withLock {
             runCatching {
                 val session = sessionPrefs.sessionFlow.first()
-                if (session.isDemoMode || session.databaseId == DEMO_DB_ID || session.isLocalLimitedMode || session.databaseId == LOCAL_LIMITED_DB_ID) {
+                if (session.isLocalLimitedMode || session.databaseId == LOCAL_LIMITED_DB_ID) {
                     return@runCatching SyncBridgeResult(0)
                 }
                 if (!session.isDatabaseConnected || session.databaseId.isBlank()) {
@@ -570,9 +510,8 @@ class KasirRepository(
 
     suspend fun upsertUser(user: UserAccount): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val session = sessionPrefs.sessionFlow.first()
             val isCloud = isCloudSyncEnabled()
-            if (user.isOwner && !session.isDemoMode && session.databaseId != DEMO_DB_ID) {
+            if (user.isOwner) {
                 sessionPrefs.saveOwnerProfileBackup(user.nama, user.fotoUrl)
             }
             dao.upsertUser(UserEntity.fromDomain(user, pendingSync = isCloud))
@@ -733,23 +672,7 @@ class KasirRepository(
         creditUsed: Long = transaction.parseCreditUsed()
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val session = sessionPrefs.sessionFlow.first()
             val existingTx = dao.getTransactionById(transaction.idTransaksi)
-            val isLocalLimited = session.isLocalLimitedMode || session.databaseId == LOCAL_LIMITED_DB_ID
-            val todayStr = Formatters.todayDate()
-            if (session.isDemoMode || session.databaseId == DEMO_DB_ID) {
-                if (existingTx == null) {
-                    val count = dao.getTransactionsOnce().size
-                    validateDemoNewTransaction(count)?.let { errMsg ->
-                        throw IllegalStateException(errMsg)
-                    }
-                }
-            } else if (isLocalLimited && existingTx == null) {
-                val todayCount = sessionPrefs.getLocalDailyTransactionCount(todayStr)
-                validateLocalDailyQuota(todayCount)?.let { errMsg ->
-                    throw IllegalStateException(errMsg)
-                }
-            }
             val isCloud = isCloudSyncEnabled()
             val resolvedCustomer = if (existingTx == null) {
                 resolveOrUpsertCustomerFromTransaction(
@@ -774,9 +697,6 @@ class KasirRepository(
             val itemEntities = items.map { TransactionItemEntity.fromCartItem(txWithCustomer.idTransaksi, it) }
 
             dao.saveTransactionWithItems(txEntity, itemEntities)
-            if (isLocalLimited && existingTx == null) {
-                sessionPrefs.incrementLocalDailyTransactionCount(todayStr)
-            }
 
             val cleanCode = appliedVoucherCode.ifBlank { txWithCustomer.parseVoucherCode() }.trim().uppercase()
             if (existingTx == null && cleanCode.isNotBlank()) {
@@ -1055,18 +975,9 @@ class KasirRepository(
     suspend fun updateTransactionsBatch(updated: List<TransactionRecord>): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val session = sessionPrefs.sessionFlow.first()
-                val isLocalLimited = session.isLocalLimitedMode || session.databaseId == LOCAL_LIMITED_DB_ID
-                val todayStr = Formatters.todayDate()
                 val isCloud = isCloudSyncEnabled()
                 updated.forEach { tx ->
                     val previous = dao.getTransactionById(tx.idTransaksi)
-                    if (isLocalLimited && previous == null) {
-                        val todayCount = sessionPrefs.getLocalDailyTransactionCount(todayStr)
-                        validateLocalDailyQuota(todayCount)?.let { errMsg ->
-                            throw IllegalStateException(errMsg)
-                        }
-                    }
                     val customerId = tx.customerId ?: previous?.customerId
                     val wasDebt = previous?.status.equals("Hutang", ignoreCase = true)
                     val isNowPaid = tx.status.equals("Selesai", ignoreCase = true) ||
@@ -1088,9 +999,6 @@ class KasirRepository(
                         TransactionItemEntity.fromCartItem(resolvedTx.idTransaksi, it)
                     }
                     dao.saveTransactionWithItems(txEntity, items)
-                    if (isLocalLimited && previous == null) {
-                        sessionPrefs.incrementLocalDailyTransactionCount(todayStr)
-                    }
                 }
                 triggerAutomaticSyncIfCloudEnabled()
             }
@@ -1126,16 +1034,13 @@ class KasirRepository(
 
     suspend fun saveStoreSettings(settings: StoreSettings): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val session = sessionPrefs.sessionFlow.first()
             val isCloud = isCloudSyncEnabled()
-            if (!session.isDemoMode && session.databaseId != DEMO_DB_ID) {
-                sessionPrefs.saveStoreProfileBackup(
-                    settings.namaWarung,
-                    settings.alamat,
-                    settings.noTelepon,
-                    settings.catatanStruk
-                )
-            }
+            sessionPrefs.saveStoreProfileBackup(
+                settings.namaWarung,
+                settings.alamat,
+                settings.noTelepon,
+                settings.catatanStruk
+            )
             dao.upsertStoreSettings(StoreSettingsEntity.fromDomain(settings, pendingSync = isCloud))
             sessionPrefs.savePrinterDevice(settings.printerAddress, settings.printerName)
             sessionPrefs.saveShowLogo(settings.tampilLogo)
@@ -1682,15 +1587,7 @@ class KasirRepository(
     suspend fun resolveStartupDestination(): StartupDestination = withContext(Dispatchers.IO) {
         val session = sessionPrefs.sessionFlow.first()
         if (!session.isDatabaseConnected || session.databaseId.isBlank()) {
-            return@withContext StartupDestination.MODE_SELECT
-        }
-        val isDemo = session.isDemoMode || session.databaseId == DEMO_DB_ID
-        // Ephemeral Demo lifecycle: wipe local demo database automatically on fresh cold start after exit
-        if (isDemo && !KasirApplication.isActiveProcessDemoSession) {
-            clearAllLocalTables()
-            clearAllPendingDeletionFlags()
-            sessionPrefs.disconnectDatabase()
-            return@withContext StartupDestination.MODE_SELECT
+            return@withContext startLocalLimitedDatabase().getOrDefault(StartupDestination.OWNER_MAIN)
         }
 
         val userId = session.loggedInUserId
@@ -1698,10 +1595,7 @@ class KasirRepository(
             return@withContext StartupDestination.LOGIN
         }
         var users = dao.getUsersOnce()
-        if (users.isEmpty() && isDemo) {
-            seedDemoDataInternal()
-            users = dao.getUsersOnce()
-        } else if (users.isEmpty() && (session.isLocalLimitedMode || session.databaseId == LOCAL_LIMITED_DB_ID)) {
+        if (users.isEmpty() && (session.isLocalLimitedMode || session.databaseId == LOCAL_LIMITED_DB_ID)) {
             ensureLocalOwnerUserIfEmpty("lokal@kasirku.app")
             users = dao.getUsersOnce()
         }
@@ -1729,20 +1623,13 @@ class KasirRepository(
 
     suspend fun startLocalLimitedDatabase(): Result<StartupDestination> = withContext(Dispatchers.IO) {
         runCatching {
-            val current = sessionPrefs.sessionFlow.first()
-            if (current.isDemoMode || current.databaseId == DEMO_DB_ID || KasirApplication.isActiveProcessDemoSession) {
-                KasirApplication.isActiveProcessDemoSession = false
-                clearAllLocalTables()
-                clearAllPendingDeletionFlags()
-            }
             sessionPrefs.saveDatabaseConnection(
-                connectionLabel = "Database Lokal (Maks 20 Trx/Hari)",
+                connectionLabel = "Kasir KU",
                 supabaseUrl = "",
                 storageBucket = "",
-                databaseId = LOCAL_LIMITED_DB_ID,
-                isDemoMode = false
+                databaseId = LOCAL_LIMITED_DB_ID
             )
-            ensureLocalOwnerUserIfEmpty("lokal@kasirku.app")
+            ensureLocalOwnerUserIfEmpty("kasirku@app.local")
             val ownerUser = dao.getUsersOnce().firstOrNull {
                 it.id == "USR-OWNER" || it.role.equals("Owner", ignoreCase = true)
             }
@@ -1759,95 +1646,16 @@ class KasirRepository(
         }
     }
 
-    suspend fun startDemoDatabase(
-        autoLoginRole: String? = null,
-        freshSession: Boolean = false
-    ): Result<StartupDestination> = withContext(Dispatchers.IO) {
-        runCatching {
-            val current = sessionPrefs.sessionFlow.first()
-            val alreadyInDemo = current.isDatabaseConnected &&
-                (current.isDemoMode || current.databaseId == DEMO_DB_ID) &&
-                KasirApplication.isActiveProcessDemoSession
-
-            if (freshSession || !alreadyInDemo) {
-                resetDemoInternal()
-                sessionPrefs.saveDatabaseConnection(
-                    connectionLabel = "demo@kasirku.local",
-                    supabaseUrl = "DEMO_ROOT",
-                    storageBucket = "",
-                    databaseId = DEMO_DB_ID,
-                    isDemoMode = true
-                )
-                KasirApplication.isActiveProcessDemoSession = true
-            }
-
-            when {
-                autoLoginRole.equals("Owner", ignoreCase = true) -> {
-                    sessionPrefs.setLoggedInUserId(DEMO_OWNER_ID, "Owner")
-                    StartupDestination.OWNER_MAIN
-                }
-                autoLoginRole.equals("Karyawan", ignoreCase = true) ||
-                    autoLoginRole.equals("Kasir", ignoreCase = true) -> {
-                    sessionPrefs.setLoggedInUserId(DEMO_KASIR_ID, "Karyawan")
-                    StartupDestination.KASIR_MAIN
-                }
-                else -> {
-                    sessionPrefs.clearUserSession()
-                    StartupDestination.LOGIN
-                }
-            }
-        }
-    }
-
-    suspend fun resetDemoData(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val currentSession = sessionPrefs.sessionFlow.first()
-            resetDemoInternal()
-            sessionPrefs.saveDatabaseConnection(
-                connectionLabel = "demo@kasirku.local",
-                supabaseUrl = "DEMO_ROOT",
-                storageBucket = "",
-                databaseId = DEMO_DB_ID,
-                isDemoMode = true
-            )
-            KasirApplication.isActiveProcessDemoSession = true
-            if (currentSession.loggedInUserId.isNotBlank()) {
-                val keepAsOwner = currentSession.loggedInUserRole.equals("Owner", ignoreCase = true) ||
-                    currentSession.loggedInUserId == DEMO_OWNER_ID
-                if (keepAsOwner) {
-                    sessionPrefs.setLoggedInUserId(DEMO_OWNER_ID, "Owner")
-                } else {
-                    sessionPrefs.setLoggedInUserId(DEMO_KASIR_ID, "Karyawan")
-                }
-            } else {
-                sessionPrefs.clearUserSession()
-            }
-        }
-    }
-
-    suspend fun exitDemoMode(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            KasirApplication.isActiveProcessDemoSession = false
-            clearAllLocalTables()
-            clearAllPendingDeletionFlags()
-            sessionPrefs.disconnectDatabase()
-        }
-    }
-
     suspend fun disconnectDatabase(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val session = sessionPrefs.sessionFlow.first()
-            if (!session.isDemoMode && session.databaseId != DEMO_DB_ID) {
-                dao.getUsersOnce().firstOrNull {
-                    it.id == "USR-OWNER" || it.role.equals("Owner", ignoreCase = true)
-                }?.let { owner ->
-                    sessionPrefs.saveOwnerProfileBackup(owner.nama, owner.fotoUrl)
-                }
-                dao.getStoreSettingsOnce()?.let { st ->
-                    sessionPrefs.saveStoreProfileBackup(st.namaWarung, st.alamat, st.noTelepon, st.catatanStruk)
-                }
+            dao.getUsersOnce().firstOrNull {
+                it.id == "USR-OWNER" || it.role.equals("Owner", ignoreCase = true)
+            }?.let { owner ->
+                sessionPrefs.saveOwnerProfileBackup(owner.nama, owner.fotoUrl)
             }
-            KasirApplication.isActiveProcessDemoSession = false
+            dao.getStoreSettingsOnce()?.let { st ->
+                sessionPrefs.saveStoreProfileBackup(st.namaWarung, st.alamat, st.noTelepon, st.catatanStruk)
+            }
             clearAllLocalTables()
             clearAllPendingDeletionFlags()
             sessionPrefs.disconnectDatabase()
@@ -1867,12 +1675,6 @@ class KasirRepository(
         sessionPrefs.setPendingResetSaldo(false)
     }
 
-    private suspend fun resetDemoInternal() {
-        clearAllLocalTables()
-        clearAllPendingDeletionFlags()
-        seedDemoDataInternal()
-    }
-
     private suspend fun clearAllLocalTables() {
         dao.clearSalesReturns()
         dao.clearPromoVouchers()
@@ -1887,82 +1689,5 @@ class KasirRepository(
         dao.clearProducts()
         dao.clearCustomers()
         dao.clearUsers()
-    }
-
-    private suspend fun seedDemoDataInternal() {
-        dao.insertUsers(
-            listOf(
-                UserEntity(
-                    id = DEMO_OWNER_ID,
-                    nama = "Owner Demo",
-                    username = "owner",
-                    password = "owner123",
-                    role = "Owner",
-                    email = "demo@kasirku.local",
-                    fotoUrl = "",
-                    pendingSync = false
-                ),
-                UserEntity(
-                    id = DEMO_KASIR_ID,
-                    nama = "Karyawan Demo",
-                    username = "karyawan",
-                    password = "karyawan123",
-                    role = "Karyawan",
-                    email = "demo@kasirku.local",
-                    fotoUrl = "",
-                    pendingSync = false
-                )
-            )
-        )
-        dao.upsertStoreSettings(
-            StoreSettingsEntity(
-                id = 1,
-                namaWarung = "Toko Demo Kasir KU",
-                alamat = "Jl. Contoh Demo No. 1",
-                noTelepon = "081234567890",
-                catatanStruk = "Struk Mode Demo - Terima kasih!",
-                logoUrl = "",
-                printerModul = "v1",
-                printerTipe = "Bluetooth",
-                kertasUkuran = "58mm",
-                tampilAlamat = true,
-                tampilTelp = true,
-                pendingSync = false
-            )
-        )
-        dao.insertPromoVouchers(
-            listOf(
-                PromoVoucherEntity(
-                    id = "VCR-DEMO-1",
-                    code = "HEMAT10",
-                    name = "Diskon Hemat 10%",
-                    discountType = PromoVoucher.TYPE_PERCENT,
-                    discountValue = 10L,
-                    minPurchase = 30_000L,
-                    maxDiscount = 20_000L,
-                    quota = 100,
-                    usedCount = 0,
-                    expiryDate = "",
-                    minTier = "REGULER",
-                    active = true,
-                    pendingSync = false
-                ),
-                PromoVoucherEntity(
-                    id = "VCR-DEMO-2",
-                    code = "VIP5000",
-                    name = "Potongan Member Silver+",
-                    discountType = PromoVoucher.TYPE_NOMINAL,
-                    discountValue = 5_000L,
-                    minPurchase = 50_000L,
-                    maxDiscount = 0L,
-                    quota = 50,
-                    usedCount = 0,
-                    expiryDate = "",
-                    minTier = "SILVER",
-                    active = true,
-                    pendingSync = false
-                )
-            )
-        )
     }
 }

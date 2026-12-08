@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -43,7 +44,6 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Usb
@@ -89,11 +89,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.CartItem
 import com.example.domain.model.TransactionRecord
+import com.example.ui.components.GoogleSitesEmbedGuideDialog
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.ProductThumbnail
 import com.example.ui.components.ReceiptPreviewDialog
 import com.example.ui.components.ResetSaldoDialog
 import com.example.ui.components.UserAvatar
+import com.example.ui.components.buildGoogleSitesEmbedHtml
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.InfoTeal
 import com.example.ui.theme.InfoTealContainer
@@ -114,23 +116,17 @@ import com.example.util.PrinterDeviceInfo
 @Composable
 fun SettingsScreen(
     viewModel: KasirViewModel,
-    onLogout: () -> Unit,
-    onExitDemoToSetup: () -> Unit = {}
+    onLogout: () -> Unit
 ) {
     val context = LocalContext.current
-    val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
-    val savedSupabaseUrl by viewModel.supabaseUrl.collectAsStateWithLifecycle()
-    val savedSupabaseKey by viewModel.supabaseAnonKey.collectAsStateWithLifecycle()
     val savedWebAppUrl by viewModel.webAppUrl.collectAsStateWithLifecycle()
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
-    var showResetDemoDialog by remember { mutableStateOf(false) }
+    var showGoogleSitesGuideDialog by remember { mutableStateOf(false) }
     var showResetSaldoDialog by remember { mutableStateOf(false) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCropTarget by remember { mutableStateOf("") } // "owner" or "logo"
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
-    val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
-    val localDailyUsed by viewModel.localDailyTransactionCount.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
     var webUrlDraft by remember(savedWebAppUrl) { mutableStateOf(savedWebAppUrl) }
 
@@ -646,139 +642,6 @@ fun SettingsScreen(
             }
         }
 
-        if (session.isCloudDatabase) {
-            item {
-                SettingsCard(title = "Penjaga Supabase Aktif (Anti-Pause)", icon = Icons.Default.CloudUpload) {
-                    val lastPingLabel = remember(keepAliveStatus.lastPingMs) {
-                        if (keepAliveStatus.lastPingMs <= 0L) {
-                            "Belum ada ping tercatat"
-                        } else {
-                            java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale("id", "ID"))
-                                .format(java.util.Date(keepAliveStatus.lastPingMs))
-                        }
-                    }
-                    Surface(
-                        color = when (keepAliveStatus.lastSuccess) {
-                            true -> com.example.ui.theme.SuccessGreenContainer
-                            false -> com.example.ui.theme.DangerRedContainer
-                            null -> PrimaryBlueContainer.copy(alpha = 0.55f)
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Jadwal Otomatis: Setiap 24 Jam (WorkManager)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = PrimaryBlue
-                            )
-                            Text(
-                                text = "Ping terakhir: $lastPingLabel",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateTextPrimary
-                            )
-                            if (keepAliveStatus.lastMessage.isNotBlank()) {
-                                Text(
-                                    text = "Hasil: ${keepAliveStatus.lastMessage}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = when (keepAliveStatus.lastSuccess) {
-                                        true -> SuccessGreen
-                                        false -> DangerRed
-                                        null -> SlateTextSecondary
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = "Menjaga proyek Supabase Anda tetap aktif setiap hari agar tidak di-pause otomatis oleh server.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateTextSecondary
-                    )
-                    Button(
-                        onClick = { viewModel.pingSupabaseNow() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_test_keep_alive_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Tes Ping Sekarang", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
-        if (session.isCloudDatabase && savedSupabaseKey.isNotBlank()) {
-            item {
-                val activeUrl = session.supabaseUrl.ifBlank { savedSupabaseUrl }
-                SettingsCard(title = "Kode Koneksi Karyawan (Supabase)", icon = Icons.Default.CloudUpload) {
-                    Text(
-                        text = "Bagikan URL Supabase dan Anon Key berikut ke perangkat Karyawan baru agar langsung terhubung ke database toko ini.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateTextSecondary
-                    )
-                    SupabaseKasirShareBox(
-                        supabaseUrl = activeUrl,
-                        anonKey = savedSupabaseKey,
-                        onCopyText = { label, value ->
-                            clipboardManager.setText(AnnotatedString(value))
-                            viewModel.emitMessage("$label berhasil disalin ke clipboard!")
-                        }
-                    )
-                }
-            }
-        }
-
-        if (session.isLocalLimitedMode) {
-            item {
-                SettingsCard(title = "Database Lokal (Terbatas 20 Trx/Hari)", icon = Icons.Default.PhoneAndroid) {
-                    Surface(
-                        color = InfoTealContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Kuota Transaksi Hari Ini: $localDailyUsed / ${KasirRepository.MAX_LOCAL_DAILY_TRANSACTIONS}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = InfoTeal
-                            )
-                            Text(
-                                text = "Data tersimpan aman secara lokal di perangkat tanpa internet. Beralih ke Cloud Supabase kapan saja untuk transaksi tanpa batas dan sinkronisasi multi-perangkat.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateTextPrimary
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = { viewModel.disconnectDatabase() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_switch_to_cloud_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                    ) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Beralih ke Cloud Supabase", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
         // 4B-2. Reset Saldo Toko (Pindahan dari Dashboard, khusus Owner)
         item {
             SettingsCard(title = "Reset Saldo Toko", icon = Icons.Default.Warning) {
@@ -821,46 +684,13 @@ fun SettingsScreen(
             }
         }
 
-        if (session.isDemoMode) {
-            item {
-                SettingsCard(title = "Mode Demo (Data Tidak Disimpan)", icon = Icons.Default.Science) {
-                    Text(
-                        text = "Anda sedang menggunakan Mode Demo sementara. Seluruh data produk, transaksi, dan pengaturan tidak disimpan permanen dan otomatis terhapus saat keluar aplikasi atau logout.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateTextSecondary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { showResetDemoDialog = true },
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("settings_reset_demo_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.5.dp, DangerRed),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRed)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Reset Demo")
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.exitDemoToSetup(onExitDemoToSetup) },
-                            modifier = Modifier.weight(1f).height(48.dp).testTag("settings_exit_demo_button"),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Keluar Mode Demo")
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4D. Versi Web Kasir KU
+        // 4D. Versi Web Kasir KU & Kode Semat HTML Google Sites
         item {
-            SettingsCard(title = "Versi Web Kasir KU (Browser)", icon = Icons.Default.Language) {
+            val activeWebUrl = webUrlDraft.trim().ifBlank { savedWebAppUrl }
+            val googleSitesEmbedHtml = remember(activeWebUrl) { buildGoogleSitesEmbedHtml(activeWebUrl) }
+            SettingsCard(title = "Versi Web & Embed Google Sites", icon = Icons.Default.Language) {
                 Text(
-                    text = "Aplikasi ini dilengkapi versi web standalone (/web/index.html) yang terhubung ke database Supabase Anda. Host file tersebut secara gratis (Vercel / Netlify / GitHub Pages / Cloudflare Pages) lalu simpan URL-nya di bawah untuk akses instan dari browser HP/PC.",
+                    text = "Aplikasi ini dilengkapi versi web standalone (/web/index.html) yang dapat dibuka langsung di browser atau disematkan penuh ke halaman Google Sites Anda.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateTextSecondary
                 )
@@ -897,12 +727,10 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Buka Versi Web", fontWeight = FontWeight.SemiBold)
+                        Text("Buka Web", fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
-                        onClick = {
-                            viewModel.saveWebAppUrl(webUrlDraft)
-                        },
+                        onClick = { viewModel.saveWebAppUrl(webUrlDraft) },
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("settings_save_web_button"),
@@ -921,6 +749,66 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Salin Link", modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                HorizontalDivider(color = SlateBorder)
+
+                Text(
+                    text = "Kode HTML Semat untuk Google Sites",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = PrimaryBlue
+                )
+                Surface(
+                    color = SlateBackground,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, SlateBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_google_sites_html_preview")
+                ) {
+                    Text(
+                        text = googleSitesEmbedHtml,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = SlateTextPrimary,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(googleSitesEmbedHtml))
+                            viewModel.emitMessage("Kode HTML Google Sites disalin!")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_copy_google_sites_html_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Salin Kode HTML", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { showGoogleSitesGuideDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_google_sites_guide_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, PrimaryBlue)
+                    ) {
+                        Icon(Icons.Default.MenuBook, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Panduan Lengkap", color = PrimaryBlue, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -962,24 +850,16 @@ fun SettingsScreen(
         )
     }
 
-    if (showResetDemoDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDemoDialog = false },
-            icon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = DangerRed) },
-            title = { Text("Reset Mode Demo?") },
-            text = { Text("Semua produk, kategori, transaksi, pelanggan, dan kas demo akan dikembalikan ke 0.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showResetDemoDialog = false
-                        viewModel.resetDemo()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-                ) { Text("Reset Demo") }
+    if (showGoogleSitesGuideDialog) {
+        val activeWebUrl = webUrlDraft.trim().ifBlank { savedWebAppUrl }
+        val embedHtml = buildGoogleSitesEmbedHtml(activeWebUrl)
+        GoogleSitesEmbedGuideDialog(
+            embedHtml = embedHtml,
+            onCopyHtml = {
+                clipboardManager.setText(AnnotatedString(embedHtml))
+                viewModel.emitMessage("Kode HTML Google Sites disalin ke clipboard!")
             },
-            dismissButton = {
-                TextButton(onClick = { showResetDemoDialog = false }) { Text("Batal") }
-            }
+            onDismiss = { showGoogleSitesGuideDialog = false }
         )
     }
 
