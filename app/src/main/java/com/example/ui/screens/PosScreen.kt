@@ -116,11 +116,13 @@ fun PosScreen(
     val discounts by viewModel.productDiscounts.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val scannerSettings by viewModel.scannerSettings.collectAsStateWithLifecycle()
+    val customItemsHistory by viewModel.customItemsHistory.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Semua") }
     var isGridMode by remember { mutableStateOf(true) }
+    var isCustomMode by remember { mutableStateOf(false) }
     var showScannerDialog by remember { mutableStateOf(false) }
     var showSplitItemDialog by remember { mutableStateOf(false) }
     var showCustomProductDialog by remember { mutableStateOf(false) }
@@ -231,59 +233,96 @@ fun PosScreen(
                     }
                 }
 
-                // Category filter chips + Produk Custom button
+                // POS Mode Switcher: Mode POS (Katalog) vs Mode Custom (Input Manual + Autocomplete)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
+                    FilterChip(
+                        selected = !isCustomMode,
+                        onClick = { isCustomMode = false },
+                        label = { Text("Mode POS", fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PrimaryBlue,
+                            selectedLabelColor = PureWhite
+                        ),
+                        modifier = Modifier.testTag("pos_mode_catalog_chip")
+                    )
+                    FilterChip(
+                        selected = isCustomMode,
+                        onClick = { isCustomMode = true },
+                        label = { Text("Mode Custom", fontWeight = FontWeight.Bold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PrimaryBlue,
+                            selectedLabelColor = PureWhite
+                        ),
+                        modifier = Modifier.testTag("pos_mode_custom_chip")
+                    )
+                }
+
+                // Category filter chips + Produk Custom quick button (when in catalog mode)
+                if (!isCustomMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(categories) { category ->
-                            FilterChip(
-                                selected = selectedCategory == category,
-                                onClick = { selectedCategory = category },
-                                label = { Text(category) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PrimaryBlue,
-                                    selectedLabelColor = PureWhite
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(categories) { category ->
+                                FilterChip(
+                                    selected = selectedCategory == category,
+                                    onClick = { selectedCategory = category },
+                                    label = { Text(category) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PrimaryBlue,
+                                        selectedLabelColor = PureWhite
+                                    )
                                 )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { isCustomMode = true },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.2.dp, PrimaryBlue),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("pos_custom_product_button")
+                        ) {
+                            Icon(
+                                Icons.Default.AddCircleOutline,
+                                contentDescription = "Tambah Produk Custom",
+                                tint = PrimaryBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Custom",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue,
+                                maxLines = 1
                             )
                         }
-                    }
-                    OutlinedButton(
-                        onClick = { showCustomProductDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.2.dp, PrimaryBlue),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("pos_custom_product_button")
-                    ) {
-                        Icon(
-                            Icons.Default.AddCircleOutline,
-                            contentDescription = "Tambah Produk Custom",
-                            tint = PrimaryBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Custom",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = PrimaryBlue,
-                            maxLines = 1
-                        )
                     }
                 }
             }
         }
 
-        // Body: Product Grid or List
+        // Body: Product Grid/List or Mode Custom Manual Entry
         Box(modifier = Modifier.weight(1f)) {
-            if (filteredProducts.isEmpty()) {
+            if (isCustomMode) {
+                CustomPosModePanel(
+                    history = customItemsHistory,
+                    onAddCustom = { name, price, qty, unit ->
+                        viewModel.addCustomProductToCart(name, price, qty, unit)
+                    }
+                )
+            } else if (filteredProducts.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize().padding(24.dp),
                     contentAlignment = Alignment.Center
@@ -403,29 +442,31 @@ fun PosScreen(
                     }
 
                     Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.weight(1.15f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = { showSplitItemDialog = true },
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
+                                .weight(0.85f)
+                                .height(46.dp)
                                 .testTag("pos_split_pay_button"),
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.2.dp, PrimaryBlue),
-                            contentPadding = PaddingValues(horizontal = 10.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
                             Icon(
                                 Icons.Default.Group,
                                 contentDescription = "Bayar Terpisah",
                                 tint = PrimaryBlue,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 "Terpisah",
                                 color = PrimaryBlue,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -435,14 +476,19 @@ fun PosScreen(
                             onClick = onNavigateToCheckout,
                             enabled = totalItems > 0,
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
+                                .weight(1.45f)
+                                .height(54.dp)
                                 .testTag("pos_beli_button"),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            contentPadding = PaddingValues(horizontal = 10.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp)
                         ) {
-                            Text("Beli", fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                text = "Beli",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -504,6 +550,170 @@ fun PosScreen(
 }
 
 @Composable
+private fun CustomPosModePanel(
+    history: List<com.example.domain.model.CustomItemHistory>,
+    onAddCustom: (name: String, price: Long, qty: Int, unit: String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var priceText by remember { mutableStateOf("") }
+    var qtyText by remember { mutableStateOf("1") }
+    var unit by remember { mutableStateOf("pcs") }
+
+    val parsedPrice = priceText.toLongOrNull() ?: 0L
+    val parsedQty = (qtyText.toIntOrNull() ?: 0).coerceAtLeast(0)
+    val isValid = name.trim().isNotEmpty() && parsedQty > 0 && priceText.isNotBlank() && parsedPrice >= 0L
+
+    val suggestions = remember(history, name) {
+        val q = name.trim()
+        val list = if (q.isBlank()) history else history.filter {
+            it.namaProduk.contains(q, ignoreCase = true)
+        }
+        list.take(8)
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = PureWhite),
+                border = BorderStroke(1.dp, SlateBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Mode Kasir Custom (Input Manual)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryBlue
+                    )
+                    Text(
+                        text = "Tambahkan produk/jasa manual langsung ke keranjang. Riwayat item tersimpan otomatis sebagai saran cepat.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateTextSecondary
+                    )
+
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Nama Produk / Jasa *") },
+                        placeholder = { Text("Misal: Jasa Kirim / Tambah Keju / Custom Order") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pos_custom_mode_name_input"),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    if (suggestions.isNotEmpty()) {
+                        Text(
+                            text = "Saran Riwayat Custom (Ketuk untuk isi otomatis):",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SlateTextSecondary
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(suggestions, key = { it.id }) { item ->
+                                FilterChip(
+                                    selected = name.equals(item.namaProduk, ignoreCase = true),
+                                    onClick = {
+                                        name = item.namaProduk
+                                        unit = item.satuan.ifBlank { "pcs" }
+                                        priceText = item.hargaTerakhir.toString()
+                                    },
+                                    label = {
+                                        Text("${item.namaProduk} (${Formatters.rupiah(item.hargaTerakhir)}/${item.satuan})")
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PrimaryBlueContainer,
+                                        selectedLabelColor = PrimaryBlue
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = qtyText,
+                            onValueChange = { qtyText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Jumlah *") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pos_custom_mode_qty_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        OutlinedTextField(
+                            value = unit,
+                            onValueChange = { unit = it },
+                            label = { Text("Satuan") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pos_custom_mode_unit_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Harga Satuan (Rp) *") },
+                        prefix = { Text("Rp ") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pos_custom_mode_price_input"),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    if (parsedQty > 0 && priceText.isNotBlank()) {
+                        Text(
+                            text = "Subtotal: ${Formatters.rupiah(parsedPrice * parsedQty)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryBlue
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            onAddCustom(name, parsedPrice, parsedQty, unit)
+                            name = ""
+                            priceText = ""
+                            qtyText = "1"
+                        },
+                        enabled = isValid,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("pos_custom_mode_add_button")
+                    ) {
+                        Icon(Icons.Default.AddCircleOutline, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tambah ke Keranjang", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CustomPosProductDialog(
     onDismiss: () -> Unit,
     onAdd: (name: String, price: Long, qty: Int, unit: String) -> Unit
@@ -514,7 +724,7 @@ private fun CustomPosProductDialog(
     var unit by remember { mutableStateOf("pcs") }
 
     val parsedPrice = priceText.toLongOrNull() ?: 0L
-    val isValid = name.trim().isNotEmpty() && parsedPrice > 0L
+    val isValid = name.trim().isNotEmpty() && priceText.isNotBlank() && parsedPrice >= 0L
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -587,7 +797,7 @@ private fun CustomPosProductDialog(
                         }
                     }
                 }
-                if (parsedPrice > 0L) {
+                if (priceText.isNotBlank()) {
                     Text(
                         text = "Subtotal: ${Formatters.rupiah(parsedPrice * qty)}",
                         style = MaterialTheme.typography.titleSmall,

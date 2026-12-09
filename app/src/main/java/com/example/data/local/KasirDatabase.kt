@@ -23,9 +23,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActivityLogEntity::class,
         TutupKasirEntity::class,
         PromoVoucherEntity::class,
-        SalesReturnEntity::class
+        SalesReturnEntity::class,
+        CustomItemHistoryEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class KasirDatabase : RoomDatabase() {
@@ -139,13 +140,34 @@ abstract class KasirDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE users ADD COLUMN noTelepon TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_items_history` (
+                        `id` TEXT NOT NULL,
+                        `namaProduk` TEXT NOT NULL,
+                        `satuan` TEXT NOT NULL DEFAULT 'pcs',
+                        `hargaTerakhir` INTEGER NOT NULL DEFAULT 0,
+                        `usageCount` INTEGER NOT NULL DEFAULT 1,
+                        `lastUsedAtMs` INTEGER NOT NULL DEFAULT 0,
+                        `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_custom_items_history_namaProduk` ON `custom_items_history` (`namaProduk`)")
+            }
+        }
+
         fun getInstance(context: Context): KasirDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     KasirDatabase::class.java,
                     "kasir_ku_cache.db"
-                ).addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                ).addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

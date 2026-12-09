@@ -491,7 +491,7 @@ private fun SettleOrderDialog(
     onConfirm: (String, Long) -> Unit
 ) {
     var paymentMethod by remember { mutableStateOf("Tunai") }
-    var paidText by remember { mutableStateOf(order.totalHarga.toString()) }
+    var paidText by remember(order.idTransaksi) { mutableStateOf("") }
     val paidAmount = paidText.toLongOrNull() ?: 0L
     val change = if (paymentMethod == "Non-Tunai") 0L else (paidAmount - order.totalHarga).coerceAtLeast(0L)
 

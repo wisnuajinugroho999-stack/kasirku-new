@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
@@ -121,6 +124,7 @@ fun CheckoutScreen(
     var autoPrintReceipt by remember { mutableStateOf(false) }
     var selectedMergeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var completedReceipt by remember { mutableStateOf<TransactionRecord?>(null) }
+    var showCustomerAndPromo by remember { mutableStateOf(false) }
 
     // Promo Voucher, Member Loyalty & Store Credit state
     var voucherInput by remember { mutableStateOf("") }
@@ -422,7 +426,39 @@ fun CheckoutScreen(
                 }
             }
 
-            // Customer AutoComplete Section (Always available for every payment mode)
+            // Collapsible Toggle for Data Pelanggan & Member Voucher (default hidden)
+            item {
+                OutlinedButton(
+                    onClick = { showCustomerAndPromo = !showCustomerAndPromo },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, if (showCustomerAndPromo) PrimaryBlue else SlateBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("checkout_toggle_customer_promo_button")
+                ) {
+                    Icon(Icons.Default.Person, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (showCustomerAndPromo) {
+                            "Sembunyikan Data Pelanggan & Member/Voucher"
+                        } else {
+                            "Tampilkan Data Pelanggan & Member/Voucher"
+                        },
+                        color = PrimaryBlue,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = if (showCustomerAndPromo) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = PrimaryBlue
+                    )
+                }
+            }
+
+            if (showCustomerAndPromo) {
+            // Customer AutoComplete Section
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -861,6 +897,7 @@ fun CheckoutScreen(
                     }
                 }
             }
+            } // end if (showCustomerAndPromo)
 
             // Dynamic section based on selected PaymentOrderMode
             item {
@@ -1216,84 +1253,50 @@ fun CheckoutScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (selectedMode == PaymentOrderMode.BAYAR_LANGSUNG || selectedMode == PaymentOrderMode.BUAT_PESANAN) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .weight(0.34f)
+                            .height(52.dp)
+                            .testTag("checkout_back_button"),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = onBack,
-                            modifier = Modifier
-                                .height(50.dp)
-                                .testTag("checkout_back_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp)
-                        ) {
-                            Text("Kembali", maxLines = 1)
-                        }
-                        Button(
-                            onClick = {
-                                selectedMode = PaymentOrderMode.BAYAR_LANGSUNG
-                                submitCheckout(PaymentOrderMode.BAYAR_LANGSUNG, "Selesai")
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                                .testTag("checkout_continue_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text("Bayar Langsung", fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                selectedMode = PaymentOrderMode.BUAT_PESANAN
-                                submitCheckout(PaymentOrderMode.BUAT_PESANAN, "Pending")
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                                .testTag("checkout_buat_pesanan_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.5.dp, PrimaryBlue),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryBlue),
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) {
-                            Text("Buat Pesanan", fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
+                        Text("Kembali", maxLines = 1)
                     }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Button(
+                        onClick = {
+                            val settlement = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
+                                specialSettlementStatus
+                            } else if (selectedMode == PaymentOrderMode.BUAT_PESANAN) {
+                                "Pending"
+                            } else {
+                                "Selesai"
+                            }
+                            submitCheckout(selectedMode, settlement)
+                        },
+                        modifier = Modifier
+                            .weight(0.66f)
+                            .height(52.dp)
+                            .testTag("checkout_continue_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
                     ) {
-                        OutlinedButton(
-                            onClick = onBack,
-                            modifier = Modifier.weight(0.35f).height(52.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("Kembali")
-                        }
-                        Button(
-                            onClick = { submitCheckout(selectedMode, specialSettlementStatus) },
-                            modifier = Modifier
-                                .weight(0.65f)
-                                .height(52.dp)
-                                .testTag("checkout_continue_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                        ) {
-                            Text(
-                                text = when (selectedMode) {
-                                    PaymentOrderMode.HUTANG -> "Catat Hutang"
-                                    PaymentOrderMode.GABUNGKAN_PESANAN -> "Gabung Pesanan"
-                                    else -> "Lanjutkan"
-                                },
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Text(
+                            text = when (selectedMode) {
+                                PaymentOrderMode.BAYAR_LANGSUNG -> "Bayar Langsung"
+                                PaymentOrderMode.BUAT_PESANAN -> "Buat Pesanan"
+                                PaymentOrderMode.HUTANG -> "Catat Hutang"
+                                PaymentOrderMode.GABUNGKAN_PESANAN -> "Gabung Pesanan"
+                                PaymentOrderMode.HARGA_KHUSUS -> "Lanjutkan"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
                 }
             }

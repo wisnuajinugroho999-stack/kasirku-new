@@ -59,7 +59,8 @@ object SupabaseSyncClient {
             password TEXT NOT NULL DEFAULT '',
             role TEXT NOT NULL DEFAULT 'Karyawan',
             email TEXT NOT NULL DEFAULT '',
-            foto_url TEXT NOT NULL DEFAULT ''
+            foto_url TEXT NOT NULL DEFAULT '',
+            no_telepon TEXT NOT NULL DEFAULT ''
         );
 
         -- 2. Tabel Pelanggan
@@ -275,6 +276,264 @@ object SupabaseSyncClient {
             updated_at_ms BIGINT NOT NULL DEFAULT 0
         );
 
+        -- 15. Tabel Riwayat Item Custom POS (Autocomplete)
+        CREATE TABLE IF NOT EXISTS public.custom_items_history (
+            id TEXT PRIMARY KEY,
+            nama_produk TEXT NOT NULL DEFAULT '',
+            satuan TEXT NOT NULL DEFAULT 'pcs',
+            harga_terakhir BIGINT NOT NULL DEFAULT 0,
+            usage_count INTEGER NOT NULL DEFAULT 1,
+            last_used_at_ms BIGINT NOT NULL DEFAULT 0
+        );
+
+        -- 16. Tabel Koin Client, Registrasi Cloud (1x), & Mutasi Koin
+        CREATE TABLE IF NOT EXISTS public.coin_clients (
+            no_wa TEXT PRIMARY KEY,
+            customer_name TEXT NOT NULL DEFAULT '',
+            coin_free INTEGER NOT NULL DEFAULT 300,
+            coin_reguler INTEGER NOT NULL DEFAULT 0,
+            coin_cadangan INTEGER NOT NULL DEFAULT 100,
+            total_coins INTEGER GENERATED ALWAYS AS (GREATEST(0, coin_free + coin_reguler + coin_cadangan)) STORED,
+            is_unlimited BOOLEAN NOT NULL DEFAULT FALSE,
+            unlimited_until TIMESTAMPTZ,
+            stop_next_day BOOLEAN NOT NULL DEFAULT FALSE,
+            is_blocked_next_day BOOLEAN NOT NULL DEFAULT FALSE,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS public.coin_cloud_registrations (
+            no_wa TEXT PRIMARY KEY,
+            ref_code TEXT NOT NULL DEFAULT '',
+            coins_charged INTEGER NOT NULL DEFAULT 100,
+            registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS public.coin_mutations (
+            id TEXT PRIMARY KEY,
+            no_wa TEXT NOT NULL,
+            action_type TEXT NOT NULL,
+            delta_coins INTEGER NOT NULL,
+            balance_after INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'SUCCESS',
+            ref_code TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            created_at_ms BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
+        );
+
+        -- Fungsi normalisasi nomor HP Indonesia ke format standar 628xxx
+        CREATE OR REPLACE FUNCTION public.normalize_id_phone_628(raw TEXT)
+        RETURNS TEXT
+        LANGUAGE plpgsql
+        IMMUTABLE
+        AS $$
+        DECLARE
+            digits TEXT;
+        BEGIN
+            digits := regexp_replace(COALESCE(raw, ''), '\D', '', 'g');
+            IF digits = '' THEN
+                RETURN '';
+            END IF;
+            IF digits LIKE '6208%' THEN
+                digits := '62' || substr(digits, 4);
+            ELSIF digits LIKE '08%' THEN
+                digits := '62' || substr(digits, 2);
+            ELSIF digits LIKE '8%' THEN
+                digits := '62' || digits;
+            END IF;
+            IF digits LIKE '628%' AND length(digits) BETWEEN 11 AND 15 THEN
+                RETURN digits;
+            END IF;
+            RETURN '';
+        END;
+        $$;
+
+        -- Fungsi RPC atomik untuk pemotongan koin aksi (Tambah Karyawan = 75, Daftar Cloud 1x = 100)
+        CREATE OR REPLACE FUNCTION public.rpc_client_consume_action_coins(
+            p_no_wa TEXT,
+            p_action_type TEXT,
+            p_cost INTEGER DEFAULT NULL,
+            p_ref_code TEXT DEFAULT '',
+            p_app_signature TEXT DEFAULT ''
+        )
+        RETURNS JSONB
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        AS $$
+        DECLARE
+            v_digits TEXT;
+            v_phone08 TEXT;
+            v_action TEXT := UPPER(TRIM(COALESCE(p_action_type, '')));
+            v_ref TEXT := TRIM(COALESCE(p_ref_code, ''));
+            v_cost INTEGER;
+            v_client RECORD;
+            v_available INTEGER;
+            v_rem INTEGER;
+            v_take_free INTEGER := 0;
+            v_take_reg INTEGER := 0;
+            v_take_cad INTEGER := 0;
+            v_new_total INTEGER := 0;
+            v_existing_mut RECORD;
+        BEGIN
+            v_digits := regexp_replace(COALESCE(p_no_wa, ''), '\D', '', 'g');
+            IF v_digits LIKE '6208%' THEN
+                v_phone08 := '0' || substr(v_digits, 4);
+            ELSIF v_digits LIKE '62%' THEN
+                v_phone08 := '0' || substr(v_digits, 3);
+            ELSIF v_digits LIKE '8%' THEN
+                v_phone08 := '0' || v_digits;
+            ELSE
+                v_phone08 := v_digits;
+            END IF;
+            IF v_phone08 NOT LIKE '08%' OR length(v_phone08) NOT BETWEEN 10 AND 14 THEN
+                RETURN jsonb_build_object('success', FALSE, 'message', 'Nomor WhatsApp 08... tidak valid.');
+            END IF;
+
+            IF v_action = 'ADD_KARYAWAN' THEN
+                v_cost := COALESCE(p_cost, 75);
+            ELSIF v_action = 'REGISTER_CLOUD' THEN
+                v_cost := COALESCE(p_cost, 100);
+            ELSE
+                v_cost := GREATEST(1, COALESCE(p_cost, 1));
+            END IF;
+
+            INSERT INTO public.coin_clients (no_wa) VALUES (v_phone08) ON CONFLICT (no_wa) DO NOTHING;
+
+            SELECT * INTO v_client
+            FROM public.coin_clients
+            WHERE no_wa = v_phone08
+            FOR UPDATE;
+
+            -- Idempotency check by ref_code
+            IF v_ref <> '' THEN
+                SELECT * INTO v_existing_mut
+                FROM public.coin_mutations
+                WHERE no_wa = v_phone08 AND ref_code = v_ref AND action_type = v_action
+                LIMIT 1;
+                IF FOUND THEN
+                    v_new_total := GREATEST(0, COALESCE(v_client.coin_free, 0) + COALESCE(v_client.coin_reguler, 0) + COALESCE(v_client.coin_cadangan, 0));
+                    RETURN jsonb_build_object(
+                        'success', TRUE,
+                        'action_type', v_action,
+                        'coins_charged', ABS(v_existing_mut.delta_coins),
+                        'already_processed', TRUE,
+                        'client', jsonb_build_object(
+                            'no_wa', v_phone08,
+                            'coin_free', v_client.coin_free,
+                            'coin_reguler', v_client.coin_reguler,
+                            'coin_cadangan', v_client.coin_cadangan,
+                            'total_coins', v_new_total,
+                            'is_unlimited', COALESCE(v_client.is_unlimited, FALSE)
+                        ),
+                        'message', 'Permintaan sudah diproses sebelumnya.'
+                    );
+                END IF;
+            END IF;
+
+            -- Cek apakah cloud sudah pernah didaftarkan sebelumnya (potongan 100 koin hanya 1x per akun)
+            IF v_action = 'REGISTER_CLOUD' AND EXISTS (SELECT 1 FROM public.coin_cloud_registrations WHERE no_wa = v_phone08) THEN
+                v_new_total := GREATEST(0, COALESCE(v_client.coin_free, 0) + COALESCE(v_client.coin_reguler, 0) + COALESCE(v_client.coin_cadangan, 0));
+                RETURN jsonb_build_object(
+                    'success', TRUE,
+                    'action_type', v_action,
+                    'coins_charged', 0,
+                    'already_registered', TRUE,
+                    'client', jsonb_build_object(
+                        'no_wa', v_phone08,
+                        'coin_free', v_client.coin_free,
+                        'coin_reguler', v_client.coin_reguler,
+                        'coin_cadangan', v_client.coin_cadangan,
+                        'total_coins', v_new_total,
+                        'is_unlimited', COALESCE(v_client.is_unlimited, FALSE)
+                    ),
+                    'message', 'Cloud sudah terdaftar sebelumnya (0 Koin dipotong).'
+                );
+            END IF;
+
+            v_available := GREATEST(0, COALESCE(v_client.coin_free, 0) + COALESCE(v_client.coin_reguler, 0) + COALESCE(v_client.coin_cadangan, 0));
+
+            IF COALESCE(v_client.is_unlimited, FALSE) THEN
+                IF v_action = 'REGISTER_CLOUD' THEN
+                    INSERT INTO public.coin_cloud_registrations (no_wa, ref_code, coins_charged)
+                    VALUES (v_phone08, v_ref, 0) ON CONFLICT (no_wa) DO NOTHING;
+                END IF;
+                INSERT INTO public.coin_mutations (id, no_wa, action_type, delta_coins, balance_after, status, ref_code, description)
+                VALUES (md5(v_phone08 || v_action || clock_timestamp()::TEXT), v_phone08, v_action, 0, v_available, 'SUCCESS', v_ref, 'Unlimited aktif');
+                RETURN jsonb_build_object(
+                    'success', TRUE,
+                    'action_type', v_action,
+                    'coins_charged', 0,
+                    'client', jsonb_build_object(
+                        'no_wa', v_phone08,
+                        'coin_free', v_client.coin_free,
+                        'coin_reguler', v_client.coin_reguler,
+                        'coin_cadangan', v_client.coin_cadangan,
+                        'total_coins', v_available,
+                        'is_unlimited', TRUE
+                    ),
+                    'message', 'Akun Unlimited aktif (0 Koin dipotong).'
+                );
+            END IF;
+
+            IF v_available < v_cost THEN
+                INSERT INTO public.coin_mutations (id, no_wa, action_type, delta_coins, balance_after, status, ref_code, description)
+                VALUES (md5(v_phone08 || v_action || clock_timestamp()::TEXT), v_phone08, v_action, 0, v_available, 'REJECTED_INSUFFICIENT', v_ref, 'Saldo koin tidak mencukupi');
+                RETURN jsonb_build_object(
+                    'success', FALSE,
+                    'message', format('Saldo Coin tidak mencukupi (%s Koin dibutuhkan, sisa %s Koin).', v_cost, v_available)
+                );
+            END IF;
+
+            v_rem := v_cost;
+            v_take_free := LEAST(GREATEST(0, v_client.coin_free), v_rem);
+            v_rem := v_rem - v_take_free;
+            v_take_reg := LEAST(GREATEST(0, v_client.coin_reguler), v_rem);
+            v_rem := v_rem - v_take_reg;
+            v_take_cad := LEAST(GREATEST(0, v_client.coin_cadangan), v_rem);
+
+            UPDATE public.coin_clients
+            SET coin_free = GREATEST(0, coin_free - v_take_free),
+                coin_reguler = GREATEST(0, coin_reguler - v_take_reg),
+                coin_cadangan = GREATEST(0, coin_cadangan - v_take_cad),
+                updated_at = NOW()
+            WHERE no_wa = v_phone08;
+
+            v_new_total := v_available - v_cost;
+
+            IF v_action = 'REGISTER_CLOUD' THEN
+                INSERT INTO public.coin_cloud_registrations (no_wa, ref_code, coins_charged)
+                VALUES (v_phone08, v_ref, v_cost) ON CONFLICT (no_wa) DO NOTHING;
+            END IF;
+
+            INSERT INTO public.coin_mutations (id, no_wa, action_type, delta_coins, balance_after, status, ref_code, description)
+            VALUES (
+                md5(v_phone08 || v_action || clock_timestamp()::TEXT),
+                v_phone08,
+                v_action,
+                -v_cost,
+                v_new_total,
+                'SUCCESS',
+                v_ref,
+                format('Potong %s koin untuk %s', v_cost, v_action)
+            );
+
+            RETURN jsonb_build_object(
+                'success', TRUE,
+                'action_type', v_action,
+                'coins_charged', v_cost,
+                'client', jsonb_build_object(
+                    'no_wa', v_phone08,
+                    'coin_free', GREATEST(0, v_client.coin_free - v_take_free),
+                    'coin_reguler', GREATEST(0, v_client.coin_reguler - v_take_reg),
+                    'coin_cadangan', GREATEST(0, v_client.coin_cadangan - v_take_cad),
+                    'total_coins', v_new_total,
+                    'is_unlimited', FALSE
+                ),
+                'message', format('%s Koin berhasil dipotong.', v_cost)
+            );
+        END;
+        $$;
+
         -- Aktifkan RLS & Buka Akses Anon Key Aplikasi POS
         ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
@@ -290,6 +549,10 @@ object SupabaseSyncClient {
         ALTER TABLE public.tutup_kasir ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.promo_vouchers ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.sales_returns ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.custom_items_history ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.coin_clients ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.coin_cloud_registrations ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.coin_mutations ENABLE ROW LEVEL SECURITY;
 
         DO $$
         DECLARE tbl TEXT;
@@ -298,7 +561,8 @@ object SupabaseSyncClient {
                 'users','customers','products','transactions','cash_flows',
                 'store_settings','suppliers','stock_movements','stock_opname',
                 'product_discounts','activity_logs','tutup_kasir',
-                'promo_vouchers','sales_returns'
+                'promo_vouchers','sales_returns','custom_items_history',
+                'coin_clients','coin_cloud_registrations','coin_mutations'
             ] LOOP
                 EXECUTE format('DROP POLICY IF EXISTS "kasir_ku_allow_all" ON public.%I;', tbl);
                 EXECUTE format('CREATE POLICY "kasir_ku_allow_all" ON public.%I FOR ALL USING (true) WITH CHECK (true);', tbl);
@@ -306,6 +570,10 @@ object SupabaseSyncClient {
         END $$;
 
         -- Migrasi kolom tambahan jika tabel versi lama sudah ada
+        ALTER TABLE public.users ADD COLUMN IF NOT EXISTS no_telepon TEXT NOT NULL DEFAULT '';
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_users_unique_normalized_phone
+            ON public.users (public.normalize_id_phone_628(no_telepon))
+            WHERE public.normalize_id_phone_628(no_telepon) <> '';
         ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS loyalty_points INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS credit_balance BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS tier_override TEXT NOT NULL DEFAULT '';
@@ -325,8 +593,8 @@ object SupabaseSyncClient {
         ALTER TABLE public.store_settings ADD COLUMN IF NOT EXISTS tax_percent DOUBLE PRECISION NOT NULL DEFAULT 0;
 
         -- Seed akun Owner default & Pengaturan Toko awal (nama owner kosong agar custom user tidak tertimpa)
-        INSERT INTO public.users (id, nama, username, password, role, email, foto_url)
-        VALUES ('USR-OWNER', '', 'owner', 'owner123', 'Owner', 'supabase@kasirku.app', '')
+        INSERT INTO public.users (id, nama, username, password, role, email, foto_url, no_telepon)
+        VALUES ('USR-OWNER', '', 'owner', 'owner123', 'Owner', 'supabase@kasirku.app', '', '')
         ON CONFLICT (id) DO NOTHING;
 
         INSERT INTO public.store_settings (id, nama_warung, catatan_struk)
@@ -430,10 +698,22 @@ object SupabaseSyncClient {
     private val URL_REGEX = Regex("https://[a-zA-Z0-9-]+\\.supabase\\.co")
     private val JWT_REGEX = Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
     private val PUBLISHABLE_REGEX = Regex("sb_publishable_[A-Za-z0-9_-]+")
-    private val SBP_TOKEN_REGEX = Regex("sbp_[A-Za-z0-9_-]+")
+    private val SBP_TOKEN_REGEX = Regex("sbp_[A-Za-z0-9._:-]+")
 
-    fun isManagementToken(value: String): Boolean =
-        value.trim().startsWith("sbp_", ignoreCase = true)
+    fun extractManagementToken(raw: String): String {
+        val cleaned = raw
+            .replace("\u200B", "")
+            .replace("\uFEFF", "")
+            .trim()
+        return SBP_TOKEN_REGEX.find(cleaned)?.value?.trim().orEmpty()
+    }
+
+    fun isManagementToken(value: String): Boolean {
+        val trimmed = value.trim()
+        if (trimmed.isBlank()) return false
+        if (JWT_REGEX.containsMatchIn(trimmed) || PUBLISHABLE_REGEX.containsMatchIn(trimmed)) return false
+        return extractManagementToken(trimmed).isNotBlank()
+    }
 
     /**
      * Parses raw text/clipboard snippet or single key/token into (normalizedUrl, keyOrToken).
@@ -553,9 +833,8 @@ object SupabaseSyncClient {
             apiKeys.optJSONObject(idx)
         }.filter { obj ->
             val key = obj.optString("api_key").trim()
-            key.isNotBlank() &&
+            key.length >= 20 &&
                 !key.contains("••••") &&
-                !key.contains("...") &&
                 !key.contains("****")
         }
         val chosenKeyObj = keyObjects.firstOrNull {
@@ -565,6 +844,9 @@ object SupabaseSyncClient {
         } ?: keyObjects.firstOrNull { obj ->
             val name = obj.optString("name").lowercase()
             name.contains("anon") || name.contains("publishable")
+        } ?: keyObjects.firstOrNull { obj ->
+            val k = obj.optString("api_key").trim()
+            k.startsWith("eyJ") || k.startsWith("sb_publishable_")
         } ?: throw IllegalStateException(
             "Anon / Publishable Key lengkap untuk project '$projectRef' tidak ditemukan. Pastikan token sbp_... memiliki izin baca API Key atau gunakan Pengaturan Manual."
         )
@@ -578,9 +860,9 @@ object SupabaseSyncClient {
         managementToken: String,
         preferredRef: String = PREFERRED_PROJECT_REF
     ): Pair<String, String> {
-        val cleanToken = managementToken.trim()
-        if (!isManagementToken(cleanToken)) {
-            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        val cleanToken = extractManagementToken(managementToken)
+        if (cleanToken.isBlank()) {
+            throw IllegalArgumentException("Format Access Token harus mengandung kode 'sbp_...'.")
         }
 
         val projectsReq = Request.Builder()
@@ -675,9 +957,8 @@ object SupabaseSyncClient {
             val isPrivate = name.contains("service") || name.contains("secret") ||
                 type.contains("service") || type.contains("secret")
             !isPrivate &&
-                key.isNotBlank() &&
+                key.length >= 20 &&
                 !key.contains("••••") &&
-                !key.contains("...") &&
                 !key.contains("****")
         }
         val chosen = keyObjects.firstOrNull {
@@ -687,6 +968,9 @@ object SupabaseSyncClient {
         } ?: keyObjects.firstOrNull { obj ->
             val name = obj.optString("name").lowercase()
             name.contains("anon") || name.contains("publishable")
+        } ?: keyObjects.firstOrNull { obj ->
+            val k = obj.optString("api_key").trim()
+            k.startsWith("eyJ") || k.startsWith("sb_publishable_")
         } ?: throw IllegalStateException(
             "Anon / Publishable Key lengkap untuk project '$projectRef' tidak ditemukan."
         )
@@ -694,9 +978,9 @@ object SupabaseSyncClient {
     }
 
     fun fetchOrganizations(managementToken: String): List<SupabaseOrgInfo> {
-        val cleanToken = managementToken.trim()
-        if (!isManagementToken(cleanToken)) {
-            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        val cleanToken = extractManagementToken(managementToken)
+        if (cleanToken.isBlank()) {
+            throw IllegalArgumentException("Format Access Token harus mengandung kode 'sbp_...'.")
         }
         val req = Request.Builder()
             .url("https://api.supabase.com/v1/organizations")
@@ -717,9 +1001,9 @@ object SupabaseSyncClient {
     }
 
     fun fetchProjects(managementToken: String): List<SupabaseProjectInfo> {
-        val cleanToken = managementToken.trim()
-        if (!isManagementToken(cleanToken)) {
-            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        val cleanToken = extractManagementToken(managementToken)
+        if (cleanToken.isBlank()) {
+            throw IllegalArgumentException("Format Access Token harus mengandung kode 'sbp_...'.")
         }
         val req = Request.Builder()
             .url("https://api.supabase.com/v1/projects")
@@ -746,12 +1030,12 @@ object SupabaseSyncClient {
         region: String,
         dbPassword: String
     ): SupabaseProjectInfo {
-        val cleanToken = managementToken.trim()
+        val cleanToken = extractManagementToken(managementToken)
         val cleanName = name.trim()
         val cleanOrg = organizationId.trim()
         val cleanRegion = region.trim().ifBlank { "ap-southeast-1" }
-        if (!isManagementToken(cleanToken)) {
-            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        if (cleanToken.isBlank()) {
+            throw IllegalArgumentException("Format Access Token harus mengandung kode 'sbp_...'.")
         }
         if (cleanName.length < 3) {
             throw IllegalArgumentException("Nama project minimal 3 karakter.")
@@ -802,7 +1086,7 @@ object SupabaseSyncClient {
     }
 
     fun getProjectStatus(managementToken: String, projectRef: String): SupabaseProjectInfo {
-        val cleanToken = managementToken.trim()
+        val cleanToken = extractManagementToken(managementToken).ifBlank { managementToken.trim() }
         val req = Request.Builder()
             .url("https://api.supabase.com/v1/projects/${projectRef.trim()}")
             .addHeader("Authorization", "Bearer $cleanToken")
@@ -826,9 +1110,9 @@ object SupabaseSyncClient {
     }
 
     fun executeDatabaseQuery(managementToken: String, projectRef: String, sql: String) {
-        val cleanToken = managementToken.trim()
-        if (!isManagementToken(cleanToken)) {
-            throw IllegalArgumentException("Format Access Token harus diawali dengan 'sbp_'.")
+        val cleanToken = extractManagementToken(managementToken)
+        if (cleanToken.isBlank()) {
+            throw IllegalArgumentException("Format Access Token harus mengandung kode 'sbp_...'.")
         }
         val payload = JSONObject().apply {
             put("query", sql)
@@ -855,7 +1139,7 @@ object SupabaseSyncClient {
     }
 
     fun fetchAnonApiKeyStrict(managementToken: String, projectRef: String): String {
-        val cleanToken = managementToken.trim()
+        val cleanToken = extractManagementToken(managementToken).ifBlank { managementToken.trim() }
         val req = Request.Builder()
             .url("https://api.supabase.com/v1/projects/${projectRef.trim()}/api-keys?reveal=true")
             .addHeader("Authorization", "Bearer $cleanToken")

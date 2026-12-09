@@ -576,6 +576,34 @@ interface KasirDao {
     @Query("UPDATE sales_returns SET pendingSync = 1")
     suspend fun markAllSalesReturnsPendingSync()
 
+    // Custom Items History (Mode Custom Autocomplete)
+    @Query("SELECT * FROM custom_items_history ORDER BY usageCount DESC, lastUsedAtMs DESC")
+    fun observeCustomItemsHistory(): Flow<List<CustomItemHistoryEntity>>
+
+    @Query("SELECT * FROM custom_items_history ORDER BY usageCount DESC, lastUsedAtMs DESC")
+    suspend fun getCustomItemsHistoryOnce(): List<CustomItemHistoryEntity>
+
+    @Query("SELECT * FROM custom_items_history WHERE pendingSync = 1")
+    suspend fun getPendingSyncCustomItemsHistoryOnce(): List<CustomItemHistoryEntity>
+
+    @Upsert
+    suspend fun upsertCustomItemHistory(item: CustomItemHistoryEntity)
+
+    @Upsert
+    suspend fun insertCustomItemsHistory(items: List<CustomItemHistoryEntity>)
+
+    @Query("DELETE FROM custom_items_history")
+    suspend fun clearCustomItemsHistory()
+
+    @Transaction
+    suspend fun replaceAllCustomItemsHistory(items: List<CustomItemHistoryEntity>) {
+        clearCustomItemsHistory()
+        if (items.isNotEmpty()) insertCustomItemsHistory(items)
+    }
+
+    @Query("UPDATE custom_items_history SET pendingSync = 1")
+    suspend fun markAllCustomItemHistoryPendingSync()
+
     @Transaction
     suspend fun markAllLocalBusinessDataPendingSync() {
         markCustomUsersPendingSync()
@@ -592,5 +620,6 @@ interface KasirDao {
         markAllTutupKasirPendingSync()
         markAllPromoVouchersPendingSync()
         markAllSalesReturnsPendingSync()
+        markAllCustomItemHistoryPendingSync()
     }
 }

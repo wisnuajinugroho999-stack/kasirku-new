@@ -350,10 +350,17 @@ fun SettingsScreen(
                 )
                 OutlinedTextField(
                     value = noTelp,
-                    onValueChange = { noTelp = it },
-                    label = { Text("Nomor Telepon") },
+                    onValueChange = { noTelp = it.filter { ch -> ch.isDigit() || ch == '+' } },
+                    label = { Text("Nomor Telepon / WhatsApp Toko *") },
+                    supportingText = {
+                        Text(
+                            "Tersinkronisasi otomatis dengan akun Owner & Pusat Coin (tidak boleh kosong).",
+                            color = SlateTextMuted
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("settings_store_phone_input"),
                     shape = RoundedCornerShape(12.dp)
                 )
                 OutlinedTextField(

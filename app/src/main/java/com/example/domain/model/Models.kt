@@ -10,10 +10,51 @@ data class UserAccount(
     val password: String,
     val role: String, // "Owner" or "Karyawan"
     val email: String = "",
-    val fotoUrl: String = ""
+    val fotoUrl: String = "",
+    val noTelepon: String = ""
 ) {
     val isOwner: Boolean get() = role.equals("Owner", ignoreCase = true)
 }
+
+object PhoneNormalizer {
+    /**
+     * Normalizes Indonesian mobile numbers consistently to `628xxxxxxxxxx` (11-15 digits)
+     * for 1-phone-per-account checks and database storage. Returns "" when invalid.
+     */
+    fun normalize628(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+        val normalized = when {
+            digits.startsWith("6208") -> "62" + digits.drop(3)
+            digits.startsWith("628") -> digits
+            digits.startsWith("08") -> "62" + digits.drop(1)
+            digits.startsWith("8") -> "62$digits"
+            else -> return ""
+        }
+        return if (normalized.startsWith("628") && normalized.length in 11..15) normalized else ""
+    }
+
+    /**
+     * Converts any valid Indonesian mobile number into `08xxxxxxxxxx` (10-14 digits)
+     * required by Coin Server RPCs. Returns null when invalid.
+     */
+    fun normalize08OrNull(raw: String): String? {
+        val norm628 = normalize628(raw)
+        if (norm628.isBlank()) return null
+        return "0" + norm628.drop(2)
+    }
+
+    fun isValidIndonesianPhone(raw: String): Boolean = normalize628(raw).isNotBlank()
+}
+
+data class CustomItemHistory(
+    val id: String,
+    val namaProduk: String,
+    val satuan: String = "pcs",
+    val hargaTerakhir: Long = 0L,
+    val usageCount: Int = 1,
+    val lastUsedAtMs: Long = System.currentTimeMillis()
+)
 
 data class Product(
     val id: String,
@@ -97,8 +138,8 @@ data class SplitOrderMeta(
     val taxLabel: String = "Pajak"
 )
 
-const val RECEIPT_PROMO_FOOTER = "Aplikasi Kasir KU, Minat?\nWA: 0856-9277-7761"
-val QUICK_CASH_NOMINALS = listOf(10_000L, 20_000L, 50_000L, 100_000L)
+const val RECEIPT_PROMO_FOOTER = "cread by aplikasi Kasir KU"
+val QUICK_CASH_NOMINALS = listOf(5_000L, 10_000L, 20_000L, 50_000L, 100_000L)
 
 fun addQuickCashNominal(currentText: String, nominal: Long): String {
     val current = currentText.filter { it.isDigit() }.toLongOrNull() ?: 0L

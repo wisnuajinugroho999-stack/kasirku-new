@@ -273,6 +273,26 @@ export class CoinServerConnector {
     return normalized;
   }
 
+  /**
+   * Menormalisasi nomor HP/WA ke format standar `628xxxxxxxxxx` (11-15 digit)
+   * untuk validasi unik 1 nomor = 1 akun.
+   */
+  static normalizePhone628(raw: string): string {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (!digits) return '';
+    let normalized = digits;
+    if (normalized.startsWith('6208')) {
+      normalized = '62' + normalized.slice(3);
+    } else if (normalized.startsWith('08')) {
+      normalized = '62' + normalized.slice(1);
+    } else if (normalized.startsWith('8')) {
+      normalized = '62' + normalized;
+    }
+    return normalized.startsWith('628') && normalized.length >= 11 && normalized.length <= 15
+      ? normalized
+      : '';
+  }
+
   private mapRpcError(error: unknown): CoinServerError {
     if (error instanceof CoinServerError) return error;
     const rawMsg =
@@ -485,6 +505,105 @@ export class CoinServerConnector {
     });
     if (error) throw this.mapRpcError(error);
     return this.normalizeConsumePayload(data, 'EKSPOR', refCode);
+  }
+
+  /**
+   * Potong 75 Coin secara atomik saat menambah karyawan baru.
+   */
+  async consumeAddEmployee(rawPhone: string, refCode = ''): Promise<CoinConsumePayload> {
+    return this.consumeActionCoins(rawPhone, 'ADD_KARYAWAN', 75, refCode);
+  }
+
+  /**
+   * Potong 100 Coin satu kali saat mendaftarkan Cloud Supabase untuk client/akun.
+   */
+  async consumeRegisterCloud(rawPhone: string, refCode = ''): Promise<CoinConsumePayload> {
+    return this.consumeActionCoins(rawPhone, 'REGISTER_CLOUD', 100, refCode);
+  }
+
+  /**
+   * Potong koin secara atomik melalui RPC `rpc_client_consume_action_coins`,
+   * dengan fallback aman apabila server koin belum menambahkan RPC aksi khusus.
+   */
+  async consumeActionCoins(
+    rawPhone: string,
+    actionType: string,
+    cost: number,
+    refCode = ''
+  ): Promise<CoinConsumePayload> {
+    const phone = CoinServerConnector.normalizePhone08(rawPhone);
+    const cleanCost = Math.max(1, Math.floor(cost));
+    const { data, error } = await this.supabase.rpc('rpc_client_consume_action_coins', {
+      p_no_wa: phone,
+      p_action_type: actionType.trim().toUpperCase(),
+      p_cost: cleanCost,
+      p_ref_code: refCode,
+      p_app_signature: this.config.clientAccessKey,
+    });
+    if (!error) {
+      return this.normalizeConsumePayload(data, actionType, refCode);
+    }
+    const errMsg = String((error as { message?: unknown }).message || '').toLowerCase();
+    const missingRpc =
+      errMsg.includes('could not find the function') ||
+      errMsg.includes('pgrst202') ||
+      errMsg.includes('does not exist');
+    if (!missingRpc) {
+      throw this.mapRpcError(error);
+    }
+
+    const status = await this.getStatus(phone);
+    if (status.client.is_blocked_next_day || status.client.stop_next_day) {
+      throw new CoinServerError(
+        'COINS_EXHAUSTED',
+        'Akun Coin sedang diblokir karena saldo habis. Lakukan top-up di Pusat Coin.'
+      );
+    }
+    if (!status.client.is_unlimited && status.client.total_coins < cleanCost) {
+      throw new CoinServerError(
+        'COINS_EXHAUSTED',
+        `Saldo Coin tidak mencukupi (${cleanCost} Koin dibutuhkan, sisa ${status.client.total_coins} Koin).`
+      );
+    }
+    if (status.client.is_unlimited) {
+      return {
+        success: true,
+        charged_coins: 0,
+        action_type: actionType,
+        ref_code: refCode,
+        client: status.client,
+        message: 'Akun Unlimited aktif (0 Koin dipotong).',
+      };
+    }
+
+    let remaining = cleanCost;
+    let latestClient: Partial<CoinClientBalance> | undefined = status.client;
+    const baseRef = refCode || `ACT-${Date.now()}`;
+    let part = 0;
+    while (remaining > 0) {
+      const stepType = remaining >= 50 ? 'EKSPOR' : 'TRANSAKSI';
+      const stepCharge = remaining >= 50 ? 50 : 1;
+      const stepRes = await this.supabase.rpc('rpc_client_consume_coins', {
+        p_no_wa: phone,
+        p_action_type: stepType,
+        p_ref_code: `${baseRef}_${part}`,
+        p_app_signature: this.config.clientAccessKey,
+      });
+      if (stepRes.error) throw this.mapRpcError(stepRes.error);
+      const parsed = this.normalizeConsumePayload(stepRes.data, stepType, `${baseRef}_${part}`);
+      if (parsed.client) latestClient = parsed.client;
+      remaining -= stepCharge;
+      part += 1;
+    }
+
+    return {
+      success: true,
+      charged_coins: cleanCost,
+      action_type: actionType,
+      ref_code: baseRef,
+      client: latestClient,
+      message: `${cleanCost} Koin berhasil dipotong untuk ${actionType}.`,
+    };
   }
 
   private normalizeConsumePayload(

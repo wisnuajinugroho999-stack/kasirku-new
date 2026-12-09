@@ -128,11 +128,26 @@
       padding: 5px 10px;
       border-radius: 999px;
       background: #f1f5f9;
-      border: 1px solid var(--border);
+      border: none;
       cursor: pointer;
-      transition: border-color 0.15s ease, background 0.15s ease;
+      transition: background 0.15s ease;
     }
-    .topbar-coin-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
+    .topbar-coin-chip:hover { background: var(--primary-soft); }
+    .btn-pos-buy {
+      font-size: 16px;
+      min-height: 52px;
+      font-weight: 800;
+    }
+    .btn-pos-split {
+      font-size: 13px;
+      min-height: 44px;
+      padding: 8px 12px;
+    }
+    .pkg-section-divider {
+      border: none;
+      border-top: 2px dashed var(--border);
+      margin: 18px 0;
+    }
     .topbar-coin-labels {
       display: flex;
       align-items: center;
@@ -446,14 +461,16 @@
     </aside>
 
     <div class="main-area">
-      <!-- TOPBAR: Dashboard Title + Coin Chip ("C" + Free, Reguler, Cadangan) right beside it -->
+      <!-- TOPBAR: Dashboard Title on left; Coin Chip + Cloud Icon + Sync on top-right -->
       <header class="topbar">
         <div class="topbar-left">
           <div>
             <h2 id="topbar-title" style="font-size:18px; font-weight:800;">Dashboard</h2>
             <div id="sync-status-text" style="font-size:11px; color:var(--muted);">Sinkron siap</div>
           </div>
+        </div>
 
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button id="topbar-coin-chip" type="button" class="topbar-coin-chip" onclick="switchTab('coin')" title="Buka Pusat Coin">
             <span class="coin-c-emblem">C</span>
             <div class="topbar-coin-labels">
@@ -473,15 +490,12 @@
               <span id="hdr-pending-badge" class="badge badge-warn hidden">0 antre</span>
             </div>
           </button>
-        </div>
-
-        <div style="display:flex; gap:8px; align-items:center;">
-          <button class="btn btn-outline btn-sm" onclick="syncAll(true)">Sinkron</button>
           <button id="topbar-cloud-indicator" type="button" class="topbar-cloud-btn" onclick="onTopbarCloudClick()" title="Status Cloud" aria-label="Status Cloud">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
             </svg>
           </button>
+          <button class="btn btn-outline btn-sm" onclick="syncAll(true)">Sinkron</button>
           <button id="topbar-logout-btn" class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="logout()">Keluar</button>
         </div>
       </header>
@@ -492,6 +506,14 @@
         <!-- TAB: DASHBOARD -->
         <section id="tab-dashboard">
           <div id="dash-coin-slim-alert"></div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+            <div style="font-size:13px; color:var(--muted); font-weight:700;">Ringkasan Keuangan Usaha</div>
+            <button id="btn-toggle-saldo-privacy" type="button" class="btn btn-ghost btn-sm" onclick="toggleDashboardSaldoPrivacy()" aria-label="Sembunyikan atau tampilkan saldo">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span id="btn-toggle-saldo-label">Sembunyikan Saldo</span>
+            </button>
+          </div>
 
           <div class="stats-grid">
             <div class="card">
@@ -537,20 +559,73 @@
           <div class="pos-layout">
             <div>
               <div class="card" style="margin-bottom:12px;">
-                <input id="pos-search" class="input" placeholder="Cari nama produk atau barcode..." oninput="renderPosCatalog()" style="margin-bottom:10px;" />
-                <div id="pos-categories" class="chips"></div>
+                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+                  <div style="display:flex; gap:6px;">
+                    <button type="button" id="btn-pos-mode-catalog" class="chip active" onclick="setPosEntryMode('CATALOG')">Mode POS</button>
+                    <button type="button" id="btn-pos-mode-custom" class="chip" onclick="setPosEntryMode('CUSTOM')">Mode Custom</button>
+                  </div>
+                  <span style="font-size:11px; color:var(--muted);">Pilih katalog produk atau input item manual</span>
+                </div>
+                <div id="pos-catalog-controls">
+                  <input id="pos-search" class="input" placeholder="Cari nama produk atau barcode..." oninput="renderPosCatalog()" style="margin-bottom:10px;" />
+                  <div id="pos-categories" class="chips"></div>
+                </div>
               </div>
               <div id="pos-catalog" class="product-grid"></div>
+              <div id="pos-custom-panel" class="card hidden">
+                <h3 style="font-size:16px; font-weight:800; margin-bottom:4px;">Input Produk Custom</h3>
+                <p style="font-size:12px; color:var(--muted); margin-bottom:12px;">Catat produk lepas tanpa harus terdaftar di gudang. Riwayat produk custom otomatis tersimpan sebagai saran autocomplete.</p>
+                <form onsubmit="addCustomPosItem(event)">
+                  <div class="field">
+                    <label>Nama Produk *</label>
+                    <input id="custom-pos-name" class="input" list="custom-pos-datalist" required placeholder="Contoh: Jasa Bungkus Kado" oninput="onCustomPosNameInput()" />
+                    <datalist id="custom-pos-datalist"></datalist>
+                  </div>
+                  <div id="custom-pos-history-chips" class="chips"></div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <div class="field">
+                      <label>Jumlah *</label>
+                      <input id="custom-pos-qty" class="input" type="number" min="1" value="1" required />
+                    </div>
+                    <div class="field">
+                      <label>Satuan</label>
+                      <input id="custom-pos-unit" class="input" value="pcs" placeholder="pcs / kg / porsi" />
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>Harga Satuan (Rp) *</label>
+                    <input id="custom-pos-price" class="input" type="number" min="0" value="0" required />
+                  </div>
+                  <button type="submit" class="btn btn-primary" style="width:100%;">+ Tambah Item Custom ke Keranjang</button>
+                </form>
+              </div>
             </div>
 
             <div class="card" style="position:sticky; top:76px;">
               <h3 style="font-size:16px; margin-bottom:10px;">Keranjang Belanja</h3>
-              <div id="pos-cart-items" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px; max-height:260px; overflow-y:auto;"></div>
+              <div id="pos-cart-items" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px; max-height:240px; overflow-y:auto;"></div>
 
               <div class="field">
-                <label>Pelanggan (Opsional)</label>
-                <select id="pos-customer" class="select"></select>
+                <label>Tipe Checkout</label>
+                <div style="display:flex; gap:6px;">
+                  <button type="button" id="pos-order-mode-direct" class="btn btn-primary btn-sm" style="flex:1;" onclick="setPosOrderMode('Bayar Langsung')">Bayar Langsung</button>
+                  <button type="button" id="pos-order-mode-pending" class="btn btn-ghost btn-sm" style="flex:1;" onclick="setPosOrderMode('Buat Pesanan')">Buat Pesanan</button>
+                </div>
               </div>
+
+              <div style="margin-bottom:10px;">
+                <button type="button" id="btn-toggle-pos-customer" class="btn btn-ghost btn-sm" style="width:100%; justify-content:space-between;" onclick="togglePosCustomerSection()">
+                  <span>Data Pelanggan, Member &amp; Voucher (Opsional)</span>
+                  <span id="pos-customer-toggle-label">Tampilkan</span>
+                </button>
+                <div id="pos-customer-section" class="hidden" style="margin-top:8px; padding:10px; background:var(--bg); border-radius:10px; border:1px solid var(--border);">
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Pelanggan / Member</label>
+                    <select id="pos-customer" class="select"></select>
+                  </div>
+                </div>
+              </div>
+
               <div class="field">
                 <label>Metode Pembayaran</label>
                 <div style="display:flex; gap:8px;">
@@ -560,9 +635,16 @@
               </div>
               <div class="field" id="pos-cash-box">
                 <label>Uang Dibayar (Rp)</label>
-                <div style="display:flex; gap:8px;">
+                <div style="display:flex; gap:8px; margin-bottom:6px;">
                   <input id="pos-paid-input" class="input" type="number" min="0" value="0" oninput="renderCartSummary()" />
                   <button type="button" class="btn btn-outline" onclick="setExactCash()">Pas</button>
+                </div>
+                <div class="chips" style="margin-bottom:0;">
+                  <button type="button" class="chip" onclick="addQuickCash(5000)">+5.000</button>
+                  <button type="button" class="chip" onclick="addQuickCash(10000)">+10.000</button>
+                  <button type="button" class="chip" onclick="addQuickCash(20000)">+20.000</button>
+                  <button type="button" class="chip" onclick="addQuickCash(50000)">+50.000</button>
+                  <button type="button" class="chip" onclick="addQuickCash(100000)">+100.000</button>
                 </div>
               </div>
 
@@ -577,10 +659,9 @@
                 </div>
               </div>
 
-              <!-- Req 5: Buat Pesanan di sebelah Bayar Langsung secara horizontal -->
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px;">
-                <button id="btn-pos-checkout" class="btn btn-primary" onclick="submitCheckout('Bayar Langsung')">Bayar Langsung</button>
-                <button id="btn-pos-order" class="btn btn-outline" onclick="submitCheckout('Buat Pesanan')">Buat Pesanan</button>
+              <div style="display:grid; grid-template-columns:1.55fr 0.85fr; gap:8px; margin-top:12px; align-items:center;">
+                <button id="btn-pos-checkout" class="btn btn-primary btn-pos-buy" onclick="submitCheckout(state.posOrderMode || 'Bayar Langsung')">Beli</button>
+                <button id="btn-pos-split" class="btn btn-outline btn-pos-split" onclick="openSplitOrderModal()">Terpisah</button>
               </div>
             </div>
           </div>
@@ -714,18 +795,14 @@
           <div id="coin-pending-outbox-alert"></div>
 
           <div class="card" style="margin-bottom:16px; border-top:4px solid var(--primary);">
-            <div style="margin-bottom:10px;">
-              <div style="font-size:14px; font-weight:700;">Konfirmasi Nomor WhatsApp Client</div>
-              <p style="font-size:12px; color:var(--muted);">Server: <strong id="coin-server-code-label">SRV-CSH-2026-MAIN</strong> • Format standar <code>08xxxxxxxxxx</code></p>
-            </div>
-            <div id="coin-center-alert"></div>
-            <form onsubmit="saveCoinPhone(event)" style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
-              <div class="field" style="flex:1; min-width:220px; margin:0;">
-                <label>Nomor HP / WhatsApp Client</label>
-                <input id="coin-wa-input" class="input" placeholder="Contoh: 081234567890" />
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <div style="font-size:14px; font-weight:700;">Nomor WhatsApp Client Aktif (Tersinkronisasi)</div>
+                <p style="font-size:12px; color:var(--muted);">Server: <strong id="coin-server-code-label">SRV-CSH-2026-MAIN</strong> • Tersinkron otomatis dengan No. Telepon Profil Toko (tidak dapat dikosongkan)</p>
               </div>
-              <button id="btn-coin-save-phone" type="submit" class="btn btn-primary">Simpan &amp; Cek Saldo</button>
-            </form>
+              <span id="coin-synced-phone-badge" class="badge badge-success" style="font-size:13px; padding:6px 12px;">-</span>
+            </div>
+            <div id="coin-center-alert" style="margin-top:8px;"></div>
           </div>
 
           <div class="stats-grid" style="margin-bottom:16px;">
@@ -747,7 +824,7 @@
             <div class="card" style="border-left:4px solid var(--success);">
               <div class="stat-label">Status Unlimited</div>
               <div id="pc-unlimited-val" class="stat-value" style="font-size:18px;">Tidak Aktif</div>
-              <div id="pc-unlimited-note" style="font-size:12px; color:var(--muted); margin-top:4px;">1 Transaksi = 1 Coin • 1 Ekspor = 50 Coin</div>
+              <div id="pc-unlimited-note" style="font-size:12px; color:var(--muted); margin-top:4px;">1 Transaksi = 1 Coin • Karyawan = 75 Coin • Cloud 1x = 100 Coin</div>
             </div>
           </div>
 
@@ -756,7 +833,7 @@
               <h3 style="font-size:17px; font-weight:800;">Pilih Paket Top-Up Coin &amp; Unlimited</h3>
               <span id="pc-last-pkg-sync" class="badge badge-primary">Terjadwal 24 Jam</span>
             </div>
-            <div id="coin-packages-grid" class="coin-pkg-grid"></div>
+            <div id="coin-packages-grid"></div>
           </div>
 
           <div id="coin-active-order-card" class="card hidden" style="margin-bottom:16px; border:2px solid var(--primary);"></div>
@@ -794,7 +871,18 @@
             </div>
           </div>
 
-          <div class="card" style="margin-bottom:16px;">
+          <div id="setup-cloud-fee-banner" class="alert alert-info">
+            Biaya Pendaftaran Cloud: <strong>100 Koin</strong> (berlaku <strong>HANYA 1 KALI</strong> per akun/No. WA; penyambungan ulang berikutnya 0 Koin).
+          </div>
+
+          <div id="setup-cloud-share-card" class="card hidden" style="margin-bottom:16px; border:1px solid #bbf7d0; background:#f0fdf4;">
+            <h4 style="font-size:15px; font-weight:800; color:var(--success); margin-bottom:6px;">Cloud Terhubung &amp; Aktif</h4>
+            <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">Bagikan konfigurasi di bawah ini jika ingin menghubungkan perangkat kasir lain ke database Cloud yang sama:</p>
+            <div id="setup-cloud-share-code" class="code-box" style="margin-bottom:10px;"></div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyCloudShareSnippet()">Salin URL &amp; Anon Key</button>
+          </div>
+
+          <div id="setup-cloud-forms-card" class="card" style="margin-bottom:16px;">
             <div class="brand-head">
               <div class="brand-logo">K</div>
               <div>
@@ -806,10 +894,10 @@
             <div id="setup-alert"></div>
 
             <!-- 1-Click Automated Flow -->
-            <div style="background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:14px;">
+            <div id="setup-1click-box" style="background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:14px;">
               <div style="font-size:13px; font-weight:800; color:var(--primary); margin-bottom:6px;">Otomatisasi 1-Klik (Direkomendasikan)</div>
               <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">
-                Masukkan <strong>Personal Access Token Supabase</strong> (<code>sbp_...</code>). Aplikasi akan otomatis membaca daftar project, mengambil kunci koneksi, membuat seluruh tabel SQL, dan mengirim data usaha yang sudah ada ke Cloud.
+                Masukkan <strong>Personal Access Token Supabase</strong> (<code>sbp_...</code>). Aplikasi akan otomatis membaca daftar project, mengambil kunci koneksi, membuat seluruh tabel SQL + RPC Koin, dan menyinkronkan data ke Cloud.
               </p>
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
                 <input id="setup-mgmt-token" class="input" type="password" style="flex:1; min-width:200px;" placeholder="Tempel Token sbp_..." />
@@ -830,7 +918,7 @@
             </div>
 
             <!-- Manual Toggle Fallback -->
-            <details style="margin-bottom:14px;">
+            <details id="setup-manual-details" style="margin-bottom:14px;">
               <summary style="cursor:pointer; font-size:13px; font-weight:700; color:var(--muted); padding:6px 0;">Atau masukkan URL &amp; Anon Key secara manual</summary>
               <div style="padding-top:10px;">
                 <div class="field">
@@ -848,26 +936,83 @@
                 <button id="btn-setup-connect" class="btn btn-outline" style="width:100%;" onclick="connectSupabase()">Test &amp; Hubungkan Manual</button>
               </div>
             </details>
+          </div>
 
-            <!-- Pusat Bantuan (WhatsApp Server) -->
-            <div id="setup-help-center" style="border-radius:12px; border:1px solid #fecaca; background:#fff5f5; padding:14px;">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                <div>
-                  <div style="font-size:12px; font-weight:800; color:var(--danger); text-transform:uppercase;">Pusat Bantuan</div>
-                  <div style="font-size:13px; font-weight:700; color:var(--text); margin-top:2px;">WhatsApp Server: <span id="setup-help-wa">081234567890</span></div>
-                  <div style="font-size:12px; color:var(--muted);">Butuh bantuan setup cloud atau aktivasi koin? Hubungi Admin Server.</div>
-                </div>
-                <div style="display:flex; gap:8px;">
-                  <button type="button" class="btn btn-danger btn-sm" onclick="openHelpCenterWhatsApp()">Chat WA</button>
-                  <button type="button" class="btn btn-ghost btn-sm" onclick="copyHelpCenterWhatsApp()">Salin No.</button>
-                </div>
+          <!-- Pusat Bantuan (WhatsApp Server) -->
+          <div id="setup-help-center" style="border-radius:12px; border:1px solid #fecaca; background:#fff5f5; padding:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div>
+                <div style="font-size:12px; font-weight:800; color:var(--danger); text-transform:uppercase;">Pusat Bantuan</div>
+                <div style="font-size:13px; font-weight:700; color:var(--text); margin-top:2px;">WhatsApp Server: <span id="setup-help-wa">081234567890</span></div>
+                <div style="font-size:12px; color:var(--muted);">Butuh bantuan setup cloud atau aktivasi koin? Hubungi Admin Server.</div>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button type="button" class="btn btn-danger btn-sm" onclick="openHelpCenterWhatsApp()">Chat WA</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="copyHelpCenterWhatsApp()">Salin No.</button>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- TAB: SETTINGS (Non-Database Settings Only: Google Sites HTML Embed + Panduan Lengkap) -->
+        <!-- TAB: SETTINGS (Profil Toko & Karyawan + Google Sites Embed) -->
         <section id="tab-settings" class="hidden">
+          <div class="card" style="margin-bottom:16px;">
+            <h3 style="font-size:17px; font-weight:800; color:var(--primary); margin-bottom:4px;">Profil Toko &amp; Nomor WA Client</h3>
+            <p style="font-size:12px; color:var(--muted); margin-bottom:12px;">Perubahan nomor telepon toko otomatis menyinkronkan No. WA Client di Pusat Coin dan diverifikasi unik (1 Nomor HP = 1 Akun).</p>
+            <div id="settings-profile-alert"></div>
+            <form onsubmit="saveStoreProfileSettings(event)">
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+                <div class="field">
+                  <label>Nama Pemilik *</label>
+                  <input id="set-owner-name" class="input" required />
+                </div>
+                <div class="field">
+                  <label>Nama Toko / Usaha *</label>
+                  <input id="set-store-name" class="input" required />
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+                <div class="field">
+                  <label>No. Telepon / WA Aktif (Tersinkron Coin) *</label>
+                  <input id="set-store-phone" class="input" required placeholder="08xxxxxxxxxx" />
+                </div>
+                <div class="field">
+                  <label>Alamat Toko</label>
+                  <input id="set-store-address" class="input" />
+                </div>
+              </div>
+              <div class="field">
+                <label>Catatan Kaki Struk</label>
+                <input id="set-receipt-note" class="input" />
+              </div>
+              <button type="submit" class="btn btn-primary">Simpan Profil Toko</button>
+            </form>
+          </div>
+
+          <div class="card" style="margin-bottom:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <div>
+                <h3 style="font-size:17px; font-weight:800;">Manajemen Karyawan</h3>
+                <p style="font-size:12px; color:var(--muted);">Menambah karyawan baru memotong <strong>75 Koin</strong> &amp; wajib memakai No. HP unik (1 Nomor = 1 Akun). Edit karyawan gratis.</p>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" onclick="openEmployeeModal()">+ Tambah Karyawan (-75 Koin)</button>
+            </div>
+            <div style="overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nama</th>
+                    <th>Username</th>
+                    <th>Role</th>
+                    <th>No. HP</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="settings-users-rows"></tbody>
+              </table>
+            </div>
+          </div>
+
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
               <div>
@@ -902,6 +1047,40 @@
     <button class="btn btn-sm nav-btn" data-tab="setup-cloud" onclick="switchTab('setup-cloud')">Cloud</button>
     <button class="btn btn-sm nav-btn" data-tab="settings" onclick="switchTab('settings')">Atur</button>
   </nav>
+
+  <!-- MANDATORY FIRST-RUN PROFILE MODAL (Cannot be skipped) -->
+  <div id="mandatory-profile-backdrop" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="brand-head" style="margin-bottom:8px;">
+        <div class="brand-logo" style="width:40px; height:40px; font-size:18px;">K</div>
+        <div>
+          <h3 style="font-size:18px; font-weight:800;">Lengkapi Profil Toko</h3>
+          <p style="font-size:12px; color:var(--muted);">Wajib diisi pertama kali agar No. WA Client &amp; Coin aktif otomatis</p>
+        </div>
+      </div>
+      <div id="mandatory-profile-alert"></div>
+      <form onsubmit="submitMandatoryProfile(event)">
+        <div class="field">
+          <label>Nama Pemilik / Owner *</label>
+          <input id="mp-owner-name" class="input" required placeholder="Contoh: Budi Santoso" oninput="validateMandatoryProfileForm()" />
+        </div>
+        <div class="field">
+          <label>Nama Toko / Usaha *</label>
+          <input id="mp-store-name" class="input" required placeholder="Contoh: Warung Maju Jaya" oninput="validateMandatoryProfileForm()" />
+        </div>
+        <div class="field">
+          <label>No. Telepon / WhatsApp Aktif *</label>
+          <input id="mp-phone" class="input" required placeholder="Contoh: 081234567890" oninput="validateMandatoryProfileForm()" />
+          <span style="font-size:11px; color:var(--muted);">Format Indonesia 08... atau 628... (otomatis terhubung ke Pusat Coin, 1 Nomor = 1 Akun)</span>
+        </div>
+        <div class="field">
+          <label>Alamat Toko (Opsional)</label>
+          <input id="mp-address" class="input" placeholder="Alamat lengkap usaha" />
+        </div>
+        <button id="btn-mp-save" type="submit" class="btn btn-primary" style="width:100%;" disabled>Simpan Profil &amp; Aktifkan Koin</button>
+      </form>
+    </div>
+  </div>
 
   <!-- MODAL -->
   <div id="modal-backdrop" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal()">
@@ -946,6 +1125,9 @@
       { id: "pkg-unl-1y", name: "Paket 1 Tahun Unlimited Coin", package_type: "NEGO", coin_amount: 0, duration_months: 12, price_idr: 0, description: "Nego langsung via WhatsApp Admin Server. Harga pasti lebih terjangkau dibanding langganan jangka pendek berulang." }
     ];
 
+    const ADD_KARYAWAN_COIN_COST = 75;
+    const REGISTER_CLOUD_COIN_COST = 100;
+
     const AUTO_INIT_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS public.users (
   id TEXT PRIMARY KEY,
@@ -954,6 +1136,8 @@ CREATE TABLE IF NOT EXISTS public.users (
   password TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'Karyawan',
   email TEXT NOT NULL DEFAULT '',
+  foto_url TEXT NOT NULL DEFAULT '',
+  no_telepon TEXT NOT NULL DEFAULT '',
   updated_at_ms BIGINT NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS public.store_settings (
@@ -1005,8 +1189,126 @@ CREATE TABLE IF NOT EXISTS public.transactions (
   customer_id TEXT,
   updated_at_ms BIGINT NOT NULL DEFAULT 0
 );
-INSERT INTO public.users (id, nama, username, password, role, email, updated_at_ms)
-VALUES ('USR-OWNER-1', 'Pemilik Usaha', 'owner', '123456', 'Owner', '', 1)
+CREATE TABLE IF NOT EXISTS public.custom_items_history (
+  id TEXT PRIMARY KEY,
+  nama_produk TEXT NOT NULL DEFAULT '',
+  satuan TEXT NOT NULL DEFAULT 'pcs',
+  harga_terakhir BIGINT NOT NULL DEFAULT 0,
+  usage_count INTEGER NOT NULL DEFAULT 1,
+  last_used_at_ms BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS public.coin_clients (
+  no_wa TEXT PRIMARY KEY,
+  customer_name TEXT NOT NULL DEFAULT '',
+  coin_free INTEGER NOT NULL DEFAULT 300,
+  coin_reguler INTEGER NOT NULL DEFAULT 0,
+  coin_cadangan INTEGER NOT NULL DEFAULT 100,
+  total_coins INTEGER GENERATED ALWAYS AS (GREATEST(0, coin_free + coin_reguler + coin_cadangan)) STORED,
+  is_unlimited BOOLEAN NOT NULL DEFAULT FALSE,
+  unlimited_until TIMESTAMPTZ,
+  stop_next_day BOOLEAN NOT NULL DEFAULT FALSE,
+  is_blocked_next_day BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS public.coin_cloud_registrations (
+  no_wa TEXT PRIMARY KEY,
+  ref_code TEXT NOT NULL DEFAULT '',
+  coins_charged INTEGER NOT NULL DEFAULT 100,
+  registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS public.coin_mutations (
+  id TEXT PRIMARY KEY,
+  no_wa TEXT NOT NULL,
+  action_type TEXT NOT NULL,
+  delta_coins INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'SUCCESS',
+  ref_code TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at_ms BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
+);
+CREATE OR REPLACE FUNCTION public.normalize_id_phone_628(raw TEXT)
+RETURNS TEXT LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE digits TEXT;
+BEGIN
+  digits := regexp_replace(COALESCE(raw, ''), '\\D', '', 'g');
+  IF digits = '' THEN RETURN ''; END IF;
+  IF digits LIKE '6208%' THEN digits := '62' || substr(digits, 4);
+  ELSIF digits LIKE '08%' THEN digits := '62' || substr(digits, 2);
+  ELSIF digits LIKE '8%' THEN digits := '62' || digits;
+  END IF;
+  IF digits LIKE '628%' AND length(digits) BETWEEN 11 AND 15 THEN RETURN digits; END IF;
+  RETURN '';
+END;
+$$;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS no_telepon TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_unique_normalized_phone
+  ON public.users (public.normalize_id_phone_628(no_telepon))
+  WHERE public.normalize_id_phone_628(no_telepon) <> '';
+CREATE OR REPLACE FUNCTION public.rpc_client_consume_action_coins(
+  p_no_wa TEXT,
+  p_action_type TEXT,
+  p_cost INTEGER DEFAULT NULL,
+  p_ref_code TEXT DEFAULT '',
+  p_app_signature TEXT DEFAULT ''
+) RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+  v_digits TEXT; v_phone08 TEXT; v_action TEXT := UPPER(TRIM(COALESCE(p_action_type, '')));
+  v_ref TEXT := TRIM(COALESCE(p_ref_code, '')); v_cost INTEGER; v_client RECORD;
+  v_available INTEGER; v_rem INTEGER; v_take_free INTEGER := 0; v_take_reg INTEGER := 0; v_take_cad INTEGER := 0;
+  v_new_total INTEGER := 0; v_existing_mut RECORD;
+BEGIN
+  v_digits := regexp_replace(COALESCE(p_no_wa, ''), '\\D', '', 'g');
+  IF v_digits LIKE '6208%' THEN v_phone08 := '0' || substr(v_digits, 4);
+  ELSIF v_digits LIKE '62%' THEN v_phone08 := '0' || substr(v_digits, 3);
+  ELSIF v_digits LIKE '8%' THEN v_phone08 := '0' || v_digits;
+  ELSE v_phone08 := v_digits; END IF;
+  IF v_phone08 NOT LIKE '08%' OR length(v_phone08) NOT BETWEEN 10 AND 14 THEN
+    RETURN jsonb_build_object('success', FALSE, 'message', 'Nomor WhatsApp 08... tidak valid.');
+  END IF;
+  IF v_action = 'ADD_KARYAWAN' THEN v_cost := COALESCE(p_cost, 75);
+  ELSIF v_action = 'REGISTER_CLOUD' THEN v_cost := COALESCE(p_cost, 100);
+  ELSE v_cost := GREATEST(1, COALESCE(p_cost, 1)); END IF;
+  INSERT INTO public.coin_clients (no_wa) VALUES (v_phone08) ON CONFLICT (no_wa) DO NOTHING;
+  SELECT * INTO v_client FROM public.coin_clients WHERE no_wa = v_phone08 FOR UPDATE;
+  IF v_ref <> '' THEN
+    SELECT * INTO v_existing_mut FROM public.coin_mutations WHERE no_wa = v_phone08 AND ref_code = v_ref AND action_type = v_action LIMIT 1;
+    IF FOUND THEN
+      v_new_total := GREATEST(0, COALESCE(v_client.coin_free,0) + COALESCE(v_client.coin_reguler,0) + COALESCE(v_client.coin_cadangan,0));
+      RETURN jsonb_build_object('success', TRUE, 'action_type', v_action, 'coins_charged', ABS(v_existing_mut.delta_coins), 'already_processed', TRUE,
+        'client', jsonb_build_object('no_wa', v_phone08, 'coin_free', v_client.coin_free, 'coin_reguler', v_client.coin_reguler, 'coin_cadangan', v_client.coin_cadangan, 'total_coins', v_new_total, 'is_unlimited', COALESCE(v_client.is_unlimited, FALSE)));
+    END IF;
+  END IF;
+  IF v_action = 'REGISTER_CLOUD' AND EXISTS (SELECT 1 FROM public.coin_cloud_registrations WHERE no_wa = v_phone08) THEN
+    v_new_total := GREATEST(0, COALESCE(v_client.coin_free,0) + COALESCE(v_client.coin_reguler,0) + COALESCE(v_client.coin_cadangan,0));
+    RETURN jsonb_build_object('success', TRUE, 'action_type', v_action, 'coins_charged', 0, 'already_registered', TRUE,
+      'client', jsonb_build_object('no_wa', v_phone08, 'coin_free', v_client.coin_free, 'coin_reguler', v_client.coin_reguler, 'coin_cadangan', v_client.coin_cadangan, 'total_coins', v_new_total, 'is_unlimited', COALESCE(v_client.is_unlimited, FALSE)));
+  END IF;
+  v_available := GREATEST(0, COALESCE(v_client.coin_free,0) + COALESCE(v_client.coin_reguler,0) + COALESCE(v_client.coin_cadangan,0));
+  IF COALESCE(v_client.is_unlimited, FALSE) THEN
+    IF v_action = 'REGISTER_CLOUD' THEN INSERT INTO public.coin_cloud_registrations (no_wa, ref_code, coins_charged) VALUES (v_phone08, v_ref, 0) ON CONFLICT (no_wa) DO NOTHING; END IF;
+    INSERT INTO public.coin_mutations (id, no_wa, action_type, delta_coins, balance_after, status, ref_code, description) VALUES (md5(v_phone08 || v_action || clock_timestamp()::TEXT), v_phone08, v_action, 0, v_available, 'SUCCESS', v_ref, 'Unlimited aktif');
+    RETURN jsonb_build_object('success', TRUE, 'action_type', v_action, 'coins_charged', 0, 'client', jsonb_build_object('no_wa', v_phone08, 'coin_free', v_client.coin_free, 'coin_reguler', v_client.coin_reguler, 'coin_cadangan', v_client.coin_cadangan, 'total_coins', v_available, 'is_unlimited', TRUE));
+  END IF;
+  IF v_available < v_cost THEN
+    INSERT INTO public.coin_mutations (id, no_wa, action_type, delta_coins, balance_after, status, ref_code, description) VALUES (md5(v_phone08 || v_action || clock_timestamp()::TEXT), v_phone08, v_action, 0, v_available, 'REJECTED_INSUFFICIENT', v_ref, 'Saldo koin tidak mencukupi');
+    RETURN jsonb_build_object('success', FALSE, 'message', format('Saldo Coin tidak mencukupi (%s Koin dibutuhkan, sisa %s Koin).', v_cost, v_available));
+  END IF;
+  v_rem := v_cost;
+  v_take_free := LEAST(GREATEST(0, v_client.coin_free), v_rem); v_rem := v_rem - v_take_free;
+  v_take_reg := LEAST(GREATEST(0, v_client.coin_reguler), v_rem); v_rem := v_rem - v_take_reg;
+  v_take_cad := LEAST(GREATEST(0, v_client.coin_cadangan), v_rem);
+  UPDATE public.coin_clients SET coin_free = GREATEST(0, coin_free - v_take_free), coin_reguler = GREATEST(0, coin_reguler - v_take_reg), coin_cadangan = GREATEST(0, coin_cadangan - v_take_cad), updated_at = NOW() WHERE no_wa = v_phone08;
+  v_new_total := v_available - v_cost;
+  IF v_action = 'REGISTER_CLOUD' THEN INSERT INTO public.coin_cloud_registrations (no_wa, ref_code, coins_charged) VALUES (v_phone08, v_ref, v_cost) ON CONFLICT (no_wa) DO NOTHING; END IF;
+  INSERT INTO public.coin_mutations (id, no_wa, action_type, delta_coins, balance_after, status, ref_code, description) VALUES (md5(v_phone08 || v_action || clock_timestamp()::TEXT), v_phone08, v_action, -v_cost, v_new_total, 'SUCCESS', v_ref, format('Potong %s koin untuk %s', v_cost, v_action));
+  RETURN jsonb_build_object('success', TRUE, 'action_type', v_action, 'coins_charged', v_cost,
+    'client', jsonb_build_object('no_wa', v_phone08, 'coin_free', GREATEST(0, v_client.coin_free - v_take_free), 'coin_reguler', GREATEST(0, v_client.coin_reguler - v_take_reg), 'coin_cadangan', GREATEST(0, v_client.coin_cadangan - v_take_cad), 'total_coins', v_new_total, 'is_unlimited', FALSE));
+END;
+$$;
+INSERT INTO public.users (id, nama, username, password, role, email, no_telepon, updated_at_ms)
+VALUES ('USR-OWNER-1', '', 'owner', '123456', 'Owner', '', '', 1)
 ON CONFLICT (username) DO NOTHING;
 INSERT INTO public.store_settings (id, nama_warung, alamat, no_telepon, catatan_struk, updated_at_ms)
 VALUES ('STORE-1', 'Kasir KU', '', '', 'Terima kasih telah berbelanja!', 1)
@@ -1100,6 +1402,45 @@ ON CONFLICT (id) DO NOTHING;
           p_ref_code: refCode,
           p_app_signature: this.config.clientAccessKey
         });
+      }
+      async consumeActionCoins(rawPhone, actionType, cost, refCode = "") {
+        const phone = CoinServerConnector.normalizePhone08(rawPhone);
+        try {
+          const res = await this.rpc("rpc_client_consume_action_coins", {
+            p_no_wa: phone,
+            p_action_type: actionType,
+            p_cost: cost,
+            p_ref_code: refCode,
+            p_app_signature: this.config.clientAccessKey
+          });
+          if (res && res.success === false) {
+            throw new Error(res.message || `Saldo Coin tidak mencukupi (${cost} Koin dibutuhkan).`);
+          }
+          return res;
+        } catch (err) {
+          const msg = String(err?.message || "").toLowerCase();
+          if (msg.includes("could not find the function") || msg.includes("pgrst202") || err?.httpStatus === 404) {
+            // Fallback to client Supabase or step-based rpc_client_consume_coins
+            const status = await this.getStatus(phone);
+            const c = status?.client;
+            const total = c ? Number(c.total_coins ?? (Number(c.coin_free || 0) + Number(c.coin_reguler || 0) + Number(c.coin_cadangan || 0))) : 0;
+            if (c && !c.is_unlimited && total < cost) {
+              throw new Error(`Saldo Coin tidak mencukupi (${cost} Koin dibutuhkan, sisa ${total} Koin).`);
+            }
+            if (!c?.is_unlimited && actionType === "ADD_KARYAWAN") {
+              for (let i = 0; i < cost; i++) {
+                await this.rpc("rpc_client_consume_coins", {
+                  p_no_wa: phone,
+                  p_action_type: "TRANSAKSI",
+                  p_ref_code: `${refCode}-K${i + 1}`,
+                  p_app_signature: this.config.clientAccessKey
+                });
+              }
+            }
+            return { success: true, coins_charged: c?.is_unlimited ? 0 : cost };
+          }
+          throw err;
+        }
       }
       async createOrder(rawPhone, packageId) {
         const phone = CoinServerConnector.normalizePhone08(rawPhone);
@@ -1267,6 +1608,8 @@ ON CONFLICT (id) DO NOTHING;
       LOW_COIN_SETUP_PROMPTED: "kasirku_low_coin_setup_prompted",
       COIN_PKG_CACHE: "kasirku_coin_pkg_cache",
       COIN_PKG_SYNC_MS: "kasirku_coin_pkg_sync_ms",
+      CLOUD_REGISTERED_PHONES: "kasirku_cloud_registered_phones",
+      HIDE_DASH_SALDO: "kasirku_hide_dash_saldo",
       OWNER_BACKUP: "kasirku_web_owner_backup",
       STORE_BACKUP: "kasirku_web_store_backup",
       OUTBOX: "kasirku_web_outbox_v1",
@@ -1395,6 +1738,60 @@ ON CONFLICT (id) DO NOTHING;
       }
     }
 
+    function loadCloudRegisteredPhones() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(STORAGE_KEYS.CLOUD_REGISTERED_PHONES) || "[]");
+        return Array.isArray(arr) ? arr : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function isCloudRegisteredForPhone(phone08) {
+      if (!phone08) return false;
+      return loadCloudRegisteredPhones().includes(phone08);
+    }
+
+    function markCloudRegisteredForPhone(phone08) {
+      if (!phone08) return;
+      const set = new Set(loadCloudRegisteredPhones());
+      set.add(phone08);
+      try {
+        localStorage.setItem(STORAGE_KEYS.CLOUD_REGISTERED_PHONES, JSON.stringify(Array.from(set)));
+      } catch (_) {}
+    }
+
+    function normalizePhone628(raw) {
+      const digits = String(raw || "").replace(/\D/g, "");
+      if (!digits) return "";
+      let n = digits;
+      if (n.startsWith("6208")) n = "62" + n.slice(3);
+      else if (n.startsWith("628")) n = digits;
+      else if (n.startsWith("08")) n = "62" + n.slice(1);
+      else if (n.startsWith("8")) n = "62" + n;
+      else return "";
+      return n.startsWith("628") && n.length >= 11 && n.length <= 15 ? n : "";
+    }
+
+    function normalizePhone08Safe(raw) {
+      const n628 = normalizePhone628(raw);
+      return n628 ? "0" + n628.slice(2) : "";
+    }
+
+    function extractManagementToken(raw) {
+      const cleaned = String(raw || "").replace(/[\u200B\uFEFF]/g, "").trim();
+      const match = cleaned.match(/sbp_[A-Za-z0-9._:-]+/);
+      return match ? match[0].trim() : "";
+    }
+
+    function isJwtToken(key) {
+      return /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(String(key || "").trim());
+    }
+
+    function isCloudConnected() {
+      return state.storageMode === "CLOUD" && Boolean(state.url && state.key);
+    }
+
     const state = {
       storageMode: localStorage.getItem(STORAGE_KEYS.MODE) || "INTERNAL",
       url: localStorage.getItem(STORAGE_KEYS.URL) || "",
@@ -1406,12 +1803,18 @@ ON CONFLICT (id) DO NOTHING;
         no_telepon: "",
         catatan_struk: "Terima kasih telah berbelanja!"
       },
-      ownerBackup: JSON.parse(localStorage.getItem(STORAGE_KEYS.OWNER_BACKUP) || "null") || { nama: "", username: "" },
+      ownerBackup: JSON.parse(localStorage.getItem(STORAGE_KEYS.OWNER_BACKUP) || "null") || { nama: "", username: "owner", no_telepon: "" },
+      users: [],
       products: [],
       customers: [],
       transactions: [],
+      customItemsHistory: [],
       cart: [],
       selectedCategory: "Semua",
+      posEntryMode: "CATALOG",
+      posOrderMode: "Bayar Langsung",
+      showCheckoutCustomer: false,
+      hideDashboardSaldo: localStorage.getItem(STORAGE_KEYS.HIDE_DASH_SALDO) === "1",
       payMethod: "Tunai",
       activeTab: "dashboard",
       coinPhone: localStorage.getItem(STORAGE_KEYS.COIN_WA) || "",
@@ -1423,6 +1826,7 @@ ON CONFLICT (id) DO NOTHING;
       coinError: "",
       webEmbedUrl: localStorage.getItem(STORAGE_KEYS.WEB_EMBED_URL) || DEFAULT_WEB_APP_URL,
       isFlushingOutbox: false,
+      cloudAutoSyncTimer: null,
       orderApprovalUnsub: null,
       orderToastTimer: null,
       lastApprovedToastOrderCode: ""
@@ -1444,15 +1848,16 @@ ON CONFLICT (id) DO NOTHING;
       el.innerHTML = `<div class="alert ${cls}">${esc(msg)}</div>`;
     }
 
-    async function sbFetch(path, options = {}) {
-      const cleanUrl = state.url.replace(/\/+$/, "");
+    async function sbFetch(path, options = {}, customUrl = null, customKey = null) {
+      const cleanUrl = (customUrl || state.url || "").replace(/\/+$/, "");
+      const key = (customKey || state.key || "").trim();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 9000);
       try {
         const headers = {
-          apikey: state.key,
-          Authorization: `Bearer ${state.key}`,
+          apikey: key,
           "Content-Type": "application/json",
+          ...(isJwtToken(key) ? { Authorization: `Bearer ${key}` } : {}),
           ...(options.headers || {})
         };
         const res = await fetch(`${cleanUrl}/rest/v1/${path}`, { ...options, signal: controller.signal, headers });
@@ -1471,21 +1876,38 @@ ON CONFLICT (id) DO NOTHING;
       }
     }
 
+    async function persistLocalSnapshot() {
+      await ResilientWebSyncEngine.saveSnapshot({
+        settings: state.settings,
+        ownerBackup: state.ownerBackup,
+        users: state.users,
+        products: state.products,
+        customers: state.customers,
+        transactions: state.transactions,
+        customItemsHistory: state.customItemsHistory
+      });
+    }
+
     async function activateInternalMode() {
       state.storageMode = "INTERNAL";
       localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
+      stopCloudAutoSync();
       const snap = await ResilientWebSyncEngine.loadSnapshot();
       if (snap) {
+        state.users = Array.isArray(snap.users) ? snap.users : [];
         state.products = Array.isArray(snap.products) ? snap.products : [];
         state.customers = Array.isArray(snap.customers) ? snap.customers : [];
         state.transactions = Array.isArray(snap.transactions) ? snap.transactions : [];
+        state.customItemsHistory = Array.isArray(snap.customItemsHistory) ? snap.customItemsHistory : [];
         if (snap.settings) state.settings = snap.settings;
+        if (snap.ownerBackup) state.ownerBackup = snap.ownerBackup;
       }
       state.user = {
         id: "USR-INTERNAL-OWNER",
-        nama: state.ownerBackup?.nama || "Pemilik Usaha",
-        username: "owner",
-        role: "Owner"
+        nama: state.ownerBackup?.nama || "",
+        username: state.ownerBackup?.username || "owner",
+        role: "Owner",
+        no_telepon: state.ownerBackup?.no_telepon || state.settings?.no_telepon || ""
       };
       localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
       routeViews();
@@ -1505,6 +1927,13 @@ ON CONFLICT (id) DO NOTHING;
               catatan_struk: state.settings.catatan_struk || "Terima kasih telah berbelanja!",
               updated_at_ms: Date.now()
             })
+          }).catch(() => {});
+        }
+        if (Array.isArray(state.users) && state.users.length) {
+          await sbFetch("users", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(state.users)
           }).catch(() => {});
         }
         if (Array.isArray(state.products) && state.products.length) {
@@ -1528,7 +1957,153 @@ ON CONFLICT (id) DO NOTHING;
             body: JSON.stringify(state.transactions)
           }).catch(() => {});
         }
+        if (Array.isArray(state.customItemsHistory) && state.customItemsHistory.length) {
+          await sbFetch("custom_items_history", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(state.customItemsHistory)
+          }).catch(() => {});
+        }
       } catch (_) {}
+    }
+
+    function startCloudAutoSync() {
+      stopCloudAutoSync();
+      if (!isCloudConnected()) return;
+      state.cloudAutoSyncTimer = setInterval(() => {
+        if (isCloudConnected() && document.visibilityState === "visible" && state.user) {
+          syncAll(false);
+        }
+      }, 45000);
+    }
+
+    function stopCloudAutoSync() {
+      if (state.cloudAutoSyncTimer) {
+        clearInterval(state.cloudAutoSyncTimer);
+        state.cloudAutoSyncTimer = null;
+      }
+    }
+
+    function syncCoinPhoneFromStoreProfile() {
+      const p08 = normalizePhone08Safe(state.settings?.no_telepon || state.user?.no_telepon || state.ownerBackup?.no_telepon || "");
+      if (p08 && p08 !== state.coinPhone) {
+        state.coinPhone = p08;
+        localStorage.setItem(STORAGE_KEYS.COIN_WA, p08);
+      }
+    }
+
+    function checkMandatoryProfileModal() {
+      const backdrop = document.getElementById("mandatory-profile-backdrop");
+      if (!backdrop) return;
+      const isOwner = !state.user || String(state.user.role || "Owner").toLowerCase() === "owner";
+      if (!isOwner) {
+        backdrop.classList.add("hidden");
+        return;
+      }
+      const ownerName = (state.user?.nama || state.ownerBackup?.nama || "").trim();
+      const storeName = (state.settings?.nama_warung || "").trim();
+      const phoneRaw = (state.settings?.no_telepon || state.user?.no_telepon || state.coinPhone || "").trim();
+      const needsProfile = !ownerName || !storeName || storeName === "Kasir KU" && !phoneRaw || !normalizePhone628(phoneRaw);
+      if (needsProfile) {
+        document.getElementById("mp-owner-name").value = ownerName;
+        document.getElementById("mp-store-name").value = storeName === "Kasir KU" && !phoneRaw ? "" : storeName;
+        document.getElementById("mp-phone").value = normalizePhone08Safe(phoneRaw) || phoneRaw;
+        document.getElementById("mp-address").value = state.settings?.alamat || "";
+        validateMandatoryProfileForm();
+        backdrop.classList.remove("hidden");
+      } else {
+        backdrop.classList.add("hidden");
+      }
+    }
+
+    function validateMandatoryProfileForm() {
+      const owner = (document.getElementById("mp-owner-name")?.value || "").trim();
+      const store = (document.getElementById("mp-store-name")?.value || "").trim();
+      const phone = (document.getElementById("mp-phone")?.value || "").trim();
+      const valid = owner.length > 0 && store.length > 0 && Boolean(normalizePhone628(phone));
+      const btn = document.getElementById("btn-mp-save");
+      if (btn) btn.disabled = !valid;
+      return valid;
+    }
+
+    function findPhoneConflict(phoneRaw, ignoreUserId = "") {
+      const norm = normalizePhone628(phoneRaw);
+      if (!norm) return null;
+      return (state.users || []).find((u) => {
+        if (ignoreUserId && u.id === ignoreUserId) return false;
+        return normalizePhone628(u.no_telepon) === norm;
+      }) || null;
+    }
+
+    async function submitMandatoryProfile(ev) {
+      ev.preventDefault();
+      if (!validateMandatoryProfileForm()) {
+        showAlert("mandatory-profile-alert", "Nama Pemilik, Nama Toko, dan No. HP/WA valid (08.../628...) wajib diisi.", "error");
+        return;
+      }
+      const ownerName = document.getElementById("mp-owner-name").value.trim();
+      const storeName = document.getElementById("mp-store-name").value.trim();
+      const rawPhone = document.getElementById("mp-phone").value.trim();
+      const address = document.getElementById("mp-address").value.trim();
+      const phone628 = normalizePhone628(rawPhone);
+      const phone08 = normalizePhone08Safe(rawPhone);
+
+      const ownerId = state.user?.id || "USR-OWNER-1";
+      const conflict = findPhoneConflict(phone628, ownerId);
+      if (conflict) {
+        showAlert("mandatory-profile-alert", `Nomor HP sudah terdaftar pada akun lain (${conflict.nama || conflict.username}).`, "error");
+        return;
+      }
+
+      state.settings = {
+        ...state.settings,
+        id: state.settings?.id || "STORE-1",
+        nama_warung: storeName,
+        alamat: address,
+        no_telepon: phone628,
+        updated_at_ms: Date.now()
+      };
+      localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
+
+      state.ownerBackup = { nama: ownerName, username: state.user?.username || "owner", no_telepon: phone628 };
+      localStorage.setItem(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
+
+      if (state.user) {
+        state.user = { ...state.user, nama: ownerName, no_telepon: phone628 };
+        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+      }
+      const uIdx = state.users.findIndex((u) => u.id === ownerId || String(u.role || "").toLowerCase() === "owner");
+      if (uIdx >= 0) {
+        state.users[uIdx] = { ...state.users[uIdx], nama: ownerName, no_telepon: phone628, updated_at_ms: Date.now() };
+      } else {
+        state.users.unshift({
+          id: ownerId, nama: ownerName, username: state.user?.username || "owner",
+          password: state.user?.password || "123456", role: "Owner", email: "", no_telepon: phone628, updated_at_ms: Date.now()
+        });
+      }
+
+      state.coinPhone = phone08;
+      localStorage.setItem(STORAGE_KEYS.COIN_WA, phone08);
+      await persistLocalSnapshot();
+
+      if (isCloudConnected()) {
+        await sbFetch("store_settings", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(state.settings)
+        }).catch(() => {});
+        await sbFetch("users", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(state.users[0])
+        }).catch(() => {});
+      }
+
+      document.getElementById("mandatory-profile-backdrop").classList.add("hidden");
+      syncOrderApprovalSubscription();
+      await refreshCoinStatus(false);
+      renderAll();
+      showAlert("app-toast", `Profil toko tersimpan & No. WA Client (${phone08}) otomatis terkonfirmasi!`, "success");
     }
 
     function routeViews() {
@@ -1542,23 +2117,31 @@ ON CONFLICT (id) DO NOTHING;
         state.storageMode = "INTERNAL";
         localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
       }
+      if (!isCloudConnected()) {
+        stopCloudAutoSync();
+      }
       if (state.storageMode === "CLOUD" && !state.user) {
         vLogin.classList.remove("hidden");
         loadStoreTitleForLogin();
         return;
       }
       if (!state.user) {
-        state.user = { id: "USR-INTERNAL-OWNER", nama: state.ownerBackup?.nama || "Pemilik Usaha", username: "owner", role: "Owner" };
+        state.user = {
+          id: "USR-INTERNAL-OWNER",
+          nama: state.ownerBackup?.nama || "",
+          username: state.ownerBackup?.username || "owner",
+          role: "Owner",
+          no_telepon: state.ownerBackup?.no_telepon || state.settings?.no_telepon || ""
+        };
         localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
       }
       vApp.classList.remove("hidden");
       mNav.classList.remove("hidden");
-      const isCloud = state.storageMode === "CLOUD" && Boolean(state.url && state.key);
+      const isCloud = isCloudConnected();
       document.getElementById("sidebar-logout-btn")?.classList.toggle("hidden", !isCloud);
       document.getElementById("topbar-logout-btn")?.classList.toggle("hidden", !isCloud);
 
-      const coinInput = document.getElementById("coin-wa-input");
-      if (coinInput) coinInput.value = state.coinPhone || "";
+      syncCoinPhoneFromStoreProfile();
       const webUrlInput = document.getElementById("settings-web-url");
       if (webUrlInput) webUrlInput.value = state.webEmbedUrl || DEFAULT_WEB_APP_URL;
       const setupWa = document.getElementById("setup-help-wa");
@@ -1569,14 +2152,17 @@ ON CONFLICT (id) DO NOTHING;
       syncAll(false);
       syncCoinPackagesDaily(false);
       syncOrderApprovalSubscription();
+      if (isCloud) startCloudAutoSync();
+      checkMandatoryProfileModal();
     }
 
     // 1-Click Supabase Management API setup + Auto SQL Init
     async function fetchSupabaseProjects() {
-      const token = (document.getElementById("setup-mgmt-token").value || "").trim();
+      const rawToken = document.getElementById("setup-mgmt-token").value || "";
+      const token = extractManagementToken(rawToken);
       const statusEl = document.getElementById("setup-1click-status");
       if (!token) {
-        showAlert("setup-alert", "Tempel Personal Access Token (sbp_...) terlebih dahulu.", "error");
+        showAlert("setup-alert", "Token Access Supabase tidak valid. Pastikan mengandung awalan 'sbp_...'.", "error");
         return;
       }
       const btn = document.getElementById("btn-fetch-projects");
@@ -1585,6 +2171,11 @@ ON CONFLICT (id) DO NOTHING;
       showAlert("setup-alert", "");
       statusEl.textContent = "Mengambil daftar project Supabase Anda...";
       try {
+        // Non-fatal check on /v1/organizations (for account scoping diagnostics if needed)
+        await fetch("https://api.supabase.com/v1/organizations", {
+          headers: { Authorization: `Bearer ${token}` }
+        }).catch(() => null);
+
         const res = await fetch("https://api.supabase.com/v1/projects", {
           headers: { Authorization: `Bearer ${token}` }
         });
@@ -1596,7 +2187,7 @@ ON CONFLICT (id) DO NOTHING;
         const sel = document.getElementById("setup-project-select");
         sel.innerHTML = projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.id)} • ${esc(p.region || "")})</option>`).join("");
         document.getElementById("setup-projects-area").classList.remove("hidden");
-        statusEl.textContent = `${projects.length} project ditemukan. Pilih project lalu tekan 1 tombol di atas.`;
+        statusEl.textContent = `${projects.length} project ditemukan. Pilih project lalu tekan tombol di bawah.`;
       } catch (err) {
         statusEl.textContent = "";
         showAlert("setup-alert", `Gagal mengambil project: ${err.message}`, "error");
@@ -1606,8 +2197,28 @@ ON CONFLICT (id) DO NOTHING;
       }
     }
 
+    async function ensureRegisterCloudCoinFee() {
+      if (!state.coinPhone) {
+        throw new Error("No. WA Client belum dikonfirmasi. Lengkapi Profil Toko terlebih dahulu.");
+      }
+      if (isCloudRegisteredForPhone(state.coinPhone)) {
+        return { alreadyRegistered: true, coinsCharged: 0 };
+      }
+      const res = await coinClient.consumeActionCoins(
+        state.coinPhone,
+        "REGISTER_CLOUD",
+        REGISTER_CLOUD_COIN_COST,
+        `REG-CLOUD-WEB-${state.coinPhone}`
+      );
+      markCloudRegisteredForPhone(state.coinPhone);
+      if (res?.client) {
+        state.coinStatus = { ...(state.coinStatus || {}), client: { ...(state.coinStatus?.client || {}), ...res.client } };
+      }
+      return { alreadyRegistered: Boolean(res?.already_registered), coinsCharged: Number(res?.coins_charged || 0) };
+    }
+
     async function oneClickConnectAndInit() {
-      const token = (document.getElementById("setup-mgmt-token").value || "").trim();
+      const token = extractManagementToken(document.getElementById("setup-mgmt-token").value || "");
       const ref = document.getElementById("setup-project-select").value;
       const statusEl = document.getElementById("setup-1click-status");
       const btn = document.getElementById("btn-oneclick-connect");
@@ -1616,19 +2227,33 @@ ON CONFLICT (id) DO NOTHING;
       btn.textContent = "Menghubungkan & Membuat Tabel...";
       showAlert("setup-alert", "");
       try {
-        statusEl.textContent = "1/3 Mengambil API Keys project...";
+        statusEl.textContent = "1/4 Mengambil API Keys project...";
         const keysRes = await fetch(`https://api.supabase.com/v1/projects/${encodeURIComponent(ref)}/api-keys?reveal=true`, {
           headers: { Authorization: `Bearer ${token}` }
         });
         const keys = await keysRes.json();
         if (!keysRes.ok) throw new Error(keys?.message || `Gagal ambil API keys (HTTP ${keysRes.status})`);
-        const anonObj = (Array.isArray(keys) ? keys : []).find((k) =>
-          (k.name === "anon" || k.name === "default" || String(k.api_key || "").startsWith("eyJ") || String(k.api_key || "").startsWith("sb_publishable_"))
-        );
-        const anonKey = anonObj?.api_key || "";
-        if (!anonKey) throw new Error("Anon / Publishable Key tidak ditemukan pada project ini.");
+        const validKeys = (Array.isArray(keys) ? keys : []).filter((k) => {
+          const apiKey = String(k.api_key || "").trim();
+          const nm = String(k.name || "").toLowerCase();
+          const tp = String(k.type || "").toLowerCase();
+          const isSecret = nm.includes("service") || nm.includes("secret") || tp.includes("service") || tp.includes("secret");
+          return !isSecret && apiKey.length >= 20 && !apiKey.includes("••••") && !apiKey.includes("****");
+        });
+        const anonObj = validKeys.find((k) => String(k.name || "").toLowerCase() === "anon")
+          || validKeys.find((k) => String(k.type || "").toLowerCase() === "publishable")
+          || validKeys.find((k) => {
+            const nm = String(k.name || "").toLowerCase();
+            return nm.includes("anon") || nm.includes("publishable") || nm.includes("default");
+          })
+          || validKeys.find((k) => {
+            const ak = String(k.api_key || "").trim();
+            return ak.startsWith("eyJ") || ak.startsWith("sb_publishable_");
+          });
+        const anonKey = String(anonObj?.api_key || "").trim();
+        if (!anonKey) throw new Error("Anon / Publishable Key lengkap tidak ditemukan pada project ini.");
 
-        statusEl.textContent = "2/3 Membuat tabel database otomatis (SQL Migration)...";
+        statusEl.textContent = "2/4 Membuat tabel database & fungsi RPC Koin otomatis...";
         const sqlRes = await fetch(`https://api.supabase.com/v1/projects/${encodeURIComponent(ref)}/database/query`, {
           method: "POST",
           headers: {
@@ -1642,13 +2267,16 @@ ON CONFLICT (id) DO NOTHING;
           throw new Error(errBody?.message || `Gagal inisialisasi tabel SQL (HTTP ${sqlRes.status})`);
         }
 
-        statusEl.textContent = "3/3 Menguji koneksi & menyinkronkan data ke Cloud...";
+        statusEl.textContent = "3/4 Memverifikasi koneksi & biaya Cloud (100 Koin 1x)...";
         const url = `https://${ref}.supabase.co`;
+        await sbFetch("users?select=id&limit=1", {}, url, anonKey);
+        const cloudFee = await ensureRegisterCloudCoinFee();
+
+        statusEl.textContent = "4/4 Menyinkronkan data ke Cloud...";
         const prevMode = state.storageMode;
         state.storageMode = "CLOUD";
         state.url = url;
         state.key = anonKey;
-        await sbFetch("users?select=id&limit=1");
         localStorage.setItem(STORAGE_KEYS.MODE, "CLOUD");
         localStorage.setItem(STORAGE_KEYS.URL, url);
         localStorage.setItem(STORAGE_KEYS.KEY, anonKey);
@@ -1656,7 +2284,10 @@ ON CONFLICT (id) DO NOTHING;
           await pushLocalDataToCloudOnConnect();
         }
         statusEl.textContent = "Cloud Supabase aktif & seluruh data tersinkron otomatis.";
-        showAlert("setup-alert", "Berhasil terhubung ke Cloud Supabase! Seluruh data usaha Anda langsung tersinkron.", "success");
+        const feeMsg = cloudFee.coinsCharged > 0
+          ? ` (${cloudFee.coinsCharged} Koin terpotong 1x untuk aktivasi Cloud)`
+          : " (Sudah terdaftar sebelumnya, 0 Koin)";
+        showAlert("setup-alert", `Berhasil terhubung ke Cloud Supabase!${feeMsg}`, "success");
         routeViews();
       } catch (err) {
         state.storageMode = "INTERNAL";
@@ -1688,6 +2319,10 @@ ON CONFLICT (id) DO NOTHING;
         showAlert("setup-alert", "URL Supabase harus diawali https://", "error");
         return;
       }
+      if (extractManagementToken(key)) {
+        showAlert("setup-alert", "Token 'sbp_...' adalah Management Token — gunakan kotak Otomatisasi 1-Klik di atas.", "error");
+        return;
+      }
       if (!key || key.includes("service_role") || key.startsWith("sb_secret_")) {
         showAlert("setup-alert", "Gunakan Anon / Publishable Key yang valid (bukan service_role/secret).", "error");
         return;
@@ -1697,18 +2332,22 @@ ON CONFLICT (id) DO NOTHING;
       btn.textContent = "Menghubungkan...";
       showAlert("setup-alert", "");
       try {
+        await sbFetch("users?select=id&limit=1", {}, url, key);
+        const cloudFee = await ensureRegisterCloudCoinFee();
         const prevMode = state.storageMode;
         state.storageMode = "CLOUD";
         state.url = url;
         state.key = key;
-        await sbFetch("users?select=id&limit=1");
         localStorage.setItem(STORAGE_KEYS.MODE, "CLOUD");
         localStorage.setItem(STORAGE_KEYS.URL, url);
         localStorage.setItem(STORAGE_KEYS.KEY, key);
         if (prevMode !== "CLOUD") {
           await pushLocalDataToCloudOnConnect();
         }
-        showAlert("setup-alert", "Cloud Supabase berhasil terhubung!", "success");
+        const feeMsg = cloudFee.coinsCharged > 0
+          ? ` (${cloudFee.coinsCharged} Koin terpotong 1x)`
+          : " (Terdaftar / 0 Koin)";
+        showAlert("setup-alert", `Cloud Supabase berhasil terhubung!${feeMsg}`, "success");
         routeViews();
       } catch (err) {
         state.storageMode = "INTERNAL";
@@ -1736,7 +2375,14 @@ ON CONFLICT (id) DO NOTHING;
       showAlert("setup-alert", `Nomor WhatsApp Server (${rawAdmin}) disalin.`, "success");
     }
 
+    function copyCloudShareSnippet() {
+      const snippet = `SUPABASE_URL=${state.url}\nSUPABASE_ANON_KEY=${state.key}`;
+      navigator.clipboard?.writeText(snippet);
+      showAlert("app-toast", "URL & Anon Key Cloud disalin.", "success");
+    }
+
     function disconnectDatabase() {
+      stopCloudAutoSync();
       localStorage.removeItem(STORAGE_KEYS.URL);
       localStorage.removeItem(STORAGE_KEYS.KEY);
       state.storageMode = "INTERNAL";
@@ -1744,7 +2390,13 @@ ON CONFLICT (id) DO NOTHING;
       state.url = "";
       state.key = "";
       if (!state.user) {
-        state.user = { id: "USR-INTERNAL-OWNER", nama: state.ownerBackup?.nama || "Pemilik Usaha", username: "owner", role: "Owner" };
+        state.user = {
+          id: "USR-INTERNAL-OWNER",
+          nama: state.ownerBackup?.nama || "",
+          username: state.ownerBackup?.username || "owner",
+          role: "Owner",
+          no_telepon: state.ownerBackup?.no_telepon || state.settings?.no_telepon || ""
+        };
         localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
       }
       routeViews();
@@ -1803,21 +2455,21 @@ ON CONFLICT (id) DO NOTHING;
 
     async function syncAll(showFeedback) {
       const statusEl = document.getElementById("sync-status-text");
-      if (state.storageMode !== "CLOUD" || !state.url || !state.key) {
+      if (!isCloudConnected()) {
         const snap = await ResilientWebSyncEngine.loadSnapshot();
         if (snap) {
+          state.users = Array.isArray(snap.users) ? snap.users : state.users;
           state.products = Array.isArray(snap.products) ? snap.products : state.products;
           state.customers = Array.isArray(snap.customers) ? snap.customers : state.customers;
           state.transactions = Array.isArray(snap.transactions) ? snap.transactions : state.transactions;
+          state.customItemsHistory = Array.isArray(snap.customItemsHistory) ? snap.customItemsHistory : state.customItemsHistory;
         }
-        // Flush any queued coin events even in local/internal mode
-        await ResilientWebSyncEngine.flush();
         document.getElementById("sidebar-store-name").textContent = state.settings.nama_warung || "Kasir KU";
         const displayUser = state.user?.nama?.trim() || state.user?.username || "Owner";
         document.getElementById("sidebar-user-meta").textContent = `${displayUser} (${state.user?.role || "Owner"})`;
-        statusEl.textContent = `Aktif • ${nowTime()}`;
+        statusEl.textContent = "Penyimpanan Lokal Aktif";
         renderAll();
-        if (showFeedback) showAlert("app-toast", "Data berhasil diperbarui.", "success");
+        if (showFeedback) showAlert("app-toast", "Data lokal berhasil dimuat ulang.", "success");
         return;
       }
 
@@ -1826,25 +2478,25 @@ ON CONFLICT (id) DO NOTHING;
         // 1. Flush queued offline transactions & coin events first
         const flushRes = await ResilientWebSyncEngine.flush();
         // 2. Pull fresh read models
-        const [settingsRes, prodsRes, custsRes, trxRes] = await Promise.all([
+        const [settingsRes, usersRes, prodsRes, custsRes, trxRes, customRes] = await Promise.all([
           sbFetch("store_settings?select=id,nama_warung,alamat,no_telepon,catatan_struk&limit=1"),
+          sbFetch("users?select=id,nama,username,password,role,email,no_telepon&order=nama.asc").catch(() => []),
           sbFetch("products?select=id,kode_barcode,nama_produk,kategori,harga_beli,harga_jual,stok,satuan,foto_url&order=nama_produk.asc"),
           sbFetch("customers?select=id,nama,no_telepon,alamat,total_transaksi,total_belanja,total_hutang,loyalty_points&order=nama.asc"),
-          sbFetch("transactions?select=id_transaksi,tanggal,waktu,kasir,metode_pesanan,metode_bayar,total_harga,bayar,kembalian,status,detail_item_json,customer_id&order=tanggal.desc,waktu.desc&limit=250")
+          sbFetch("transactions?select=id_transaksi,tanggal,waktu,kasir,metode_pesanan,metode_bayar,total_harga,bayar,kembalian,status,detail_item_json,customer_id&order=tanggal.desc,waktu.desc&limit=250"),
+          sbFetch("custom_items_history?select=id,nama_produk,satuan,harga_terakhir,usage_count,last_used_at_ms&order=last_used_at_ms.desc&limit=100").catch(() => [])
         ]);
         if (Array.isArray(settingsRes) && settingsRes[0]) {
           state.settings = settingsRes[0];
           localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
         }
+        if (Array.isArray(usersRes) && usersRes.length) state.users = usersRes;
         state.products = Array.isArray(prodsRes) ? prodsRes : [];
         state.customers = Array.isArray(custsRes) ? custsRes : [];
         state.transactions = Array.isArray(trxRes) ? trxRes : [];
-        await ResilientWebSyncEngine.saveSnapshot({
-          settings: state.settings,
-          products: state.products,
-          customers: state.customers,
-          transactions: state.transactions
-        });
+        if (Array.isArray(customRes) && customRes.length) state.customItemsHistory = customRes;
+        syncCoinPhoneFromStoreProfile();
+        await persistLocalSnapshot();
 
         document.getElementById("sidebar-store-name").textContent = state.settings.nama_warung || "Kasir KU";
         const displayUser = state.user?.nama?.trim() || state.user?.username || "-";
@@ -1861,9 +2513,11 @@ ON CONFLICT (id) DO NOTHING;
         // Fallback smoothly to IndexedDB cache during outage!
         const snap = await ResilientWebSyncEngine.loadSnapshot();
         if (snap) {
+          state.users = snap.users || state.users;
           state.products = snap.products || state.products;
           state.customers = snap.customers || state.customers;
           state.transactions = snap.transactions || state.transactions;
+          state.customItemsHistory = snap.customItemsHistory || state.customItemsHistory;
           if (snap.settings) state.settings = snap.settings;
         }
         statusEl.textContent = "Cache Lokal";
@@ -1928,16 +2582,26 @@ ON CONFLICT (id) DO NOTHING;
       }
     }
 
+    function toggleDashboardSaldoPrivacy() {
+      state.hideDashboardSaldo = !state.hideDashboardSaldo;
+      localStorage.setItem(STORAGE_KEYS.HIDE_DASH_SALDO, state.hideDashboardSaldo ? "1" : "0");
+      renderDashboard();
+    }
+
     function renderDashboard() {
       const today = todayIso();
       const todaySales = state.transactions.filter((t) => t.tanggal === today && t.status !== "Digabung");
       const todayRevenue = todaySales.reduce((acc, t) => acc + Number(t.total_harga || 0), 0);
       const totalDebt = state.customers.reduce((acc, c) => acc + Number(c.total_hutang || 0), 0);
+      const masked = state.hideDashboardSaldo;
 
-      document.getElementById("stat-today-revenue").textContent = rupiah(todayRevenue);
+      const eyeLbl = document.getElementById("btn-toggle-saldo-label");
+      if (eyeLbl) eyeLbl.textContent = masked ? "Tampilkan Saldo" : "Sembunyikan Saldo";
+
+      document.getElementById("stat-today-revenue").textContent = masked ? "Rp •••••••" : rupiah(todayRevenue);
       document.getElementById("stat-today-count").textContent = String(todaySales.length);
       document.getElementById("stat-product-count").textContent = String(state.products.length);
-      document.getElementById("stat-debt-total").textContent = rupiah(totalDebt);
+      document.getElementById("stat-debt-total").textContent = masked ? "Rp •••••••" : rupiah(totalDebt);
 
       const recent = state.transactions.filter((t) => t.status !== "Digabung").slice(0, 5);
       document.getElementById("dash-recent-rows").innerHTML = recent.length
@@ -1948,11 +2612,142 @@ ON CONFLICT (id) DO NOTHING;
               <td>${esc(t.tanggal)} ${esc(t.waktu)}</td>
               <td>${esc(t.kasir)}</td>
               <td>${esc(t.metode_bayar)}</td>
-              <td><strong>${rupiah(t.total_harga)}</strong></td>
+              <td><strong>${masked ? "Rp •••••••" : rupiah(t.total_harga)}</strong></td>
               <td><span class="badge ${paid ? "badge-success" : "badge-danger"}">${paid ? "Lunas" : esc(t.status)}</span></td>
             </tr>`;
           }).join("")
         : `<tr><td colspan="6" style="color:var(--muted);">Belum ada transaksi.</td></tr>`;
+    }
+
+    function setPosEntryMode(mode) {
+      state.posEntryMode = mode === "CUSTOM" ? "CUSTOM" : "CATALOG";
+      document.getElementById("btn-pos-mode-catalog")?.classList.toggle("active", state.posEntryMode === "CATALOG");
+      document.getElementById("btn-pos-mode-custom")?.classList.toggle("active", state.posEntryMode === "CUSTOM");
+      document.getElementById("pos-catalog-controls")?.classList.toggle("hidden", state.posEntryMode !== "CATALOG");
+      document.getElementById("pos-catalog")?.classList.toggle("hidden", state.posEntryMode !== "CATALOG");
+      document.getElementById("pos-custom-panel")?.classList.toggle("hidden", state.posEntryMode !== "CUSTOM");
+      if (state.posEntryMode === "CUSTOM") renderCustomPosHistory();
+    }
+
+    function renderCustomPosHistory() {
+      const listEl = document.getElementById("custom-pos-datalist");
+      const chipsEl = document.getElementById("custom-pos-history-chips");
+      const history = (state.customItemsHistory || []).slice().sort((a, b) => Number(b.last_used_at_ms || 0) - Number(a.last_used_at_ms || 0));
+      if (listEl) {
+        listEl.innerHTML = history.map((h) => `<option value="${esc(h.nama_produk)}">${esc(h.satuan || "pcs")} • ${rupiah(h.harga_terakhir)}</option>`).join("");
+      }
+      if (chipsEl) {
+        chipsEl.innerHTML = history.slice(0, 6).map((h) =>
+          `<button type="button" class="chip" onclick='pickCustomHistoryItem(${JSON.stringify(h.nama_produk)})'>${esc(h.nama_produk)} (${rupiah(h.harga_terakhir)})</button>`
+        ).join("");
+      }
+    }
+
+    function pickCustomHistoryItem(name) {
+      const found = (state.customItemsHistory || []).find((h) => String(h.nama_produk || "").toLowerCase() === String(name || "").toLowerCase());
+      if (!found) return;
+      document.getElementById("custom-pos-name").value = found.nama_produk;
+      document.getElementById("custom-pos-unit").value = found.satuan || "pcs";
+      document.getElementById("custom-pos-price").value = String(found.harga_terakhir || 0);
+    }
+
+    function onCustomPosNameInput() {
+      const val = (document.getElementById("custom-pos-name")?.value || "").trim().toLowerCase();
+      if (!val) return;
+      const exact = (state.customItemsHistory || []).find((h) => String(h.nama_produk || "").toLowerCase() === val);
+      if (exact) {
+        document.getElementById("custom-pos-unit").value = exact.satuan || "pcs";
+        document.getElementById("custom-pos-price").value = String(exact.harga_terakhir || 0);
+      }
+    }
+
+    async function addCustomPosItem(ev) {
+      ev.preventDefault();
+      const name = document.getElementById("custom-pos-name").value.trim();
+      const qty = Math.floor(Number(document.getElementById("custom-pos-qty").value || 0));
+      const unit = (document.getElementById("custom-pos-unit").value || "pcs").trim() || "pcs";
+      const price = Math.floor(Number(document.getElementById("custom-pos-price").value || -1));
+      if (!name || qty <= 0 || price < 0) {
+        showAlert("app-toast", "Nama produk, jumlah (> 0), dan harga (>= 0) wajib diisi benar.", "error");
+        return;
+      }
+      const existingCart = state.cart.find((c) => c.productId.startsWith("CUSTOM-") && c.namaProduk.toLowerCase() === name.toLowerCase() && c.hargaJual === price);
+      if (existingCart) {
+        existingCart.qty += qty;
+      } else {
+        state.cart.push({
+          productId: `CUSTOM-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          kodeBarcode: "",
+          namaProduk: name,
+          hargaJual: price,
+          qty,
+          satuan: unit
+        });
+      }
+      const histId = `CUSTITEM-${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+      const idx = state.customItemsHistory.findIndex((h) => String(h.nama_produk || "").toLowerCase() === name.toLowerCase());
+      const rec = {
+        id: idx >= 0 ? state.customItemsHistory[idx].id : histId,
+        nama_produk: name,
+        satuan: unit,
+        harga_terakhir: price,
+        usage_count: idx >= 0 ? Number(state.customItemsHistory[idx].usage_count || 1) + 1 : 1,
+        last_used_at_ms: Date.now()
+      };
+      if (idx >= 0) state.customItemsHistory[idx] = rec;
+      else state.customItemsHistory.unshift(rec);
+
+      await persistLocalSnapshot();
+      if (isCloudConnected()) {
+        sbFetch("custom_items_history", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(rec)
+        }).catch(() => {});
+      }
+
+      document.getElementById("custom-pos-name").value = "";
+      document.getElementById("custom-pos-qty").value = "1";
+      document.getElementById("custom-pos-price").value = "0";
+      renderCustomPosHistory();
+      renderCart();
+      showAlert("app-toast", `'${name}' (${qty} ${unit}) ditambahkan ke keranjang.`, "success");
+    }
+
+    function setPosOrderMode(mode) {
+      state.posOrderMode = mode === "Buat Pesanan" ? "Buat Pesanan" : "Bayar Langsung";
+      document.getElementById("pos-order-mode-direct").className = `btn btn-sm ${state.posOrderMode === "Bayar Langsung" ? "btn-primary" : "btn-ghost"}`;
+      document.getElementById("pos-order-mode-pending").className = `btn btn-sm ${state.posOrderMode === "Buat Pesanan" ? "btn-primary" : "btn-ghost"}`;
+    }
+
+    function togglePosCustomerSection() {
+      state.showCheckoutCustomer = !state.showCheckoutCustomer;
+      document.getElementById("pos-customer-section")?.classList.toggle("hidden", !state.showCheckoutCustomer);
+      const lbl = document.getElementById("pos-customer-toggle-label");
+      if (lbl) lbl.textContent = state.showCheckoutCustomer ? "Sembunyikan" : "Tampilkan";
+    }
+
+    function addQuickCash(amount) {
+      const inp = document.getElementById("pos-paid-input");
+      const current = Math.max(0, Number(inp.value || 0));
+      inp.value = String(current + Number(amount || 0));
+      renderCartSummary();
+    }
+
+    function openSplitOrderModal() {
+      if (!state.cart.length) {
+        showAlert("app-toast", "Keranjang masih kosong.", "error");
+        return;
+      }
+      const total = cartTotal();
+      openModal(`
+        <h3 style="margin-bottom:8px;">Pesanan Terpisah (Split)</h3>
+        <p style="font-size:13px; color:var(--muted); margin-bottom:12px;">Total tagihan keranjang: <strong>${rupiah(total)}</strong>. Buat sebagai pesanan terpisah (Pending) atau bagi pembayaran?</p>
+        <div style="display:flex; gap:8px; margin-top:10px;">
+          <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal()">Batal</button>
+          <button type="button" class="btn btn-primary" style="flex:1;" onclick="closeModal(); submitCheckout('Buat Pesanan');">Simpan Pesanan Terpisah</button>
+        </div>
+      `);
     }
 
     function renderPosCatalog() {
@@ -2083,8 +2878,8 @@ ON CONFLICT (id) DO NOTHING;
         return;
       }
       if (!state.coinPhone) {
-        showAlert("app-toast", "Konfirmasi nomor WhatsApp (08...) di Menu Pusat Coin sebelum melakukan transaksi.", "error");
-        switchTab("coin");
+        checkMandatoryProfileModal();
+        showAlert("app-toast", "Lengkapi Profil Toko (No. Telepon / WA) terlebih dahulu.", "error");
         return;
       }
 
@@ -2100,10 +2895,10 @@ ON CONFLICT (id) DO NOTHING;
       }
 
       const btnPay = document.getElementById("btn-pos-checkout");
-      const btnOrd = document.getElementById("btn-pos-order");
+      const btnSplit = document.getElementById("btn-pos-split");
       state.coinBusy = true;
-      btnPay.disabled = true;
-      btnOrd.disabled = true;
+      if (btnPay) btnPay.disabled = true;
+      if (btnSplit) btnSplit.disabled = true;
       const customerId = document.getElementById("pos-customer").value || null;
       const cust = state.customers.find((c) => c.id === customerId);
       const trxId = `TRX-${Date.now()}`;
@@ -2140,7 +2935,7 @@ ON CONFLICT (id) DO NOTHING;
       let dbQueuedOffline = false;
 
       try {
-        // 1. Coin consumption (identik di penyimpanan internal maupun Cloud; antre jika sinyal/server gangguan)
+        // 1. Coin consumption
         if (state.coinPhone) {
           try {
             await coinClient.consumeTransaction(state.coinPhone, trxId);
@@ -2155,12 +2950,12 @@ ON CONFLICT (id) DO NOTHING;
               });
               coinQueuedOffline = true;
             } else {
-              throw coinErr; // Explicit server rejection (insufficient/blocked coin)
+              throw coinErr;
             }
           }
         }
 
-        // 2. Always persist immediately to local IndexedDB snapshot + in-memory state
+        // 2. Persist immediately to local snapshot
         state.transactions = [trxRecord, ...state.transactions];
         const stockUpdates = [];
         for (const item of state.cart) {
@@ -2171,15 +2966,10 @@ ON CONFLICT (id) DO NOTHING;
             stockUpdates.push({ id: prod.id, stok: prod.stok, updated_at_ms: prod.updated_at_ms });
           }
         }
-        await ResilientWebSyncEngine.saveSnapshot({
-          settings: state.settings,
-          products: state.products,
-          customers: state.customers,
-          transactions: state.transactions
-        });
+        await persistLocalSnapshot();
 
         // 3. Push to Cloud Supabase or queue to outbox on outage
-        if (state.storageMode === "CLOUD") {
+        if (isCloudConnected()) {
           try {
             await sbFetch("transactions", {
               method: "POST",
@@ -2219,11 +3009,11 @@ ON CONFLICT (id) DO NOTHING;
           }
         }
 
-        const savedTrx = { ...trxRecord, items: [...state.cart], queuedOffline: (coinQueuedOffline || dbQueuedOffline) && state.storageMode === "CLOUD" };
+        const savedTrx = { ...trxRecord, items: [...state.cart], queuedOffline: (coinQueuedOffline || dbQueuedOffline) && isCloudConnected() };
         state.cart = [];
         document.getElementById("pos-paid-input").value = "0";
         renderAll();
-        if (dbQueuedOffline && state.storageMode === "CLOUD") {
+        if (dbQueuedOffline && isCloudConnected()) {
           showAlert("app-toast", "Koneksi Cloud sedang terganggu — transaksi tetap disimpan aman ke antrean offline dan akan otomatis sinkron saat pulih.", "warn");
         } else {
           showAlert("app-toast", isBuatPesanan ? "Pesanan berhasil dibuat." : "Transaksi berhasil disimpan.", "success");
@@ -2234,8 +3024,8 @@ ON CONFLICT (id) DO NOTHING;
         showAlert("app-toast", `Transaksi dibatalkan: ${err.message}`, "error");
       } finally {
         state.coinBusy = false;
-        btnPay.disabled = false;
-        btnOrd.disabled = false;
+        if (btnPay) btnPay.disabled = false;
+        if (btnSplit) btnSplit.disabled = false;
       }
     }
 
@@ -2246,6 +3036,10 @@ ON CONFLICT (id) DO NOTHING;
           <strong>${rupiah(i.hargaJual * i.qty)}</strong>
         </div>`).join("");
       const offlineBadge = trx.queuedOffline ? `<div class="alert alert-warn" style="margin-top:8px;">Tersimpan lokal (menunggu sinkron otomatis ke Cloud).</div>` : "";
+      const isUnpaid = trx.status === "Pending" || trx.status === "Hutang";
+      const settleBtn = isUnpaid
+        ? `<button class="btn btn-success" style="width:100%; margin-top:10px;" onclick="openSettleOrderModal('${esc(trx.id_transaksi)}')">Selesaikan Pembayaran</button>`
+        : "";
       openModal(`
         <h3 style="text-align:center; margin-bottom:4px;">${esc(state.settings.nama_warung || "Kasir KU")}</h3>
         <p style="text-align:center; font-size:12px; color:var(--muted); margin-bottom:12px;">${esc(state.settings.alamat || "")}</p>
@@ -2261,9 +3055,60 @@ ON CONFLICT (id) DO NOTHING;
         <div style="display:flex; justify-content:space-between; font-size:15px;"><span>Kembalian</span><strong style="color:var(--success);">${rupiah(trx.kembalian)}</strong></div>
         ${offlineBadge}
         <hr style="border:none; border-top:1px dashed var(--border); margin:10px 0;" />
-        <p style="text-align:center; font-size:11px; color:var(--muted);">Aplikasi Kasir KU, Minat?<br/>WA: 0856-9277-7761</p>
-        <button class="btn btn-primary" style="width:100%; margin-top:14px;" onclick="closeModal()">Tutup Struk</button>
+        <p style="text-align:center; font-size:11px; color:var(--muted);">cread by aplikasi Kasir KU</p>
+        ${settleBtn}
+        <button class="btn btn-primary" style="width:100%; margin-top:10px;" onclick="closeModal()">Tutup Struk</button>
       `);
+    }
+
+    function openSettleOrderModal(trxId) {
+      const t = state.transactions.find((x) => x.id_transaksi === trxId);
+      if (!t) return;
+      const remaining = Math.max(0, Number(t.total_harga || 0) - Number(t.bayar || 0));
+      openModal(`
+        <h3 style="margin-bottom:8px;">Selesaikan Pembayaran</h3>
+        <p style="font-size:13px; color:var(--muted); margin-bottom:12px;">Nota <strong>${esc(t.id_transaksi)}</strong> • Sisa tagihan: <strong>${rupiah(remaining)}</strong></p>
+        <form onsubmit="submitSettleOrder(event, '${esc(t.id_transaksi)}')">
+          <div class="field">
+            <label>Nominal Dibayar (Rp)</label>
+            <input id="settle-paid-input" class="input" type="number" min="0" value="" placeholder="0" required />
+          </div>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal()">Batal</button>
+            <button type="submit" class="btn btn-success" style="flex:1;">Konfirmasi Bayar</button>
+          </div>
+        </form>
+      `);
+    }
+
+    async function submitSettleOrder(ev, trxId) {
+      ev.preventDefault();
+      const t = state.transactions.find((x) => x.id_transaksi === trxId);
+      if (!t) return;
+      const addPay = Math.max(0, Number(document.getElementById("settle-paid-input").value || 0));
+      if (addPay <= 0) {
+        alert("Masukkan nominal pembayaran yang valid.");
+        return;
+      }
+      const newPaid = Number(t.bayar || 0) + addPay;
+      const total = Number(t.total_harga || 0);
+      t.bayar = newPaid;
+      t.kembalian = Math.max(0, newPaid - total);
+      t.metode_bayar = "Tunai";
+      t.status = newPaid >= total ? "Selesai" : "Pending";
+      t.updated_at_ms = Date.now();
+      await persistLocalSnapshot();
+      if (isCloudConnected()) {
+        await sbFetch(`transactions?id_transaksi=eq.${encodeURIComponent(t.id_transaksi)}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            bayar: t.bayar, kembalian: t.kembalian, metode_bayar: t.metode_bayar, status: t.status, updated_at_ms: t.updated_at_ms
+          })
+        }).catch(() => {});
+      }
+      closeModal();
+      renderAll();
+      showAlert("app-toast", `Pembayaran nota ${t.id_transaksi} diperbarui.`, "success");
     }
 
     function renderProductsTable() {
@@ -2512,20 +3357,129 @@ ON CONFLICT (id) DO NOTHING;
       document.getElementById("modal-backdrop").classList.add("hidden");
     }
 
-    async function saveCoinPhone(ev) {
+    async function saveStoreProfileSettings(ev) {
+      ev.preventDefault();
+      const ownerName = document.getElementById("set-owner-name").value.trim();
+      const storeName = document.getElementById("set-store-name").value.trim();
+      const rawPhone = document.getElementById("set-store-phone").value.trim();
+      const address = document.getElementById("set-store-address").value.trim();
+      const note = document.getElementById("set-receipt-note").value.trim();
+      const phone628 = normalizePhone628(rawPhone);
+      const phone08 = normalizePhone08Safe(rawPhone);
+      if (!ownerName || !storeName || !phone628) {
+        showAlert("settings-profile-alert", "Nama Pemilik, Nama Toko, dan No. HP/WA valid (08.../628...) wajib diisi.", "error");
+        return;
+      }
+      const ownerId = state.user?.id || "USR-OWNER-1";
+      const conflict = findPhoneConflict(phone628, ownerId);
+      if (conflict) {
+        showAlert("settings-profile-alert", `Nomor HP sudah terdaftar pada akun lain (${conflict.nama || conflict.username}).`, "error");
+        return;
+      }
+      state.settings = {
+        ...state.settings,
+        id: state.settings?.id || "STORE-1",
+        nama_warung: storeName,
+        alamat: address,
+        no_telepon: phone628,
+        catatan_struk: note || "Terima kasih telah berbelanja!",
+        updated_at_ms: Date.now()
+      };
+      localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
+      state.ownerBackup = { nama: ownerName, username: state.user?.username || "owner", no_telepon: phone628 };
+      localStorage.setItem(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
+      if (state.user) {
+        state.user = { ...state.user, nama: ownerName, no_telepon: phone628 };
+        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+      }
+      state.coinPhone = phone08;
+      localStorage.setItem(STORAGE_KEYS.COIN_WA, phone08);
+      await persistLocalSnapshot();
+      if (isCloudConnected()) {
+        await sbFetch("store_settings", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(state.settings)
+        }).catch(() => {});
+      }
+      syncOrderApprovalSubscription();
+      await refreshCoinStatus(false);
+      renderAll();
+      showAlert("settings-profile-alert", `Profil toko tersimpan & No. WA Client (${phone08}) otomatis tersinkron.`, "success");
+    }
+
+    function openEmployeeModal(existingId = "") {
+      const u = existingId ? state.users.find((x) => x.id === existingId) : null;
+      openModal(`
+        <h3 style="margin-bottom:6px;">${u ? "Edit Karyawan" : "Tambah Karyawan (-75 Koin)"}</h3>
+        ${u ? "" : `<div class="alert alert-info" style="margin-bottom:10px;">Menambah role karyawan baru memotong <strong>75 Koin</strong> &amp; wajib memakai No. HP unik (1 Nomor = 1 Akun).</div>`}
+        <form onsubmit="saveEmployee(event, '${esc(existingId)}')">
+          <div class="field"><label>Nama Lengkap *</label><input id="emp-name" class="input" required value="${esc(u?.nama || "")}" /></div>
+          <div class="field"><label>Username *</label><input id="emp-username" class="input" required value="${esc(u?.username || "")}" /></div>
+          <div class="field"><label>Kata Sandi *</label><input id="emp-pass" class="input" required value="${esc(u?.password || "123456")}" /></div>
+          <div class="field"><label>No. Telepon / WA (Unik 1 Nomor = 1 Akun) *</label><input id="emp-phone" class="input" required placeholder="08xxxxxxxxxx" value="${esc(u?.no_telepon || "")}" /></div>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal()">Batal</button>
+            <button type="submit" class="btn btn-primary" style="flex:1;">${u ? "Simpan" : "Simpan (-75 Koin)"}</button>
+          </div>
+        </form>
+      `);
+    }
+
+    async function saveEmployee(ev, existingId = "") {
       ev.preventDefault();
       if (state.coinBusy) return;
-      const raw = document.getElementById("coin-wa-input").value;
+      const nama = document.getElementById("emp-name").value.trim();
+      const username = document.getElementById("emp-username").value.trim();
+      const password = document.getElementById("emp-pass").value;
+      const rawPhone = document.getElementById("emp-phone").value.trim();
+      const phone628 = normalizePhone628(rawPhone);
+      if (!nama || !username || !phone628) {
+        alert("Nama, Username, dan No. HP/WA valid wajib diisi.");
+        return;
+      }
+      const conflict = findPhoneConflict(phone628, existingId);
+      if (conflict) {
+        alert(`Nomor HP sudah terdaftar pada akun lain (${conflict.nama || conflict.username}).`);
+        return;
+      }
+      const isNew = !existingId;
+      state.coinBusy = true;
       try {
-        const normalized = CoinServerConnector.normalizePhone08(raw);
-        state.coinPhone = normalized;
-        localStorage.setItem(STORAGE_KEYS.COIN_WA, normalized);
-        document.getElementById("coin-wa-input").value = normalized;
-        showAlert("coin-center-alert", "");
-        syncOrderApprovalSubscription();
-        await refreshCoinStatus(true);
+        if (isNew) {
+          if (!state.coinPhone) throw new Error("No. WA Client belum aktif di Profil Toko.");
+          const ref = `EMP-${Date.now()}`;
+          await coinClient.consumeActionCoins(state.coinPhone, "ADD_KARYAWAN", ADD_KARYAWAN_COIN_COST, ref);
+        }
+        const rec = {
+          id: existingId || `USR-${Date.now()}`,
+          nama,
+          username,
+          password,
+          role: existingId && state.users.find((x) => x.id === existingId)?.role || "Karyawan",
+          email: "",
+          no_telepon: phone628,
+          updated_at_ms: Date.now()
+        };
+        const idx = state.users.findIndex((x) => x.id === rec.id);
+        if (idx >= 0) state.users[idx] = { ...state.users[idx], ...rec };
+        else state.users.push(rec);
+        await persistLocalSnapshot();
+        if (isCloudConnected()) {
+          await sbFetch("users", {
+            method: "POST",
+            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+            body: JSON.stringify(rec)
+          });
+        }
+        closeModal();
+        renderAll();
+        if (isNew) refreshCoinStatus(false);
+        showAlert("app-toast", isNew ? `Karyawan '${nama}' ditambahkan (75 Koin terpotong).` : `Karyawan '${nama}' diperbarui.`, "success");
       } catch (err) {
-        showAlert("coin-center-alert", err.message, "error");
+        alert(err.message);
+      } finally {
+        state.coinBusy = false;
       }
     }
 
@@ -2918,9 +3872,18 @@ ON CONFLICT (id) DO NOTHING;
           : "";
       }
 
+      const syncedPhoneBadge = document.getElementById("coin-synced-phone-badge");
+      if (syncedPhoneBadge) {
+        syncedPhoneBadge.textContent = state.coinPhone ? `Tersinkron: ${state.coinPhone}` : "Lengkapi No. HP di Profil Toko";
+        syncedPhoneBadge.className = `badge ${state.coinPhone ? "badge-success" : "badge-warn"}`;
+      }
+
       const pkgGrid = document.getElementById("coin-packages-grid");
       if (pkgGrid) {
-        pkgGrid.innerHTML = (state.coinPackages || FALLBACK_COIN_PACKAGES).map((pkg) => {
+        const allPkgs = state.coinPackages || FALLBACK_COIN_PACKAGES;
+        const topUpPkgs = allPkgs.filter((p) => p.package_type === "COIN");
+        const unlimitedPkgs = allPkgs.filter((p) => p.package_type !== "COIN");
+        const renderCard = (pkg) => {
           const isNego = pkg.package_type === "NEGO" || pkg.id === "pkg-unl-1y";
           const badge = pkg.package_type === "UNLIMITED" ? "UNLIMITED" : isNego ? "NEGO ADMIN" : `${pkg.coin_amount} COIN`;
           const priceLabel = isNego ? "Nego via WA Admin (Lebih Terjangkau)" : rupiah(pkg.price_idr);
@@ -2941,7 +3904,14 @@ ON CONFLICT (id) DO NOTHING;
               ${btnHtml}
             </div>
           </div>`;
-        }).join("");
+        };
+        pkgGrid.innerHTML = `
+          <div style="font-size:13px; font-weight:800; color:var(--primary); margin-bottom:10px;">Paket Top Up Koin</div>
+          <div class="coin-pkg-grid">${topUpPkgs.map(renderCard).join("")}</div>
+          <hr class="pkg-section-divider" />
+          <div style="font-size:13px; font-weight:800; color:var(--danger); margin-bottom:10px;">Paket Unlimited</div>
+          <div class="coin-pkg-grid">${unlimitedPkgs.map(renderCard).join("")}</div>
+        `;
       }
 
       const activeCard = document.getElementById("coin-active-order-card");
@@ -2951,11 +3921,13 @@ ON CONFLICT (id) DO NOTHING;
           activeCard.classList.add("hidden");
         } else {
           activeCard.classList.remove("hidden");
-          const qrSrc = ord.qr_code_url || payInfo.qr_code_url || "";
+          const qrSrc = String(ord.qr_code_url || payInfo.qr_code_url || "").trim();
           const qrPayload = ord.qr_payload || `${ord.order_code}|${state.coinPhone}|${ord.amount_idr || 0}`;
-          const qrVisual = qrSrc
-            ? `<img src="${esc(qrSrc)}" alt="QR Pembayaran" style="width:150px; height:150px; object-fit:contain; border-radius:10px; border:1px solid var(--border);" />`
-            : renderQrSvgMarkup(qrPayload);
+          const canLoadImg = /^https?:\/\/|^data:image\//i.test(qrSrc);
+          const fallbackSvg = renderQrSvgMarkup(qrPayload);
+          const qrVisual = canLoadImg
+            ? `<div id="qr-wrap-${esc(ord.order_code)}"><img src="${esc(qrSrc)}" alt="QR Pembayaran" style="width:150px; height:150px; object-fit:contain; border-radius:10px; border:1px solid var(--border); background:#fff;" onerror="this.parentElement.innerHTML=renderQrSvgMarkup(${esc(JSON.stringify(qrPayload))})" /></div>`
+            : fallbackSvg;
           activeCard.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
               <div>
@@ -3044,22 +4016,37 @@ ON CONFLICT (id) DO NOTHING;
       const descEl = document.getElementById("setup-cloud-status-desc");
       const badgeEl = document.getElementById("setup-cloud-badge");
       const discBtn = document.getElementById("btn-setup-disconnect-cloud");
+      const formsCard = document.getElementById("setup-cloud-forms-card");
+      const shareCard = document.getElementById("setup-cloud-share-card");
+      const shareCode = document.getElementById("setup-cloud-share-code");
+      const feeBanner = document.getElementById("setup-cloud-fee-banner");
       const waEl = document.getElementById("setup-help-wa");
       if (waEl) waEl.textContent = state.coinStatus?.payment_info?.admin_wa || "081234567890";
-      const isCloud = state.storageMode === "CLOUD" && Boolean(state.url && state.key);
+      const isCloud = isCloudConnected();
       renderTopbarCloudIndicator();
+      if (formsCard) formsCard.classList.toggle("hidden", isCloud);
+      if (shareCard) {
+        shareCard.classList.toggle("hidden", !isCloud);
+        if (isCloud && shareCode) shareCode.textContent = `SUPABASE_URL=${state.url}\nSUPABASE_ANON_KEY=${state.key}`;
+      }
+      if (feeBanner) {
+        const reg = isCloudRegisteredForPhone(state.coinPhone);
+        feeBanner.classList.toggle("hidden", isCloud || reg);
+      }
       if (titleEl && descEl && badgeEl) {
         if (isCloud) {
-          titleEl.textContent = "Cloud Supabase Terhubung";
-          descEl.textContent = `Project aktif: ${state.url} • Antrean offline: ${ResilientWebSyncEngine.getOutbox().length} item.`;
+          titleEl.textContent = "Cloud Supabase Terhubung & Valid";
+          descEl.textContent = `Project aktif: ${state.url} • Status: Terdaftar / Aktif • Antrean offline: ${ResilientWebSyncEngine.getOutbox().length} item.`;
           badgeEl.className = "badge badge-success";
-          badgeEl.textContent = "Cloud Aktif";
+          badgeEl.textContent = "Terdaftar / Aktif";
           discBtn?.classList.remove("hidden");
         } else {
           titleEl.textContent = "Siap Hubungkan Cloud Supabase";
-          descEl.textContent = "Gunakan Setup 1-Klik di bawah agar seluruh data usaha otomatis tersinkron ke Cloud Supabase.";
+          descEl.textContent = isCloudRegisteredForPhone(state.coinPhone)
+            ? "Akun ini sudah terdaftar Cloud sebelumnya (sambung ulang gratis 0 Koin)."
+            : "Gunakan Setup 1-Klik di bawah agar seluruh data usaha otomatis tersinkron ke Cloud Supabase.";
           badgeEl.className = "badge badge-primary";
-          badgeEl.textContent = "Siap Setup";
+          badgeEl.textContent = isCloudRegisteredForPhone(state.coinPhone) ? "Siap Sambung (0 Koin)" : "Belum Terhubung";
           discBtn?.classList.add("hidden");
         }
       }
@@ -3067,6 +4054,30 @@ ON CONFLICT (id) DO NOTHING;
 
     function renderSettingsSection() {
       renderSettingsEmbedCode();
+      const ownerEl = document.getElementById("set-owner-name");
+      const storeEl = document.getElementById("set-store-name");
+      const phoneEl = document.getElementById("set-store-phone");
+      const addrEl = document.getElementById("set-store-address");
+      const noteEl = document.getElementById("set-receipt-note");
+      if (ownerEl) ownerEl.value = state.ownerBackup?.nama || state.user?.nama || "";
+      if (storeEl) storeEl.value = state.settings?.nama_warung || "Kasir KU";
+      if (phoneEl) phoneEl.value = normalizePhone08Safe(state.settings?.no_telepon || state.coinPhone || "") || state.settings?.no_telepon || "";
+      if (addrEl) addrEl.value = state.settings?.alamat || "";
+      if (noteEl) noteEl.value = state.settings?.catatan_struk || "Terima kasih telah berbelanja!";
+
+      const usersBody = document.getElementById("settings-users-rows");
+      if (usersBody) {
+        const list = state.users || [];
+        usersBody.innerHTML = list.length
+          ? list.map((u) => `<tr>
+              <td><strong>${esc(u.nama || u.username)}</strong></td>
+              <td>${esc(u.username)}</td>
+              <td><span class="badge ${String(u.role || "").toLowerCase() === "owner" ? "badge-primary" : "badge-warn"}">${esc(u.role || "Karyawan")}</span></td>
+              <td>${esc(normalizePhone08Safe(u.no_telepon) || u.no_telepon || "-")}</td>
+              <td><button type="button" class="btn btn-outline btn-sm" onclick="openEmployeeModal('${esc(u.id)}')">Edit</button></td>
+            </tr>`).join("")
+          : `<tr><td colspan="5" style="color:var(--muted);">Belum ada data karyawan.</td></tr>`;
+      }
     }
 
     function copyGoogleSitesHtml() {
@@ -3095,7 +4106,7 @@ ON CONFLICT (id) DO NOTHING;
 
     window.addEventListener("online", () => {
       if (state.user) {
-        syncAll(false);
+        if (isCloudConnected()) syncAll(false);
         refreshCoinStatus(false);
       }
     });

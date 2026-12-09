@@ -9,6 +9,7 @@ import androidx.room.Relation
 import com.example.domain.model.ActivityLog
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
+import com.example.domain.model.CustomItemHistory
 import com.example.domain.model.Customer
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
@@ -32,13 +33,14 @@ data class UserEntity(
     val role: String,
     val email: String,
     val fotoUrl: String,
+    val noTelepon: String = "",
     val pendingSync: Boolean = false
 ) {
-    fun toDomain() = UserAccount(id, nama, username, password, role, email, fotoUrl)
+    fun toDomain() = UserAccount(id, nama, username, password, role, email, fotoUrl, noTelepon)
 
     companion object {
         fun fromDomain(u: UserAccount, pendingSync: Boolean = false) = UserEntity(
-            u.id, u.nama, u.username, u.password, u.role, u.email, u.fotoUrl, pendingSync
+            u.id, u.nama, u.username, u.password, u.role, u.email, u.fotoUrl, u.noTelepon, pendingSync
         )
     }
 }
@@ -800,6 +802,43 @@ data class SalesReturnEntity(
             stockRestoredCount = r.stockRestoredCount,
             createdAtMs = r.createdAtMs,
             updatedAtMs = r.updatedAtMs,
+            pendingSync = pendingSync
+        )
+    }
+}
+
+@Entity(
+    tableName = "custom_items_history",
+    indices = [
+        Index(value = ["namaProduk"])
+    ]
+)
+data class CustomItemHistoryEntity(
+    @PrimaryKey val id: String,
+    val namaProduk: String,
+    val satuan: String = "pcs",
+    val hargaTerakhir: Long = 0L,
+    val usageCount: Int = 1,
+    val lastUsedAtMs: Long = System.currentTimeMillis(),
+    val pendingSync: Boolean = false
+) {
+    fun toDomain() = CustomItemHistory(
+        id = id,
+        namaProduk = namaProduk,
+        satuan = satuan,
+        hargaTerakhir = hargaTerakhir,
+        usageCount = usageCount,
+        lastUsedAtMs = lastUsedAtMs
+    )
+
+    companion object {
+        fun fromDomain(c: CustomItemHistory, pendingSync: Boolean = false) = CustomItemHistoryEntity(
+            id = c.id,
+            namaProduk = c.namaProduk,
+            satuan = c.satuan,
+            hargaTerakhir = c.hargaTerakhir,
+            usageCount = c.usageCount,
+            lastUsedAtMs = c.lastUsedAtMs,
             pendingSync = pendingSync
         )
     }

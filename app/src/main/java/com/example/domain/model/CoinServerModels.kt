@@ -153,10 +153,23 @@ data class CoinUiState(
     val lastErrorType: CoinErrorType? = null,
     val lastUpdatedLabel: String = "",
     val lastPackageSyncMs: Long = 0L,
-    val pendingOfflineCoinCount: Int = 0
+    val pendingOfflineCoinCount: Int = 0,
+    val isCloudRegistered: Boolean = false
 ) {
     val isPhoneConfirmed: Boolean get() = phone08.isNotBlank()
 }
+
+data class CoinMutationRecord(
+    val id: String,
+    val noWa: String,
+    val actionType: String,
+    val deltaCoins: Int,
+    val balanceAfter: Int,
+    val status: String,
+    val refCode: String = "",
+    val description: String = "",
+    val createdAtMs: Long = System.currentTimeMillis()
+)
 
 data class PendingCoinTransactionEvent(
     val refCode: String,
@@ -167,6 +180,10 @@ data class PendingCoinTransactionEvent(
 
 object CoinRuleHelper {
     const val LOW_COIN_SETUP_THRESHOLD = 5
+    const val ADD_KARYAWAN_COIN_COST = 75
+    const val REGISTER_CLOUD_COIN_COST = 100
+    const val ACTION_ADD_KARYAWAN = "ADD_KARYAWAN"
+    const val ACTION_REGISTER_CLOUD = "REGISTER_CLOUD"
 
     fun shouldTriggerSetupForLowCoin(client: CoinClientStatus?): Boolean {
         if (client == null || client.isUnlimited) return false

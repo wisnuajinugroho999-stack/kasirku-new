@@ -315,28 +315,22 @@ fun OwnerMainScreen(
                         }
                     },
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = currentPage.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (currentPage == OwnerPage.DASHBOARD) {
-                                HeaderCoinSummaryChip(
-                                    coinState = coinState,
-                                    onClick = { currentPage = OwnerPage.PUSAT_COIN },
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                            }
-                        }
+                        Text(
+                            text = currentPage.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     },
                     actions = {
+                        if (currentPage == OwnerPage.DASHBOARD) {
+                            HeaderCoinSummaryChip(
+                                coinState = coinState,
+                                onClick = { currentPage = OwnerPage.PUSAT_COIN },
+                                modifier = Modifier.padding(end = 6.dp)
+                            )
+                        }
                         SyncStatusPill(
                             syncStatus = syncStatus,
                             pendingCount = pendingSyncCount,
@@ -511,8 +505,7 @@ fun OwnerMainScreen(
                     phone = phone,
                     receiptNote = receiptNote
                 )
-            },
-            onDismissLater = { viewModel.dismissOwnerAndStoreProfilePopup() }
+            }
         )
     }
 }

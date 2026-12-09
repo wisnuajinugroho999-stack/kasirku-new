@@ -100,13 +100,7 @@ fun PusatCoinScreen(
     val context = LocalContext.current
     val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
-    var phoneInput by remember { mutableStateOf(coinState.phone08) }
-
-    LaunchedEffect(coinState.phone08) {
-        if (coinState.phone08.isNotBlank() && phoneInput.isBlank()) {
-            phoneInput = coinState.phone08
-        }
-    }
+    val syncedPhone = coinState.phone08.ifBlank { storeSettings.noTelepon }
 
     val snapshot = coinState.statusSnapshot
     val client = snapshot?.client
@@ -187,69 +181,40 @@ fun PusatCoinScreen(
 
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "Nomor WhatsApp Client (08...)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = SlateTextPrimary
-                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedTextField(
-                                value = phoneInput,
-                                onValueChange = { phoneInput = it },
-                                placeholder = { Text("081234567890") },
-                                leadingIcon = {
-                                    Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = PrimaryBlue)
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("coin_wa_input")
+                            Icon(
+                                imageVector = if (coinState.isPhoneConfirmed) Icons.Default.CheckCircle else Icons.Default.PhoneAndroid,
+                                contentDescription = null,
+                                tint = if (coinState.isPhoneConfirmed) SuccessGreen else PrimaryBlue,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Button(
-                                onClick = { viewModel.saveAndRefreshCoinPhone(phoneInput) },
-                                enabled = !coinState.isLoadingStatus,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue, contentColor = PureWhite),
-                                modifier = Modifier
-                                    .height(52.dp)
-                                    .testTag("coin_wa_save_button")
-                            ) {
-                                Text(
-                                    text = if (coinState.isPhoneConfirmed) "Ganti / Cek" else "Konfirmasi",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        if (coinState.isPhoneConfirmed) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = "Terhubung ke ${coinState.phone08}" +
-                                        if (coinState.lastUpdatedLabel.isNotBlank()) " • Update ${coinState.lastUpdatedLabel}" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SlateTextSecondary
-                                )
-                            }
-                        } else {
                             Text(
-                                text = "Konfirmasi nomor WhatsApp 08... Anda sekali saja — tersimpan lokal agar status coin tetap terhubung.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateTextSecondary
+                                text = if (syncedPhone.isNotBlank()) {
+                                    "No. WA Client Aktif: $syncedPhone"
+                                } else {
+                                    "No. WA Client belum diatur"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SlateTextPrimary,
+                                modifier = Modifier.testTag("coin_synced_phone_label")
                             )
                         }
+                        Text(
+                            text = if (coinState.isPhoneConfirmed) {
+                                "Tersinkronisasi otomatis dengan Profil Toko (tidak dapat dihapus)." +
+                                    if (coinState.lastUpdatedLabel.isNotBlank()) " • Update ${coinState.lastUpdatedLabel}" else ""
+                            } else {
+                                "Nomor WA diambil otomatis dari nomor telepon Profil Toko. Lengkapi nomor telepon di Profil Toko untuk aktivasi."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateTextSecondary
+                        )
                     }
                 }
             }
@@ -368,31 +333,85 @@ fun PusatCoinScreen(
             }
         }
 
-        items(coinState.packages, key = { it.id }) { pkg ->
-            CoinPackageCard(
-                pkg = pkg,
-                isCreatingOrder = coinState.isCreatingOrder,
-                isPhoneConfirmed = coinState.isPhoneConfirmed,
-                onCreateOrder = { viewModel.createCoinOrder(pkg.id) },
-                onNegoWa = {
-                    val waTarget = paymentInfo.adminWa.ifBlank { "081234567890" }
-                    val msg = buildString {
-                        appendLine("Halo Admin Coin Server,")
-                        appendLine("Saya tertarik *${pkg.name}* (Nego via WA Admin).")
-                        if (coinState.phone08.isNotBlank()) {
-                            appendLine("Nomor Client: ${coinState.phone08}")
-                        }
-                        append("Mohon info penawaran harga terbaiknya. Terima kasih!")
-                    }
-                    WhatsAppManager.openWhatsAppChatWithMessage(
-                        context = context,
-                        rawPhone = waTarget,
-                        message = msg,
-                        preferBusiness = storeSettings.waPreferBusiness
-                    ).onSuccess { viewModel.emitMessage(it) }
-                        .onFailure { viewModel.emitMessage("Gagal membuka WhatsApp: ${it.message}") }
+        val topUpPackages = coinState.packages.filter { it.packageType.equals("COIN", ignoreCase = true) }
+        val unlimitedPackages = coinState.packages.filter { !it.packageType.equals("COIN", ignoreCase = true) }
+
+        if (topUpPackages.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Paket Top Up Koin",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = PrimaryBlue
+                )
+            }
+            items(topUpPackages, key = { it.id }) { pkg ->
+                CoinPackageCard(
+                    pkg = pkg,
+                    isCreatingOrder = coinState.isCreatingOrder,
+                    isPhoneConfirmed = coinState.isPhoneConfirmed,
+                    onCreateOrder = { viewModel.createCoinOrder(pkg.id) },
+                    onNegoWa = {}
+                )
+            }
+        }
+
+        if (topUpPackages.isNotEmpty() && unlimitedPackages.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = PrimaryBlue.copy(alpha = 0.35f), thickness = 1.5.dp)
+                    Text(
+                        text = "PAKET UNLIMITED",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = PrimaryBlue
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = PrimaryBlue.copy(alpha = 0.35f), thickness = 1.5.dp)
                 }
-            )
+            }
+        }
+
+        if (unlimitedPackages.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Paket Unlimited",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = PrimaryBlueDark
+                )
+            }
+            items(unlimitedPackages, key = { it.id }) { pkg ->
+                CoinPackageCard(
+                    pkg = pkg,
+                    isCreatingOrder = coinState.isCreatingOrder,
+                    isPhoneConfirmed = coinState.isPhoneConfirmed,
+                    onCreateOrder = { viewModel.createCoinOrder(pkg.id) },
+                    onNegoWa = {
+                        val waTarget = paymentInfo.adminWa.ifBlank { "081234567890" }
+                        val msg = buildString {
+                            appendLine("Halo Admin Coin Server,")
+                            appendLine("Saya tertarik *${pkg.name}* (Nego via WA Admin).")
+                            if (coinState.phone08.isNotBlank()) {
+                                appendLine("Nomor Client: ${coinState.phone08}")
+                            }
+                            append("Mohon info penawaran harga terbaiknya. Terima kasih!")
+                        }
+                        WhatsAppManager.openWhatsAppChatWithMessage(
+                            context = context,
+                            rawPhone = waTarget,
+                            message = msg,
+                            preferBusiness = storeSettings.waPreferBusiness
+                        ).onSuccess { viewModel.emitMessage(it) }
+                            .onFailure { viewModel.emitMessage("Gagal membuka WhatsApp: ${it.message}") }
+                    }
+                )
+            }
         }
 
         // Recent Orders
@@ -756,6 +775,12 @@ private fun ActiveCoinOrderCard(
                 )
             }
 
+            var qrImageFailed by remember(order.orderCode, order.qrCodeUrl) { mutableStateOf(false) }
+            val trimmedQrUrl = order.qrCodeUrl.trim()
+            val canLoadRemoteQr = trimmedQrUrl.startsWith("http://", ignoreCase = true) ||
+                trimmedQrUrl.startsWith("https://", ignoreCase = true) ||
+                trimmedQrUrl.startsWith("data:image", ignoreCase = true)
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -763,14 +788,16 @@ private fun ActiveCoinOrderCard(
                     .padding(12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (order.qrCodeUrl.isNotBlank()) {
+                if (canLoadRemoteQr && !qrImageFailed) {
                     AsyncImage(
-                        model = order.qrCodeUrl,
+                        model = trimmedQrUrl,
                         contentDescription = "QR Code Pembayaran ${order.orderCode}",
                         contentScale = ContentScale.Fit,
+                        onError = { qrImageFailed = true },
                         modifier = Modifier
                             .size(190.dp)
                             .clip(RoundedCornerShape(10.dp))
+                            .testTag("coin_order_qr_remote")
                     )
                 } else if (qrBitmap != null) {
                     Image(
@@ -779,6 +806,7 @@ private fun ActiveCoinOrderCard(
                         modifier = Modifier
                             .size(190.dp)
                             .clip(RoundedCornerShape(10.dp))
+                            .testTag("coin_order_qr_generated")
                     )
                 }
             }

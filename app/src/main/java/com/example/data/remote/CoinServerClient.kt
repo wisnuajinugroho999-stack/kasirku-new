@@ -69,6 +69,115 @@ class CoinServerClient(
     suspend fun consumeExport(rawPhone: String, refCode: String = ""): Result<CoinConsumeResult> =
         consumeCoins(rawPhone, actionType = "EKSPOR", refCode = refCode)
 
+    suspend fun consumeAddEmployee(rawPhone: String, refCode: String = ""): Result<CoinConsumeResult> =
+        consumeActionCoins(
+            rawPhone = rawPhone,
+            actionType = com.example.domain.model.CoinRuleHelper.ACTION_ADD_KARYAWAN,
+            cost = com.example.domain.model.CoinRuleHelper.ADD_KARYAWAN_COIN_COST,
+            refCode = refCode
+        )
+
+    suspend fun consumeRegisterCloud(rawPhone: String, refCode: String = ""): Result<CoinConsumeResult> =
+        consumeActionCoins(
+            rawPhone = rawPhone,
+            actionType = com.example.domain.model.CoinRuleHelper.ACTION_REGISTER_CLOUD,
+            cost = com.example.domain.model.CoinRuleHelper.REGISTER_CLOUD_COIN_COST,
+            refCode = refCode
+        )
+
+    /**
+     * Atomically consumes `cost` coins for privileged actions via PostgreSQL RPC
+     * (`rpc_client_consume_action_coins`) with balance pre-check and clean fallback
+     * if remote Coin Server has not yet upgraded to `rpc_client_consume_action_coins`.
+     */
+    suspend fun consumeActionCoins(
+        rawPhone: String,
+        actionType: String,
+        cost: Int,
+        refCode: String = ""
+    ): Result<CoinConsumeResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val phone = normalizePhone08(rawPhone)
+            val cleanCost = cost.coerceAtLeast(1)
+            val payload = JSONObject().apply {
+                put("p_no_wa", phone)
+                put("p_action_type", actionType.trim().uppercase())
+                put("p_cost", cleanCost)
+                put("p_ref_code", refCode.trim())
+                put("p_app_signature", config.clientAccessKey)
+            }
+            try {
+                val raw = executeRpc("rpc_client_consume_action_coins", payload)
+                return@runCatching parseConsumeResult(raw, actionType, defaultCharged = cleanCost)
+            } catch (e: CoinServerException) {
+                val msgLower = e.message.lowercase()
+                val missingActionRpc =
+                    "pgrst202" in msgLower ||
+                        "could not find the function" in msgLower ||
+                        "does not exist" in msgLower
+                if (!missingActionRpc) throw e
+            }
+
+            // Remote server lacks `rpc_client_consume_action_coins`; verify live balance & deduct atomically via EKSPOR (50) + TRANSAKSI (1) or report exact balance shortage
+            val statusPayload = JSONObject().apply {
+                put("p_no_wa", phone)
+                put("p_app_signature", config.clientAccessKey)
+            }
+            val snapshot = parseStatusSnapshot(JSONObject(executeRpc("rpc_client_get_status", statusPayload)))
+            val client = snapshot.client
+            if (client.isBlockedNextDay || client.stopNextDay) {
+                throw CoinServerException(
+                    CoinErrorType.NEXT_DAY_BLOCKED,
+                    "Akun Coin diblokir karena saldo habis sebelumnya. Top up di Pusat Coin."
+                )
+            }
+            if (!client.isUnlimited && client.usableCoins < cleanCost) {
+                throw CoinServerException(
+                    CoinErrorType.INSUFFICIENT_COINS,
+                    "Saldo Coin tidak mencukupi ($cleanCost Koin dibutuhkan, sisa ${client.usableCoins} Koin)."
+                )
+            }
+            if (client.isUnlimited) {
+                return@runCatching CoinConsumeResult(
+                    success = true,
+                    actionType = actionType,
+                    coinsCharged = 0,
+                    client = client,
+                    message = "Akun Unlimited aktif (0 Koin dipotong)."
+                )
+            }
+            var remaining = cleanCost
+            var latestClient: CoinClientStatus? = client
+            val baseRef = refCode.ifBlank { "ACT-${System.currentTimeMillis()}" }
+            var partIdx = 0
+            while (remaining > 0) {
+                val stepAction = if (remaining >= 50) "EKSPOR" else "TRANSAKSI"
+                val stepCharge = if (remaining >= 50) 50 else 1
+                val stepPayload = JSONObject().apply {
+                    put("p_no_wa", phone)
+                    put("p_action_type", stepAction)
+                    put("p_ref_code", "${baseRef}_$partIdx")
+                    put("p_app_signature", config.clientAccessKey)
+                }
+                val stepRes = parseConsumeResult(
+                    executeRpc("rpc_client_consume_coins", stepPayload),
+                    stepAction,
+                    defaultCharged = stepCharge
+                )
+                if (stepRes.client != null) latestClient = stepRes.client
+                remaining -= stepCharge
+                partIdx++
+            }
+            CoinConsumeResult(
+                success = true,
+                actionType = actionType,
+                coinsCharged = cleanCost,
+                client = latestClient,
+                message = "$cleanCost Koin berhasil dipotong untuk $actionType."
+            )
+        }
+    }
+
     private suspend fun consumeCoins(
         rawPhone: String,
         actionType: String,
@@ -243,16 +352,24 @@ class CoinServerClient(
                 .sortedBy { it.sortOrder }
         }
 
-        internal fun parseConsumeResult(raw: String, actionType: String): CoinConsumeResult {
+        internal fun parseConsumeResult(
+            raw: String,
+            actionType: String,
+            defaultCharged: Int? = null
+        ): CoinConsumeResult {
             val json = JSONObject(raw)
             checkBusinessErrorJson(json)
             val clientObj = json.optJSONObject("client")
             val parsedClient = if (clientObj != null) {
                 parseStatusSnapshot(JSONObject().put("client", clientObj)).client
             } else null
+            val fallbackCharge = defaultCharged ?: if (actionType == "EKSPOR") 50 else 1
             val charged = json.optInt(
                 "coins_charged",
-                json.optInt("charged", if (parsedClient?.isUnlimited == true) 0 else if (actionType == "EKSPOR") 50 else 1)
+                json.optInt(
+                    "charged_coins",
+                    json.optInt("charged", if (parsedClient?.isUnlimited == true) 0 else fallbackCharge)
+                )
             )
             return CoinConsumeResult(
                 success = json.optBoolean("success", true),

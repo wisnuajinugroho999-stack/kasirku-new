@@ -112,6 +112,7 @@ import com.example.R
 import com.example.data.remote.StartupDestination
 import com.example.data.remote.SupabaseSyncClient
 import com.example.domain.model.OneClickSetupStage
+import com.example.domain.model.CoinRuleHelper
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.PrimaryBlue
@@ -340,7 +341,7 @@ fun SetupDatabaseScreen(
                                             modifier = Modifier.testTag("supabase_status_badge")
                                         ) {
                                             Text(
-                                                text = "TERHUBUNG & VALID",
+                                                text = if (coinState.isCloudRegistered) "TERHUBUNG & VALID • TERDAFTAR / AKTIF" else "TERHUBUNG & VALID",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = PureWhite,
@@ -598,7 +599,30 @@ fun SetupDatabaseScreen(
                     }
                 }
 
+                val isCloudAlreadyConnected = connectionStatus is SupabaseConnectionStatus.ValidConnected
+
+                if (!isCloudAlreadyConnected) {
                 Spacer(Modifier.height(16.dp))
+
+                Surface(
+                    color = if (coinState.isCloudRegistered) SuccessGreenContainer.copy(alpha = 0.7f) else PrimaryBlueContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (coinState.isCloudRegistered) {
+                            "Status Cloud Akun: Terdaftar / Aktif (koneksi ulang tidak memotong koin lagi)."
+                        } else {
+                            "Aktivasi Cloud pertama kali memotong ${CoinRuleHelper.REGISTER_CLOUD_COIN_COST} Koin (berlaku 1x per akun; selanjutnya 0 Koin)."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (coinState.isCloudRegistered) SuccessGreen else PrimaryBlue,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
 
                 // CARD 1: ONE-CLICK SUPABASE SETUP WIZARD (4 STAGES)
                 Card(
@@ -1408,6 +1432,7 @@ fun SetupDatabaseScreen(
                         }
                     }
                 }
+                } // end if (!isCloudAlreadyConnected)
 
                 if (session.isCloudDatabase) {
                     Spacer(Modifier.height(14.dp))
@@ -1503,6 +1528,7 @@ fun SetupDatabaseScreen(
                     }
                 }
 
+                if (!isCloudAlreadyConnected) {
                 Spacer(Modifier.height(14.dp))
 
                 // CARD 3: AKUN OWNER DEFAULT (TANPA DEMO)
@@ -1589,6 +1615,7 @@ fun SetupDatabaseScreen(
                         }
                     }
                 }
+                } // end if (!isCloudAlreadyConnected)
 
                 Spacer(Modifier.height(14.dp))
 

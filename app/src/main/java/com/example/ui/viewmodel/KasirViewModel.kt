@@ -27,6 +27,7 @@ import com.example.domain.model.CoinServerException
 import com.example.domain.model.CoinStatusSnapshot
 import com.example.domain.model.CoinTopupSuccessNotice
 import com.example.domain.model.CoinUiState
+import com.example.domain.model.CustomItemHistory
 import com.example.domain.model.Customer
 import com.example.domain.model.DashboardQuickMenu
 import com.example.domain.model.FinancialSummary
@@ -36,6 +37,7 @@ import com.example.domain.model.MemberTier
 import com.example.domain.model.OneClickSetupStage
 import com.example.domain.model.OneClickWizardState
 import com.example.domain.model.PaymentOrderMode
+import com.example.domain.model.PhoneNormalizer
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
 import com.example.domain.model.PromoVoucher
@@ -189,6 +191,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     val salesReturns: StateFlow<List<SalesReturnRecord>> = repository.salesReturnsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val customItemsHistory: StateFlow<List<CustomItemHistory>> = repository.customItemsHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val loyaltyConfig: StateFlow<LoyaltyConfig> = repository.loyaltyConfigFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, LoyaltyConfig())
 
@@ -295,14 +300,23 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val savedPhone = sessionPrefs.getCoinWaPhone()
+            var savedPhone = sessionPrefs.getCoinWaPhone()
+            if (savedPhone.isBlank()) {
+                val storePhone = PhoneNormalizer.normalize08OrNull(storeSettings.value.noTelepon).orEmpty()
+                if (storePhone.isNotBlank()) {
+                    savedPhone = storePhone
+                    sessionPrefs.saveCoinWaPhone(storePhone)
+                }
+            }
             val cachedStatus = CoinCacheCodec.decodeStatusSnapshot(sessionPrefs.getCoinStatusCacheJson())
             val (cachedPkgs, lastPkgSync) = ResilientCloudSyncLayer.loadCachedPackages(sessionPrefs)
+            val cloudRegistered = savedPhone.isNotBlank() && sessionPrefs.isCloudRegistered(savedPhone)
             _coinUiState.value = _coinUiState.value.copy(
                 phone08 = savedPhone,
                 statusSnapshot = cachedStatus,
                 packages = cachedPkgs,
-                lastPackageSyncMs = lastPkgSync
+                lastPackageSyncMs = lastPkgSync,
+                isCloudRegistered = cloudRegistered
             )
             if (cachedStatus != null) {
                 if (CoinRuleHelper.shouldTriggerSetupForLowCoin(cachedStatus.client)) {
@@ -317,6 +331,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (networkMonitor.isCurrentlyOnline() && ResilientCloudSyncLayer.isPackageSyncStale(lastPkgSync)) {
                 syncCoinPackagesDaily(force = false)
+            }
+        }
+        viewModelScope.launch {
+            combine(sessionPrefs.cloudRegisteredPhonesFlow, _coinUiState.map { it.phone08 }.distinctUntilChanged()) { set, phone08 ->
+                val norm628 = PhoneNormalizer.normalize628(phone08)
+                phone08.isNotBlank() && (phone08 in set || (norm628.isNotBlank() && norm628 in set))
+            }.distinctUntilChanged().collect { registered ->
+                _coinUiState.value = _coinUiState.value.copy(isCloudRegistered = registered)
             }
         }
         viewModelScope.launch {
@@ -426,8 +448,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun wizardAuthenticateAndLoadProjects(email: String, rawSbpToken: String) {
         val cleanEmail = email.trim().ifBlank { _oneClickWizardState.value.email }
-        val cleanToken = rawSbpToken.trim().ifBlank { transientManagementToken }
-        if (!SupabaseSyncClient.isManagementToken(cleanToken)) {
+        val extracted = SupabaseSyncClient.extractManagementToken(rawSbpToken)
+        val cleanToken = extracted.ifBlank { SupabaseSyncClient.extractManagementToken(transientManagementToken) }
+        if (cleanToken.isBlank()) {
             _oneClickWizardState.value = _oneClickWizardState.value.copy(
                 email = cleanEmail,
                 errorMessage = "Masukkan Access Token Supabase (sbp_...) yang valid dari halaman Account -> Access Tokens."
@@ -440,13 +463,19 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 stage = OneClickSetupStage.AUTH,
                 email = cleanEmail,
                 isLoading = true,
-                progressLabel = "Memverifikasi token & memuat organisasi serta daftar project Supabase...",
+                progressLabel = "Memverifikasi token & memuat daftar project Supabase...",
                 errorMessage = ""
             )
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val orgs = SupabaseSyncClient.fetchOrganizations(cleanToken)
                     val projects = SupabaseSyncClient.fetchProjects(cleanToken)
+                    val orgs = runCatching { SupabaseSyncClient.fetchOrganizations(cleanToken) }
+                        .getOrElse {
+                            projects.map { it.organizationId }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                                .map { SupabaseOrgInfo(id = it, name = "Organisasi ($it)") }
+                        }
                     orgs to projects
                 }
             }
@@ -669,6 +698,46 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private suspend fun ensureCloudRegistrationCoinCharged(): Result<Unit> {
+        val phone = _coinUiState.value.phone08
+            .ifBlank { sessionPrefs.getCoinWaPhone() }
+            .ifBlank { PhoneNormalizer.normalize08OrNull(storeSettings.value.noTelepon).orEmpty() }
+        if (phone.isBlank()) {
+            return Result.failure(
+                IllegalStateException("Lengkapi nomor Telepon / WA profil toko terlebih dahulu sebelum mendaftarkan Cloud.")
+            )
+        }
+        if (sessionPrefs.isCloudRegistered(phone)) {
+            _coinUiState.value = _coinUiState.value.copy(isCloudRegistered = true)
+            return Result.success(Unit)
+        }
+        val refCode = "REG-CLOUD-${PhoneNormalizer.normalize628(phone)}"
+        val res = coinClient.consumeRegisterCloud(phone, refCode)
+        return res.fold(
+            onSuccess = { consumed ->
+                sessionPrefs.markCloudRegistered(phone)
+                val currentSnap = _coinUiState.value.statusSnapshot
+                val nextSnap = if (consumed.client != null) {
+                    (currentSnap ?: CoinStatusSnapshot()).copy(client = consumed.client)
+                } else currentSnap
+                _coinUiState.value = _coinUiState.value.copy(
+                    phone08 = phone,
+                    isCloudRegistered = true,
+                    statusSnapshot = nextSnap,
+                    lastError = null,
+                    lastErrorType = null
+                )
+                if (nextSnap != null) {
+                    persistCoinSnapshotAndEvaluateRules(nextSnap)
+                }
+                Result.success(Unit)
+            },
+            onFailure = { err ->
+                Result.failure(err)
+            }
+        )
+    }
+
     fun wizardFinalizeConnection(onConnected: (resolvedUrl: String, resolvedKey: String) -> Unit) {
         val state = _oneClickWizardState.value
         if (state.connectedUrl.isBlank() || state.connectedAnonKey.isBlank()) {
@@ -680,6 +749,15 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _isBusy.value = true
+            _busyMessage.value = "Memverifikasi koin aktivasi Cloud (100 Koin sekali per akun)..."
+            val coinGate = ensureCloudRegistrationCoinCharged()
+            if (coinGate.isFailure) {
+                _isBusy.value = false
+                val errMsg = coinGate.exceptionOrNull()?.message ?: "Saldo koin tidak mencukupi untuk mendaftarkan Cloud."
+                _oneClickWizardState.value = state.copy(errorMessage = errMsg)
+                emitMessage(errMsg)
+                return@launch
+            }
             _busyMessage.value = "Menghubungkan & menyinkronkan database ke Kasir KU..."
             val res = repository.connectSupabaseDatabase(
                 rawUrl = state.connectedUrl,
@@ -693,6 +771,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 val resolvedUrl = sess.supabaseUrl.ifBlank { state.connectedUrl }
                 val resolvedKey = sessionPrefs.getSupabaseAnonKey().ifBlank { state.connectedAnonKey }
                 transientManagementToken = ""
+                SyncCoordinator.ensurePeriodicBackgroundSync(context)
+                SyncCoordinator.ensureDailyKeepAlivePing(context)
                 _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
                     url = resolvedUrl,
                     checkedAt = Formatters.currentTime()
@@ -759,6 +839,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             _isBusy.value = true
+            _busyMessage.value = "Memverifikasi aktivasi Cloud (100 Koin sekali per akun)..."
+            val coinGate = ensureCloudRegistrationCoinCharged()
+            if (coinGate.isFailure) {
+                _isBusy.value = false
+                emitMessage(coinGate.exceptionOrNull()?.message ?: "Saldo Koin tidak mencukupi untuk mendaftarkan Cloud.")
+                return@launch
+            }
+
             _busyMessage.value = if (SupabaseSyncClient.isManagementToken(finalKey)) {
                 "Mengambil Supabase URL & Anon Key otomatis..."
             } else {
@@ -776,6 +864,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 val resolvedUrl = session.supabaseUrl.ifBlank { finalUrl }
                 val resolvedKey = sessionPrefs.getSupabaseAnonKey().ifBlank { finalKey }
                 onFieldsResolved(resolvedUrl, resolvedKey)
+                SyncCoordinator.ensurePeriodicBackgroundSync(context)
+                SyncCoordinator.ensureDailyKeepAlivePing(context)
                 _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
                     url = resolvedUrl,
                     checkedAt = Formatters.currentTime()
@@ -816,6 +906,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 .ifBlank { SupabaseSyncClient.normalizeAnonKey(rawAnonKey) }
 
             _isBusy.value = true
+            _busyMessage.value = "Memverifikasi aktivasi Cloud (100 Koin sekali per akun)..."
+            val coinGate = ensureCloudRegistrationCoinCharged()
+            if (coinGate.isFailure) {
+                _isBusy.value = false
+                emitMessage(coinGate.exceptionOrNull()?.message ?: "Saldo Koin tidak mencukupi untuk mendaftarkan Cloud.")
+                return@launch
+            }
+
             _busyMessage.value = "Menyimpan kode Supabase URL & Anon Key..."
             val saveRes = repository.saveSupabaseManualCredentials(cleanUrl, cleanKey)
             if (saveRes.isFailure) {
@@ -830,6 +928,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 _busyMessage.value = "Menguji koneksi & menyinkronkan Supabase..."
                 syncedOnline = SyncCoordinator.runSyncInternal(context).isSuccess
             }
+            SyncCoordinator.ensurePeriodicBackgroundSync(context)
+            SyncCoordinator.ensureDailyKeepAlivePing(context)
             _isBusy.value = false
 
             if (syncedOnline) {
@@ -961,6 +1061,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             _isBusy.value = true
+            _busyMessage.value = "Memverifikasi aktivasi Cloud (100 Koin sekali per akun)..."
+            val coinGate = ensureCloudRegistrationCoinCharged()
+            if (coinGate.isFailure) {
+                _isBusy.value = false
+                emitMessage(coinGate.exceptionOrNull()?.message ?: "Saldo Koin tidak mencukupi untuk menghubungkan Cloud.")
+                return@launch
+            }
             _busyMessage.value = "Menghubungkan kembali ke database Supabase..."
             val res = repository.connectSupabaseDatabase(resolvedUrl, resolvedKey) { step ->
                 _busyMessage.value = step
@@ -970,6 +1077,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 val finalUrl = session.supabaseUrl.ifBlank { resolvedUrl }
                 val finalKey = sessionPrefs.getSupabaseAnonKey().ifBlank { resolvedKey }
                 onFieldsResolved(finalUrl, finalKey)
+                SyncCoordinator.ensurePeriodicBackgroundSync(context)
+                SyncCoordinator.ensureDailyKeepAlivePing(context)
                 _supabaseConnectionStatus.value = SupabaseConnectionStatus.ValidConnected(
                     url = finalUrl,
                     checkedAt = Formatters.currentTime()
@@ -1237,8 +1346,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             emitMessage("Nama produk custom wajib diisi.")
             return
         }
-        if (price <= 0L) {
-            emitMessage("Harga produk custom harus lebih dari Rp 0.")
+        if (price < 0L) {
+            emitMessage("Harga produk custom tidak boleh kurang dari Rp 0.")
             return
         }
         val safeQty = qty.coerceAtLeast(1)
@@ -1260,6 +1369,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             )
         )
         _cart.value = current
+        viewModelScope.launch {
+            repository.recordCustomItemHistory(cleanName, safeUnit, price)
+        }
         emitMessage("Produk custom '$cleanName' ditambahkan ke keranjang.")
     }
 
@@ -2872,6 +2984,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         nama: String,
         username: String,
         password: String,
+        noTelepon: String = "",
         fotoUrl: String,
         onDone: () -> Unit
     ) {
@@ -2879,15 +2992,71 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             emitMessage("Nama, username, dan kata sandi wajib diisi.")
             return
         }
-        val duplicate = users.value.any {
+        val existingUser = if (existingId != null) users.value.firstOrNull { it.id == existingId } else null
+        val rawPhone = noTelepon.trim().ifBlank { existingUser?.noTelepon.orEmpty() }
+        val norm628 = PhoneNormalizer.normalize628(rawPhone)
+        if (norm628.isBlank()) {
+            emitMessage("Nomor HP / WhatsApp karyawan wajib diisi dalam format 08... atau 628... (10-14 digit).")
+            return
+        }
+        val duplicateUsername = users.value.any {
             it.username.equals(username.trim(), ignoreCase = true) && it.id != existingId
         }
-        if (duplicate) {
+        if (duplicateUsername) {
             emitMessage("Username '$username' sudah digunakan.")
             return
         }
+        val duplicatePhone = users.value.any {
+            it.id != existingId && PhoneNormalizer.normalize628(it.noTelepon) == norm628
+        } || PhoneNormalizer.normalize628(storeSettings.value.noTelepon) == norm628
+        if (duplicatePhone) {
+            emitMessage("Nomor HP sudah terdaftar pada akun lain.")
+            return
+        }
+
         viewModelScope.launch {
-            _isBusy.value = true
+            if (repository.isPhoneUsedByOtherAccount(norm628, excludeUserId = existingId)) {
+                emitMessage("Nomor HP sudah terdaftar pada akun lain.")
+                return@launch
+            }
+            val isNewEmployee = existingId == null
+            if (isNewEmployee) {
+                val coinPhone = _coinUiState.value.phone08
+                    .ifBlank { sessionPrefs.getCoinWaPhone() }
+                    .ifBlank { PhoneNormalizer.normalize08OrNull(storeSettings.value.noTelepon).orEmpty() }
+                if (coinPhone.isBlank()) {
+                    emitMessage("Lengkapi profil toko (nomor WA) terlebih dahulu sebelum menambah karyawan (75 Koin).")
+                    return@launch
+                }
+                val cachedClient = _coinUiState.value.statusSnapshot?.client
+                if (cachedClient != null && !cachedClient.isUnlimited &&
+                    cachedClient.usableCoins < CoinRuleHelper.ADD_KARYAWAN_COIN_COST
+                ) {
+                    emitMessage(
+                        "Saldo Coin tidak mencukupi (${CoinRuleHelper.ADD_KARYAWAN_COIN_COST} Koin dibutuhkan untuk menambah karyawan, sisa ${cachedClient.usableCoins} Koin)."
+                    )
+                    return@launch
+                }
+                _isBusy.value = true
+                _busyMessage.value = "Memverifikasi & memotong ${CoinRuleHelper.ADD_KARYAWAN_COIN_COST} Koin untuk karyawan baru..."
+                val deductRes = coinClient.consumeAddEmployee(
+                    rawPhone = coinPhone,
+                    refCode = "ADD-EMP-${username.trim().lowercase()}-${System.currentTimeMillis()}"
+                )
+                if (deductRes.isFailure) {
+                    _isBusy.value = false
+                    emitMessage(deductRes.exceptionOrNull()?.message ?: "Saldo Coin tidak mencukupi untuk menambah karyawan baru (75 Koin).")
+                    return@launch
+                }
+                val consumed = deductRes.getOrNull()
+                if (consumed?.client != null) {
+                    val nextSnap = (_coinUiState.value.statusSnapshot ?: CoinStatusSnapshot()).copy(client = consumed.client)
+                    _coinUiState.value = _coinUiState.value.copy(statusSnapshot = nextSnap)
+                    persistCoinSnapshotAndEvaluateRules(nextSnap)
+                }
+            } else {
+                _isBusy.value = true
+            }
             _busyMessage.value = "Menyimpan data karyawan..."
             val user = UserAccount(
                 id = existingId ?: Formatters.generateId("USR"),
@@ -2896,12 +3065,18 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 password = password,
                 role = "Karyawan",
                 email = sessionState.value.connectionLabel,
-                fotoUrl = fotoUrl
+                fotoUrl = fotoUrl,
+                noTelepon = norm628
             )
             val res = repository.upsertUser(user)
             _isBusy.value = false
             res.onSuccess {
-                emitMessage("Akun karyawan '${user.nama}' tersimpan!")
+                if (isNewEmployee) {
+                    logActivity("Karyawan", "Tambah Karyawan (75 Koin)", "${user.nama} ($norm628) ditambahkan")
+                    emitMessage("Karyawan '${user.nama}' tersimpan (-75 Koin)!")
+                } else {
+                    emitMessage("Akun karyawan '${user.nama}' tersimpan!")
+                }
                 onDone()
             }.onFailure { emitMessage("Gagal menyimpan karyawan: ${SupabaseSyncClient.extractReadableError(it)}") }
         }
@@ -2960,10 +3135,34 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveStoreSettings(settings: StoreSettings, onDone: () -> Unit = {}) {
+        val rawPhone = settings.noTelepon.trim()
+        val norm628 = if (rawPhone.isNotBlank()) PhoneNormalizer.normalize628(rawPhone) else ""
+        val phone08 = if (rawPhone.isNotBlank()) PhoneNormalizer.normalize08OrNull(rawPhone).orEmpty() else ""
+        if (rawPhone.isNotBlank() && (norm628.isBlank() || phone08.isBlank())) {
+            emitMessage("Format nomor Telepon / WA toko tidak valid. Gunakan 08... atau 628... (10-14 digit).")
+            return
+        }
         viewModelScope.launch {
+            if (norm628.isNotBlank() && repository.isPhoneUsedByOtherAccount(norm628, excludeUserId = "USR-OWNER")) {
+                emitMessage("Nomor HP sudah terdaftar pada akun lain.")
+                return@launch
+            }
             _isBusy.value = true
             _busyMessage.value = "Menyimpan pengaturan toko & printer..."
-            val res = repository.saveStoreSettings(settings)
+            val normalizedSettings = if (phone08.isNotBlank()) settings.copy(noTelepon = phone08) else settings
+            val res = repository.saveStoreSettings(normalizedSettings)
+            if (res.isSuccess && norm628.isNotBlank()) {
+                val ownerAcc = users.value.firstOrNull { it.id == "USR-OWNER" || it.isOwner }
+                if (ownerAcc != null && PhoneNormalizer.normalize628(ownerAcc.noTelepon) != norm628) {
+                    repository.upsertUser(ownerAcc.copy(noTelepon = norm628))
+                }
+                if (phone08.isNotBlank() && _coinUiState.value.phone08 != phone08) {
+                    sessionPrefs.saveCoinWaPhone(phone08)
+                    val registered = sessionPrefs.isCloudRegistered(phone08)
+                    _coinUiState.value = _coinUiState.value.copy(phone08 = phone08, isCloudRegistered = registered)
+                    refreshCoinStatus(silent = true)
+                }
+            }
             _isBusy.value = false
             res.onSuccess {
                 emitMessage("Pengaturan berhasil disimpan!")
@@ -3123,13 +3322,23 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val cleanOwner = ownerName.trim()
         val cleanStore = storeName.trim()
+        val norm628 = PhoneNormalizer.normalize628(phone)
+        val phone08 = PhoneNormalizer.normalize08OrNull(phone).orEmpty()
         if (cleanOwner.isBlank() || cleanStore.isBlank()) {
             emitMessage("Nama Owner dan Nama Warung / Toko wajib diisi.")
             return
         }
+        if (norm628.isBlank() || phone08.isBlank()) {
+            emitMessage("Nomor Telepon / WhatsApp wajib diisi dalam format 08... atau 628... (10-14 digit).")
+            return
+        }
         viewModelScope.launch {
+            if (repository.isPhoneUsedByOtherAccount(norm628, excludeUserId = "USR-OWNER")) {
+                emitMessage("Nomor HP sudah terdaftar pada akun lain.")
+                return@launch
+            }
             _isBusy.value = true
-            _busyMessage.value = "Menyimpan profil Owner & Toko..."
+            _busyMessage.value = "Menyimpan profil Owner & mengaktifkan Koin..."
             val ownerAccount = users.value.firstOrNull {
                 it.id == "USR-OWNER" || it.isOwner
             } ?: UserAccount(
@@ -3140,14 +3349,19 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 role = "Owner",
                 email = sessionState.value.connectionLabel
             )
-            val updatedOwner = ownerAccount.copy(nama = cleanOwner)
-            repository.upsertUser(updatedOwner)
+            val updatedOwner = ownerAccount.copy(nama = cleanOwner, noTelepon = norm628)
+            val ownerRes = repository.upsertUser(updatedOwner)
+            if (ownerRes.isFailure) {
+                _isBusy.value = false
+                emitMessage(ownerRes.exceptionOrNull()?.message ?: "Gagal menyimpan profil Owner.")
+                return@launch
+            }
             sessionPrefs.saveOwnerProfileBackup(cleanOwner, updatedOwner.fotoUrl)
 
             val updatedStore = storeSettings.value.copy(
                 namaWarung = cleanStore,
                 alamat = address.trim(),
-                noTelepon = phone.trim(),
+                noTelepon = phone08,
                 catatanStruk = receiptNote.trim().ifBlank { storeSettings.value.catatanStruk }
             )
             val storeRes = repository.saveStoreSettings(updatedStore)
@@ -3157,21 +3371,22 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 updatedStore.noTelepon,
                 updatedStore.catatanStruk
             )
+            sessionPrefs.saveCoinWaPhone(phone08)
+            val cloudRegistered = sessionPrefs.isCloudRegistered(phone08)
+            _coinUiState.value = _coinUiState.value.copy(
+                phone08 = phone08,
+                isCloudRegistered = cloudRegistered
+            )
             sessionPrefs.setProfileSetupCompleted(true)
             _isBusy.value = false
+            refreshCoinStatus(silent = true)
             storeRes.onSuccess {
-                emitMessage("Profil Owner & Warung berhasil disimpan!")
+                emitMessage("Profil toko tersimpan! Koin client $phone08 otomatis aktif.")
                 onDone()
             }.onFailure { err ->
-                emitMessage("Profil disimpan lokal: ${SupabaseSyncClient.extractReadableError(err)}")
+                emitMessage("Profil tersimpan (${SupabaseSyncClient.extractReadableError(err)}), koin $phone08 diaktifkan.")
                 onDone()
             }
-        }
-    }
-
-    fun dismissOwnerAndStoreProfilePopup() {
-        viewModelScope.launch {
-            sessionPrefs.setProfileSetupCompleted(true)
         }
     }
 

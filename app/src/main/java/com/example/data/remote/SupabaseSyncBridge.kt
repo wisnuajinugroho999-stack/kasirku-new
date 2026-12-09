@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import com.example.data.local.ActivityLogEntity
 import com.example.data.local.CashFlowEntity
+import com.example.data.local.CustomItemHistoryEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.KasirDao
 import com.example.data.local.ProductDiscountEntity
@@ -42,7 +43,7 @@ object SupabaseSyncBridge {
     private const val FULL_RECONCILE_INTERVAL_MS = 6L * 60L * 60L * 1000L
     private const val CLOCK_SKEW_BUFFER_MS = 5_000L
 
-    private const val COLS_USERS = "id,nama,username,password,role,email,foto_url"
+    private const val COLS_USERS = "id,nama,username,password,role,email,foto_url,no_telepon"
     private const val COLS_CUSTOMERS = "id,nama,no_telepon,alamat,catatan,total_transaksi,total_belanja,total_hutang,loyalty_points,credit_balance,tier_override,updated_at_ms"
     private const val COLS_PRODUCTS = "id,kode_barcode,nama_produk,kategori,harga_beli,harga_jual,stok,satuan,foto_url,expired_date,updated_at_ms"
     private const val COLS_TRANSACTIONS = "id_transaksi,tanggal,waktu,kasir,metode_pesanan,metode_bayar,total_harga,bayar,kembalian,status,detail_item_json,customer_id,updated_at_ms"
@@ -56,6 +57,7 @@ object SupabaseSyncBridge {
     private const val COLS_TUTUP_KASIR = "id,tanggal,waktu,kasir,modal_awal,penjualan_tunai,penjualan_non_tunai,kas_masuk_tunai,kas_keluar_tunai,kas_seharusnya,kas_fisik,selisih,total_transaksi,catatan,created_at_ms"
     private const val COLS_VOUCHERS = "id,code,name,discount_type,discount_value,min_purchase,max_discount,quota,used_count,expiry_date,min_tier,active,updated_at_ms"
     private const val COLS_RETURNS = "id,transaction_id,customer_id,customer_name,customer_phone,tanggal,waktu,kasir,resolution_mode,payment_method,alasan,catatan,returned_items_json,exchange_items_json,total_return_value,total_exchange_value,net_adjustment_amount,stock_restored_count,created_at_ms,updated_at_ms"
+    private const val COLS_CUSTOM_ITEMS = "id,nama_produk,satuan,harga_terakhir,usage_count,last_used_at_ms"
 
     suspend fun syncUsersOnly(
         dao: KasirDao,
@@ -823,6 +825,41 @@ object SupabaseSyncBridge {
                     if (!SupabaseSyncClient.isMissingTableError(err)) throw err
                     missingOptionalTables.add("sales_returns")
                 }
+            },
+
+            // 15. Custom Items History (opsional, autocomplete Mode Custom)
+            async(Dispatchers.IO) {
+                runCatching {
+                    val localCustom = dao.getCustomItemsHistoryOnce()
+                    val pendingCustom = localCustom.filter { it.pendingSync }
+                    val remoteCustom = parseCustomItemsHistory(
+                        SupabaseSyncClient.fetchTable(url, anonKey, "custom_items_history", columns = COLS_CUSTOM_ITEMS)
+                    )
+                    val mergedMap = linkedMapOf<String, CustomItemHistoryEntity>()
+                    remoteCustom.forEach { mergedMap[it.id] = it }
+                    val toPush = mutableListOf<CustomItemHistoryEntity>()
+                    pendingCustom.forEach { local ->
+                        val remote = mergedMap[local.id]
+                        val winner = if (remote != null && remote.lastUsedAtMs > local.lastUsedAtMs) {
+                            remote.copy(pendingSync = false)
+                        } else {
+                            toPush.add(local.copy(pendingSync = false))
+                            local.copy(pendingSync = false)
+                        }
+                        mergedMap[local.id] = winner
+                    }
+                    if (toPush.isNotEmpty()) {
+                        SupabaseSyncClient.upsertRows(url, anonKey, "custom_items_history", customItemsHistoryToJson(toPush), "id")
+                        syncedChanges.addAndGet(toPush.size)
+                    }
+                    val finalCustom = mergedMap.values.sortedByDescending { it.usageCount }.take(200)
+                    if (finalCustom != localCustom) {
+                        dao.replaceAllCustomItemsHistory(finalCustom)
+                    }
+                }.onFailure { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("custom_items_history")
+                }
             }
         )
 
@@ -856,6 +893,7 @@ object SupabaseSyncBridge {
                 role = o.optString("role", "Kasir"),
                 email = o.optString("email", fallbackEmail).ifBlank { fallbackEmail },
                 fotoUrl = o.optString("foto_url", ""),
+                noTelepon = o.optString("no_telepon", ""),
                 pendingSync = false
             )
         }
@@ -870,6 +908,7 @@ object SupabaseSyncBridge {
                 put("role", u.role)
                 put("email", u.email)
                 put("foto_url", u.fotoUrl)
+                put("no_telepon", u.noTelepon)
             })
         }
     }
@@ -1408,6 +1447,36 @@ object SupabaseSyncBridge {
                 put("stock_restored_count", r.stockRestoredCount)
                 put("created_at_ms", r.createdAtMs)
                 put("updated_at_ms", r.updatedAtMs)
+            })
+        }
+    }
+
+    private fun parseCustomItemsHistory(arr: JSONArray): List<CustomItemHistoryEntity> =
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id", "").trim()
+            val nama = o.optString("nama_produk", "").trim()
+            if (id.isEmpty() || nama.isEmpty()) return@mapNotNull null
+            CustomItemHistoryEntity(
+                id = id,
+                namaProduk = nama,
+                satuan = o.optString("satuan", "pcs").ifBlank { "pcs" },
+                hargaTerakhir = o.optLong("harga_terakhir", 0L).coerceAtLeast(0L),
+                usageCount = o.optInt("usage_count", 1).coerceAtLeast(1),
+                lastUsedAtMs = o.optLong("last_used_at_ms", System.currentTimeMillis()),
+                pendingSync = false
+            )
+        }
+
+    private fun customItemsHistoryToJson(list: List<CustomItemHistoryEntity>): JSONArray = JSONArray().apply {
+        list.forEach { c ->
+            put(JSONObject().apply {
+                put("id", c.id)
+                put("nama_produk", c.namaProduk)
+                put("satuan", c.satuan)
+                put("harga_terakhir", c.hargaTerakhir)
+                put("usage_count", c.usageCount)
+                put("last_used_at_ms", c.lastUsedAtMs)
             })
         }
     }

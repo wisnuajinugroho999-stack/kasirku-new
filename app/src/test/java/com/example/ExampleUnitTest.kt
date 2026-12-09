@@ -10,7 +10,9 @@ import com.example.domain.model.BusinessTemplates
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.Customer
+import com.example.domain.model.CustomItemHistory
 import com.example.domain.model.DashboardQuickMenu
+import com.example.domain.model.PhoneNormalizer
 import com.example.domain.model.Product
 import com.example.domain.model.QUICK_CASH_NOMINALS
 import com.example.domain.model.RECEIPT_PROMO_FOOTER
@@ -22,6 +24,7 @@ import com.example.domain.model.SplitPaymentMode
 import com.example.domain.model.SplitPaymentPart
 import com.example.domain.model.StoreSettings
 import com.example.domain.model.TransactionRecord
+import com.example.domain.model.UserAccount
 import com.example.domain.model.addQuickCashNominal
 import com.example.ui.viewmodel.KasirViewModel
 import org.junit.Assert.assertEquals
@@ -349,9 +352,8 @@ class ExampleUnitTest {
             lines = emptyList()
         )
         assertEquals(SplitPaymentMode.SINGLE, defaultInput.paymentMode)
-        assertEquals(listOf(10_000L, 20_000L, 50_000L, 100_000L), QUICK_CASH_NOMINALS)
-        assertTrue(RECEIPT_PROMO_FOOTER.contains("Aplikasi Kasir KU, Minat?"))
-        assertTrue(RECEIPT_PROMO_FOOTER.contains("WA: 0856-9277-7761"))
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 50_000L, 100_000L), QUICK_CASH_NOMINALS)
+        assertEquals("cread by aplikasi Kasir KU", RECEIPT_PROMO_FOOTER)
     }
 
     @Test
@@ -575,6 +577,41 @@ class ExampleUnitTest {
         val parsedTutup = com.example.util.ReportExcelCodec.parseShiftClosings(tutupExp)
         assertEquals(1, parsedTutup.size)
         assertEquals(-5_000L, parsedTutup[0].selisih)
+    }
+
+    @Test
+    fun phoneNormalizerHandlesIndonesianFormatsAndValidation() {
+        assertEquals("6281234567890", PhoneNormalizer.normalize628("0812-3456-7890"))
+        assertEquals("6281234567890", PhoneNormalizer.normalize628("+62 812 3456 7890"))
+        assertEquals("6281234567890", PhoneNormalizer.normalize628("81234567890"))
+        assertEquals("6281234567890", PhoneNormalizer.normalize628("62081234567890"))
+        assertEquals("", PhoneNormalizer.normalize628("08123"))
+        assertEquals("", PhoneNormalizer.normalize628("021778899"))
+
+        assertEquals("081234567890", PhoneNormalizer.normalize08OrNull("+62 812-3456-7890"))
+        assertNull(PhoneNormalizer.normalize08OrNull("12345"))
+        assertTrue(PhoneNormalizer.isValidIndonesianPhone("081234567890"))
+        assertFalse(PhoneNormalizer.isValidIndonesianPhone("invalid"))
+    }
+
+    @Test
+    fun supabaseTokenExtractionMatchesSbpAndExcludesJwt() {
+        val rawBearer = "Bearer \"sbp_abc123_XYZ_999\""
+        assertEquals("sbp_abc123_XYZ_999", SupabaseSyncClient.extractManagementToken(rawBearer))
+        assertTrue(SupabaseSyncClient.isManagementToken("SUPABASE_ACCESS_TOKEN=sbp_token_test_123"))
+        assertFalse(SupabaseSyncClient.isManagementToken("eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.sig123"))
+    }
+
+    @Test
+    fun coinActionCostsAndModelsMatchBusinessRules() {
+        assertEquals(75, com.example.domain.model.CoinRuleHelper.ADD_KARYAWAN_COIN_COST)
+        assertEquals(100, com.example.domain.model.CoinRuleHelper.REGISTER_CLOUD_COIN_COST)
+
+        val owner = UserAccount("USR-1", "Budi", "owner", "123456", "Owner", noTelepon = "6281234567890")
+        assertEquals("6281234567890", owner.noTelepon)
+        val hist = CustomItemHistory("C1", "Jasa Kado", "pcs", 15_000L, 2, 1000L)
+        assertEquals("Jasa Kado", hist.namaProduk)
+        assertEquals(15_000L, hist.hargaTerakhir)
     }
 }
 

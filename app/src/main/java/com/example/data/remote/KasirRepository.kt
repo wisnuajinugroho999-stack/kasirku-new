@@ -7,6 +7,7 @@ import android.net.Uri
 import com.example.BuildConfig
 import com.example.data.local.ActivityLogEntity
 import com.example.data.local.CashFlowEntity
+import com.example.data.local.CustomItemHistoryEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.KasirDao
 import com.example.data.local.ProductDiscountEntity
@@ -25,8 +26,10 @@ import com.example.data.local.UserEntity
 import com.example.domain.model.ActivityLog
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
+import com.example.domain.model.CustomItemHistory
 import com.example.domain.model.Customer
 import com.example.domain.model.LoyaltyConfig
+import com.example.domain.model.PhoneNormalizer
 import com.example.domain.model.Product
 import com.example.domain.model.ProductDiscount
 import com.example.domain.model.PromoVoucher
@@ -131,6 +134,7 @@ class KasirRepository(
     val tutupKasirFlow: Flow<List<ShiftClosingRecord>> = dao.observeTutupKasir().map { list -> list.map { it.toDomain() } }
     val promoVouchersFlow: Flow<List<PromoVoucher>> = dao.observePromoVouchers().map { list -> list.map { it.toDomain() } }
     val salesReturnsFlow: Flow<List<SalesReturnRecord>> = dao.observeSalesReturns().map { list -> list.map { it.toDomain() } }
+    val customItemsHistoryFlow: Flow<List<CustomItemHistory>> = dao.observeCustomItemsHistory().map { list -> list.map { it.toDomain() } }
     val loyaltyConfigFlow: Flow<LoyaltyConfig> = sessionPrefs.loyaltyConfigFlow
 
     val pendingSyncCountFlow: Flow<Int> = combine(
@@ -508,13 +512,84 @@ class KasirRepository(
 
     // --- CRUD Sync Helpers (Offline-first Room + Background Supabase Sync) ---
 
+    suspend fun isPhoneUsedByOtherAccount(
+        normalized628: String,
+        excludeUserId: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (normalized628.isBlank()) return@withContext false
+        val duplicateInUsers = dao.getUsersOnce().any { u ->
+            u.id != excludeUserId && PhoneNormalizer.normalize628(u.noTelepon) == normalized628
+        }
+        if (duplicateInUsers) return@withContext true
+        if (excludeUserId != "USR-OWNER") {
+            val storePhone = dao.getStoreSettingsOnce()?.noTelepon.orEmpty()
+            if (PhoneNormalizer.normalize628(storePhone) == normalized628) {
+                return@withContext true
+            }
+        }
+        false
+    }
+
     suspend fun upsertUser(user: UserAccount): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val isCloud = isCloudSyncEnabled()
-            if (user.isOwner) {
-                sessionPrefs.saveOwnerProfileBackup(user.nama, user.fotoUrl)
+            val norm628 = if (user.noTelepon.isNotBlank()) {
+                PhoneNormalizer.normalize628(user.noTelepon).also {
+                    if (it.isBlank()) {
+                        throw IllegalArgumentException("Format nomor HP tidak valid (gunakan 08... atau 628...).")
+                    }
+                    if (isPhoneUsedByOtherAccount(it, excludeUserId = user.id)) {
+                        throw IllegalStateException("Nomor HP sudah terdaftar pada akun lain.")
+                    }
+                }
+            } else {
+                ""
             }
-            dao.upsertUser(UserEntity.fromDomain(user, pendingSync = isCloud))
+            val cleanUser = user.copy(noTelepon = norm628)
+            val isCloud = isCloudSyncEnabled()
+            if (cleanUser.isOwner) {
+                sessionPrefs.saveOwnerProfileBackup(cleanUser.nama, cleanUser.fotoUrl)
+            }
+            dao.upsertUser(UserEntity.fromDomain(cleanUser, pendingSync = isCloud))
+            triggerAutomaticSyncIfCloudEnabled()
+        }
+    }
+
+    suspend fun recordCustomItemHistory(
+        namaProduk: String,
+        satuan: String,
+        harga: Long
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanName = namaProduk.trim()
+            if (cleanName.isBlank()) return@runCatching
+            val safeUnit = satuan.trim().ifBlank { "pcs" }
+            val safePrice = harga.coerceAtLeast(0L)
+            val existing = dao.getCustomItemsHistoryOnce().firstOrNull {
+                it.namaProduk.equals(cleanName, ignoreCase = true)
+            }
+            val isCloud = isCloudSyncEnabled()
+            val now = System.currentTimeMillis()
+            val entity = if (existing != null) {
+                existing.copy(
+                    namaProduk = cleanName,
+                    satuan = safeUnit,
+                    hargaTerakhir = safePrice,
+                    usageCount = existing.usageCount + 1,
+                    lastUsedAtMs = now,
+                    pendingSync = isCloud
+                )
+            } else {
+                CustomItemHistoryEntity(
+                    id = Formatters.generateId("CUSTITEM"),
+                    namaProduk = cleanName,
+                    satuan = safeUnit,
+                    hargaTerakhir = safePrice,
+                    usageCount = 1,
+                    lastUsedAtMs = now,
+                    pendingSync = isCloud
+                )
+            }
+            dao.upsertCustomItemHistory(entity)
             triggerAutomaticSyncIfCloudEnabled()
         }
     }
@@ -1648,6 +1723,7 @@ class KasirRepository(
 
     suspend fun disconnectDatabase(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            SyncCoordinator.cancelAllCloudWork(context)
             dao.getUsersOnce().firstOrNull {
                 it.id == "USR-OWNER" || it.role.equals("Owner", ignoreCase = true)
             }?.let { owner ->

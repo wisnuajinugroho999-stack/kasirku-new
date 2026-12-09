@@ -98,6 +98,7 @@ class SessionPreferences(private val context: Context) {
         val LAST_KNOWN_COIN_TOTAL = intPreferencesKey("last_known_coin_total")
         val LAST_KNOWN_COIN_UNLIMITED = booleanPreferencesKey("last_known_coin_unlimited")
         val LAST_CELEBRATED_COIN_ORDER = stringPreferencesKey("last_celebrated_coin_order")
+        val CLOUD_REGISTERED_PHONES = stringSetPreferencesKey("cloud_registered_phones")
     }
 
     companion object {
@@ -851,6 +852,35 @@ class SessionPreferences(private val context: Context) {
             } else {
                 prefs[Keys.PENDING_COIN_EVENTS_JSON] = rawJson
             }
+        }
+    }
+
+    val cloudRegisteredPhonesFlow: Flow<Set<String>> = context.kasirDataStore.data.map { prefs ->
+        prefs[Keys.CLOUD_REGISTERED_PHONES].orEmpty()
+    }.distinctUntilChanged()
+
+    suspend fun isCloudRegistered(phoneOrKey: String): Boolean {
+        val clean = phoneOrKey.trim()
+        if (clean.isBlank()) return false
+        val registered = context.kasirDataStore.data.first()[Keys.CLOUD_REGISTERED_PHONES].orEmpty()
+        val norm628 = com.example.domain.model.PhoneNormalizer.normalize628(clean)
+        val norm08 = com.example.domain.model.PhoneNormalizer.normalize08OrNull(clean).orEmpty()
+        return clean in registered ||
+            (norm628.isNotBlank() && norm628 in registered) ||
+            (norm08.isNotBlank() && norm08 in registered)
+    }
+
+    suspend fun markCloudRegistered(phoneOrKey: String) {
+        val clean = phoneOrKey.trim()
+        if (clean.isBlank()) return
+        val norm628 = com.example.domain.model.PhoneNormalizer.normalize628(clean)
+        val norm08 = com.example.domain.model.PhoneNormalizer.normalize08OrNull(clean).orEmpty()
+        context.kasirDataStore.edit { prefs ->
+            val updated = prefs[Keys.CLOUD_REGISTERED_PHONES].orEmpty().toMutableSet()
+            updated.add(clean)
+            if (norm628.isNotBlank()) updated.add(norm628)
+            if (norm08.isNotBlank()) updated.add(norm08)
+            prefs[Keys.CLOUD_REGISTERED_PHONES] = updated
         }
     }
 }

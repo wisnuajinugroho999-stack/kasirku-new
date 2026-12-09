@@ -310,36 +310,30 @@ fun KasirMainScreen(
                         }
                     },
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column {
-                                Text(
-                                    text = if (isCheckoutOpen) "Pembayaran" else selectedPage.label,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = currentUser?.nama ?: "Karyawan",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SlateTextSecondary,
-                                    maxLines = 1
-                                )
-                            }
-                            if (!isCheckoutOpen) {
-                                HeaderCoinSummaryChip(
-                                    coinState = coinState,
-                                    onClick = { selectedPage = KasirPage.PUSAT_COIN },
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                            }
+                        Column {
+                            Text(
+                                text = if (isCheckoutOpen) "Pembayaran" else selectedPage.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = currentUser?.nama ?: "Karyawan",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateTextSecondary,
+                                maxLines = 1
+                            )
                         }
                     },
                     actions = {
+                        if (!isCheckoutOpen) {
+                            HeaderCoinSummaryChip(
+                                coinState = coinState,
+                                onClick = { selectedPage = KasirPage.PUSAT_COIN },
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                        }
                         SyncStatusPill(
                             syncStatus = syncStatus,
                             pendingCount = pendingSyncCount,
@@ -489,8 +483,7 @@ fun KasirMainScreen(
                     phone = phone,
                     receiptNote = receiptNote
                 )
-            },
-            onDismissLater = { viewModel.dismissOwnerAndStoreProfilePopup() }
+            }
         )
     }
 }

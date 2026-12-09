@@ -1453,8 +1453,8 @@ class ExampleRobolectricTest {
         val waText = WhatsAppManager.buildReceiptText(trx, settings)
         assertTrue(waText.contains("Biaya Layanan"))
         assertTrue(waText.contains("Pajak Resto"))
-        assertTrue(waText.contains("Aplikasi Kasir KU, Minat?"))
-        assertTrue(waText.contains("WA: 0856-9277-7761"))
+        assertTrue(waText.contains("cread by aplikasi Kasir KU"))
+        assertFalse(waText.contains("WA: 0856-9277-7761"))
 
         val escV1Text = String(
             com.example.util.EscPosPrinterManager.buildTextEscPosV1(trx, settings),
@@ -1462,8 +1462,8 @@ class ExampleRobolectricTest {
         )
         assertTrue(escV1Text.contains("Biaya Layanan"))
         assertTrue(escV1Text.contains("Pajak Resto"))
-        assertTrue(escV1Text.contains("Aplikasi Kasir KU, Minat?"))
-        assertTrue(escV1Text.contains("WA: 0856-9277-7761"))
+        assertTrue(escV1Text.contains("cread by aplikasi Kasir KU"))
+        assertFalse(escV1Text.contains("WA: 0856-9277-7761"))
         assertFalse(escV1Text.contains("Powered by Kasir KU"))
 
         val labelPayloadQr = com.example.util.EscPosPrinterManager.buildBarcodeLabelsEscPos(
@@ -1482,13 +1482,24 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `supabase stripColumnsFromJsonArray removes missing columns cleanly`() {
+    fun `supabase stripColumnsFromJsonArray and extractAnonKeyFromApiKeysJson work cleanly`() {
         val rows = org.json.JSONArray().apply {
             put(org.json.JSONObject().put("id", 1).put("service_fee_enabled", true).put("nama_warung", "Tes"))
         }
         val stripped = SupabaseSyncClient.stripColumnsFromJsonArray(rows, setOf("service_fee_enabled"))
         assertFalse(stripped.getJSONObject(0).has("service_fee_enabled"))
         assertEquals("Tes", stripped.getJSONObject(0).getString("nama_warung"))
+
+        val keysJson = """
+            [
+              {"name":"service_role","type":"secret","api_key":"sb_secret_abcdef1234567890abcdef"},
+              {"name":"default","type":"publishable","api_key":"sb_publishable_live_key_1234567890"}
+            ]
+        """.trimIndent()
+        assertEquals(
+            "sb_publishable_live_key_1234567890",
+            SupabaseSyncClient.extractAnonKeyFromApiKeysJson(keysJson, "proj123")
+        )
     }
 
     @Test

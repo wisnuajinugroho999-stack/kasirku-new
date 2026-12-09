@@ -123,7 +123,7 @@ fun HeaderCoinSummaryChip(
     Surface(
         color = bgColor,
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, borderColor),
+        border = null,
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)

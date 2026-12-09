@@ -135,6 +135,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.CashFlowRecord
+import com.example.domain.model.PhoneNormalizer
 import com.example.domain.model.RECEIPT_PROMO_FOOTER
 import com.example.domain.model.ScannerSettings
 import com.example.domain.model.StoreSettings
@@ -1446,8 +1447,7 @@ fun CameraBarcodeScannerDialog(
 fun ProfileCompletionPopupDialog(
     initialOwnerName: String,
     initialStoreSettings: StoreSettings,
-    onSave: (ownerName: String, storeName: String, address: String, phone: String, receiptNote: String) -> Unit,
-    onDismissLater: () -> Unit
+    onSave: (ownerName: String, storeName: String, address: String, phone: String, receiptNote: String) -> Unit
 ) {
     var ownerName by remember(initialOwnerName) { mutableStateOf(initialOwnerName) }
     var storeName by remember(initialStoreSettings.namaWarung) {
@@ -1459,9 +1459,16 @@ fun ProfileCompletionPopupDialog(
     var phone by remember(initialStoreSettings.noTelepon) { mutableStateOf(initialStoreSettings.noTelepon) }
     var receiptNote by remember(initialStoreSettings.catatanStruk) { mutableStateOf(initialStoreSettings.catatanStruk) }
 
+    val isPhoneValid = PhoneNormalizer.isValidIndonesianPhone(phone)
+    val canSave = ownerName.trim().isNotEmpty() && storeName.trim().isNotEmpty() && isPhoneValid
+
     Dialog(
         onDismissRequest = {},
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
     ) {
         Card(
             shape = RoundedCornerShape(20.dp),
@@ -1498,7 +1505,7 @@ fun ProfileCompletionPopupDialog(
                             color = SlateTextPrimary
                         )
                         Text(
-                            text = "Ditampilkan di header struk, laporan, dan identitas usaha Anda.",
+                            text = "Wajib dilengkapi untuk identitas struk, keunikan akun, & aktivasi otomatis Koin.",
                             style = MaterialTheme.typography.bodySmall,
                             color = SlateTextSecondary
                         )
@@ -1551,9 +1558,21 @@ fun ProfileCompletionPopupDialog(
                 )
                 OutlinedTextField(
                     value = phone,
-                    onValueChange = { phone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == '-' } },
-                    label = { Text("No. Telepon / WhatsApp Toko") },
-                    placeholder = { Text("081234567890") },
+                    onValueChange = { phone = it.filter { ch -> ch.isDigit() || ch == '+' } },
+                    label = { Text("No. Telepon / WhatsApp Toko * (Wajib)") },
+                    placeholder = { Text("081234567890 atau 628...") },
+                    leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+                    supportingText = {
+                        Text(
+                            text = if (phone.isNotBlank() && !isPhoneValid) {
+                                "Format nomor tidak valid. Gunakan 08... atau 628... (10-14 digit)."
+                            } else {
+                                "Otomatis mengaktifkan Koin Client & tersinkronisasi (1 nomor = 1 akun)."
+                            },
+                            color = if (phone.isNotBlank() && !isPhoneValid) DangerRed else SlateTextMuted
+                        )
+                    },
+                    isError = phone.isNotBlank() && !isPhoneValid,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("popup_store_phone_input"),
@@ -1569,34 +1588,25 @@ fun ProfileCompletionPopupDialog(
                 )
 
                 Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Button(
+                    onClick = {
+                        onSave(
+                            ownerName,
+                            storeName.ifBlank { "Warung Kasir KU" },
+                            address,
+                            phone,
+                            receiptNote
+                        )
+                    },
+                    enabled = canSave,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("popup_profile_save_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
                 ) {
-                    OutlinedButton(
-                        onClick = onDismissLater,
-                        modifier = Modifier.weight(0.38f).height(48.dp).testTag("popup_profile_skip_button"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Nanti Saja", maxLines = 1)
-                    }
-                    Button(
-                        onClick = {
-                            onSave(
-                                ownerName,
-                                storeName.ifBlank { "Warung Kasir KU" },
-                                address,
-                                phone,
-                                receiptNote
-                            )
-                        },
-                        enabled = ownerName.trim().isNotEmpty() && storeName.trim().isNotEmpty(),
-                        modifier = Modifier.weight(0.62f).height(48.dp).testTag("popup_profile_save_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                    ) {
-                        Text("Simpan Profil", fontWeight = FontWeight.Bold)
-                    }
+                    Text("Simpan Profil", fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -49,14 +53,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.CoinRuleHelper
+import com.example.domain.model.PhoneNormalizer
 import com.example.domain.model.UserAccount
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
+import com.example.ui.theme.PrimaryBlueContainer
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SlateBackground
 import com.example.ui.theme.SlateBorder
@@ -124,7 +132,12 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(kasir.nama, style = MaterialTheme.typography.titleMedium, color = SlateTextPrimary)
                                 Text(
-                                    "Username: ${kasir.username} • Role: ${kasir.role}",
+                                    buildString {
+                                        append("Username: ${kasir.username} • Role: ${kasir.role}")
+                                        if (kasir.noTelepon.isNotBlank()) {
+                                            append(" • HP: ${kasir.noTelepon}")
+                                        }
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateTextMuted
                                 )
@@ -182,8 +195,15 @@ fun CashierManagementScreen(viewModel: KasirViewModel) {
             initial = editingCashier,
             viewModel = viewModel,
             onDismiss = { showDialog = false },
-            onSave = { nama, username, password, fotoUrl ->
-                viewModel.saveCashier(editingCashier?.id, nama, username, password, fotoUrl) {
+            onSave = { nama, username, password, noTelepon, fotoUrl ->
+                viewModel.saveCashier(
+                    existingId = editingCashier?.id,
+                    nama = nama,
+                    username = username,
+                    password = password,
+                    noTelepon = noTelepon,
+                    fotoUrl = fotoUrl
+                ) {
                     showDialog = false
                 }
             }
@@ -196,13 +216,20 @@ private fun CashierFormDialog(
     initial: UserAccount?,
     viewModel: KasirViewModel,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String) -> Unit
+    onSave: (String, String, String, String, String) -> Unit
 ) {
     var nama by remember { mutableStateOf(initial?.nama ?: "") }
     var username by remember { mutableStateOf(initial?.username ?: "") }
     var password by remember { mutableStateOf(initial?.password ?: "") }
+    var noTelepon by remember { mutableStateOf(initial?.noTelepon ?: "") }
     var fotoUrl by remember { mutableStateOf(initial?.fotoUrl ?: "") }
     var showPass by remember { mutableStateOf(false) }
+
+    val phoneValid = PhoneNormalizer.isValidIndonesianPhone(noTelepon)
+    val canSubmit = nama.trim().isNotEmpty() &&
+        username.trim().isNotEmpty() &&
+        password.isNotEmpty() &&
+        phoneValid
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -218,7 +245,25 @@ private fun CashierFormDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Tambah Akun Karyawan" else "Edit Akun Karyawan") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (initial == null) {
+                    Surface(
+                        color = PrimaryBlueContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Biaya tambah role karyawan baru: ${CoinRuleHelper.ADD_KARYAWAN_COIN_COST} Koin (1 nomor HP unik untuk 1 akun).",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PrimaryBlue,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     UserAvatar(fotoUrl = fotoUrl, name = nama.ifBlank { "Karyawan" }, sizeDp = 52)
                     OutlinedButton(
@@ -238,6 +283,28 @@ private fun CashierFormDialog(
                     label = { Text("Nama Lengkap") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("cashier_name_input"),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = noTelepon,
+                    onValueChange = { noTelepon = it.filter { ch -> ch.isDigit() || ch == '+' } },
+                    label = { Text("No. Telepon / WhatsApp * (Unik)") },
+                    placeholder = { Text("081234567890 atau 628...") },
+                    leadingIcon = { Icon(Icons.Default.PhoneAndroid, contentDescription = null) },
+                    supportingText = {
+                        Text(
+                            text = if (noTelepon.isNotBlank() && !phoneValid) {
+                                "Format nomor tidak valid. Gunakan 08... atau 628... (10-14 digit)."
+                            } else {
+                                "1 nomor HP hanya berlaku untuk 1 akun."
+                            },
+                            color = if (noTelepon.isNotBlank() && !phoneValid) DangerRed else SlateTextMuted
+                        )
+                    },
+                    isError = noTelepon.isNotBlank() && !phoneValid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("cashier_phone_input"),
                     shape = RoundedCornerShape(12.dp)
                 )
                 OutlinedTextField(
@@ -269,7 +336,8 @@ private fun CashierFormDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(nama, username, password, fotoUrl) },
+                onClick = { onSave(nama, username, password, noTelepon, fotoUrl) },
+                enabled = canSubmit,
                 modifier = Modifier.testTag("cashier_save_button")
             ) {
                 Text("Simpan Karyawan")

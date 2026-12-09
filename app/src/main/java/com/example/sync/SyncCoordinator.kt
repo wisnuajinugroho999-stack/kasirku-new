@@ -89,20 +89,42 @@ object SyncCoordinator {
         nowMs: Long = System.currentTimeMillis()
     ): Boolean = lastNotifiedMs <= 0L || (nowMs - lastNotifiedMs) >= NETWORK_WARNING_INTERVAL_MS
 
+    fun cancelAllCloudWork(context: Context) {
+        val appContext = context.applicationContext
+        hasQueuedFollowUpSync = false
+        autoRetryJob?.cancel()
+        autoRetryJob = null
+        runCatching {
+            val wm = WorkManager.getInstance(appContext)
+            wm.cancelUniqueWork(WORK_UNIQUE_NAME)
+            wm.cancelUniqueWork(PERIODIC_WORK_NAME)
+            wm.cancelUniqueWork(KEEPALIVE_WORK_NAME)
+            wm.cancelAllWorkByTag(WORK_UNIQUE_NAME)
+            wm.cancelAllWorkByTag(PERIODIC_WORK_NAME)
+            wm.cancelAllWorkByTag(KEEPALIVE_WORK_NAME)
+        }
+        _syncStatus.value = SyncStatus.Idle
+    }
+
     fun onAppForeground(context: Context, force: Boolean = false) {
         val appContext = context.applicationContext
-        ensurePeriodicBackgroundSync(appContext)
-        ensureDailyKeepAlivePing(appContext)
-        val now = System.currentTimeMillis()
-        if (!force && (now - lastForegroundSyncMs) < FOREGROUND_DEBOUNCE_MS) {
-            return
-        }
-        if (syncLock.isLocked) {
-            hasQueuedFollowUpSync = true
-            return
-        }
-        lastForegroundSyncMs = now
         scope.launch {
+            val session = SessionPreferences(appContext).sessionFlow.first()
+            if (!session.isCloudDatabase) {
+                cancelAllCloudWork(appContext)
+                return@launch
+            }
+            ensurePeriodicBackgroundSync(appContext)
+            ensureDailyKeepAlivePing(appContext)
+            val now = System.currentTimeMillis()
+            if (!force && (now - lastForegroundSyncMs) < FOREGROUND_DEBOUNCE_MS) {
+                return@launch
+            }
+            if (syncLock.isLocked) {
+                hasQueuedFollowUpSync = true
+                return@launch
+            }
+            lastForegroundSyncMs = now
             runSyncInternal(appContext)
         }
     }
@@ -113,11 +135,16 @@ object SyncCoordinator {
     fun onNetworkReconnected(context: Context) {
         val appContext = context.applicationContext
         clearUnavailableOptionalTablesCache()
-        if (syncLock.isLocked) {
-            hasQueuedFollowUpSync = true
-            return
-        }
         scope.launch {
+            val session = SessionPreferences(appContext).sessionFlow.first()
+            if (!session.isCloudDatabase) {
+                cancelAllCloudWork(appContext)
+                return@launch
+            }
+            if (syncLock.isLocked) {
+                hasQueuedFollowUpSync = true
+                return@launch
+            }
             runSyncInternal(appContext)
         }
     }
@@ -128,28 +155,38 @@ object SyncCoordinator {
      */
     fun triggerBackgroundSync(context: Context) {
         val appContext = context.applicationContext
-        val isOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
-        if (!isOnline) {
-            scheduleBackgroundSyncWorker(appContext, replace = false)
-            return
-        }
-        if (syncLock.isLocked) {
-            hasQueuedFollowUpSync = true
-            return
-        }
         scope.launch {
+            val session = SessionPreferences(appContext).sessionFlow.first()
+            if (!session.isCloudDatabase) {
+                cancelAllCloudWork(appContext)
+                return@launch
+            }
+            val isOnline = NetworkConnectivityMonitor.isNetworkAvailable(appContext)
+            if (!isOnline) {
+                scheduleBackgroundSyncWorker(appContext, replace = false)
+                return@launch
+            }
+            if (syncLock.isLocked) {
+                hasQueuedFollowUpSync = true
+                return@launch
+            }
             runSyncInternal(appContext)
         }
     }
 
     fun onAppBackground(context: Context) {
         val appContext = context.applicationContext
-        scheduleBackgroundSyncWorker(appContext)
-        ensurePeriodicBackgroundSync(appContext)
-        if (syncLock.isLocked) {
-            hasQueuedFollowUpSync = true
-        } else {
-            scope.launch {
+        scope.launch {
+            val session = SessionPreferences(appContext).sessionFlow.first()
+            if (!session.isCloudDatabase) {
+                cancelAllCloudWork(appContext)
+                return@launch
+            }
+            scheduleBackgroundSyncWorker(appContext)
+            ensurePeriodicBackgroundSync(appContext)
+            if (syncLock.isLocked) {
+                hasQueuedFollowUpSync = true
+            } else {
                 runSyncInternal(appContext)
             }
         }
@@ -356,8 +393,7 @@ object SyncCoordinator {
             val session = sessionPrefs.sessionFlow.first()
 
             if (!session.isCloudDatabase) {
-                hasQueuedFollowUpSync = false
-                autoRetryJob?.cancel()
+                cancelAllCloudWork(appContext)
                 return@withLock Result.success(0)
             }
 

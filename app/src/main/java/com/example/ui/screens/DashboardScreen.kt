@@ -57,6 +57,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RoomService
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Badge
@@ -205,6 +207,7 @@ fun DashboardScreen(
 
     var cashFlowInitialType by remember { mutableStateOf<String?>(null) }
     var activeBreakdownType by remember { mutableStateOf<SaldoBreakdownType?>(null) }
+    var showSaldo by remember { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -283,6 +286,16 @@ fun DashboardScreen(
                                 }
                             }
                             IconButton(
+                                onClick = { showSaldo = !showSaldo },
+                                modifier = Modifier.testTag("dashboard_toggle_saldo_privacy")
+                            ) {
+                                Icon(
+                                    imageVector = if (showSaldo) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = if (showSaldo) "Sembunyikan Saldo" else "Tampilkan Saldo",
+                                    tint = PureWhite
+                                )
+                            }
+                            IconButton(
                                 onClick = { viewModel.syncDatabase() },
                                 modifier = Modifier.testTag("dashboard_sync_button")
                             ) {
@@ -297,7 +310,7 @@ fun DashboardScreen(
 
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = Formatters.rupiah(summary.totalSaldo),
+                        text = if (showSaldo) Formatters.rupiah(summary.totalSaldo) else "Rp •••••••",
                         style = MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.Bold,
                         color = PureWhite,
@@ -312,7 +325,7 @@ fun DashboardScreen(
                         SaldoSubBox(
                             icon = Icons.Default.Payments,
                             label = "Uang Tunai (Cash)",
-                            amount = Formatters.rupiah(summary.saldoTunai),
+                            amount = if (showSaldo) Formatters.rupiah(summary.saldoTunai) else "Rp •••••••",
                             onClick = { activeBreakdownType = SaldoBreakdownType.TUNAI },
                             modifier = Modifier
                                 .weight(1f)
@@ -321,7 +334,7 @@ fun DashboardScreen(
                         SaldoSubBox(
                             icon = Icons.Default.CreditCard,
                             label = "Non-Tunai (QRIS/TF)",
-                            amount = Formatters.rupiah(summary.saldoNonTunai),
+                            amount = if (showSaldo) Formatters.rupiah(summary.saldoNonTunai) else "Rp •••••••",
                             onClick = { activeBreakdownType = SaldoBreakdownType.NON_TUNAI },
                             modifier = Modifier
                                 .weight(1f)
