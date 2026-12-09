@@ -99,6 +99,7 @@ class SessionPreferences(private val context: Context) {
         val LAST_KNOWN_COIN_UNLIMITED = booleanPreferencesKey("last_known_coin_unlimited")
         val LAST_CELEBRATED_COIN_ORDER = stringPreferencesKey("last_celebrated_coin_order")
         val CLOUD_REGISTERED_PHONES = stringSetPreferencesKey("cloud_registered_phones")
+        val SELECTED_USER_ROLE = stringPreferencesKey("selected_user_role")
     }
 
     companion object {
@@ -201,7 +202,7 @@ class SessionPreferences(private val context: Context) {
 
     val loyaltyConfigFlow: Flow<LoyaltyConfig> = context.kasirDataStore.data.map { prefs ->
         LoyaltyConfig(
-            enabled = prefs[Keys.LOYALTY_ENABLED] ?: true,
+            enabled = prefs[Keys.LOYALTY_ENABLED] ?: false,
             earnStepRp = (prefs[Keys.LOYALTY_EARN_STEP_RP] ?: 10_000L).coerceAtLeast(100L),
             pointsPerStep = (prefs[Keys.LOYALTY_POINTS_PER_STEP] ?: 1).coerceAtLeast(1),
             redeemValuePerPointRp = (prefs[Keys.LOYALTY_REDEEM_VALUE_RP] ?: 100L).coerceAtLeast(1L),
@@ -881,6 +882,19 @@ class SessionPreferences(private val context: Context) {
             if (norm628.isNotBlank()) updated.add(norm628)
             if (norm08.isNotBlank()) updated.add(norm08)
             prefs[Keys.CLOUD_REGISTERED_PHONES] = updated
+        }
+    }
+
+    val selectedUserRoleFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
+        prefs[Keys.SELECTED_USER_ROLE] ?: ""
+    }.distinctUntilChanged()
+
+    suspend fun getSelectedUserRole(): String =
+        context.kasirDataStore.data.first()[Keys.SELECTED_USER_ROLE] ?: ""
+
+    suspend fun setSelectedUserRole(role: String) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_USER_ROLE] = role.trim().uppercase()
         }
     }
 }

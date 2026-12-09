@@ -66,6 +66,8 @@ import java.io.IOException
 
 enum class StartupDestination {
     MODE_SELECT,
+    DATABASE_SELECT,
+    KARYAWAN_CONNECT,
     SETUP,
     LOGIN,
     OWNER_MAIN,
@@ -79,8 +81,8 @@ data class OpnameDraftEntry(
 )
 
 /**
- * Unified offline-first repository backed by Room (local SQLite),
- * Supabase PostgreSQL + Storage (cloud sync), and Local Limited (20 trx/day).
+ * Unified offline-first repository backed by Room (local SQLite) and
+ * Supabase PostgreSQL + Storage (cloud sync).
  */
 class KasirRepository(
     private val context: Context,
@@ -289,6 +291,48 @@ class KasirRepository(
             }
             SyncCoordinator.updateUnavailableOptionalTables(bridgeRes.missingOptionalTables)
             sessionPrefs.sessionFlow.first()
+        }
+    }
+
+    suspend fun connectKaryawanCloudDatabase(
+        rawUrl: String,
+        rawAnonKey: String,
+        onProgress: (String) -> Unit = {}
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = rawUrl.trim().trimEnd('/')
+            if (!cleanUrl.startsWith("https://")) {
+                throw IllegalArgumentException("URL Supabase tidak valid. Tempel kode URL & Anon Key dari perangkat Owner.")
+            }
+            val cleanKey = SupabaseSyncClient.normalizeAnonKey(rawAnonKey)
+            if (cleanKey.isBlank()) {
+                throw IllegalArgumentException("Anon Key Supabase kosong atau tidak ditemukan.")
+            }
+            if (SupabaseSyncClient.isManagementToken(cleanKey)) {
+                throw IllegalArgumentException("Gunakan kode URL & Anon Key untuk Karyawan (bukan token sbp_).")
+            }
+
+            onProgress("Menguji koneksi Cloud Owner...")
+            SupabaseSyncClient.testConnection(cleanUrl, cleanKey)
+
+            sessionPrefs.saveSupabaseConfig(cleanUrl, cleanKey)
+            sessionPrefs.saveDatabaseConnection(
+                connectionLabel = "karyawan@kasirku.app",
+                supabaseUrl = cleanUrl,
+                storageBucket = SupabaseSyncClient.STORAGE_BUCKET_IMAGES,
+                databaseId = SupabaseSyncClient.buildDatabaseTag(cleanUrl)
+            )
+            sessionPrefs.setSelectedUserRole("KARYAWAN")
+            sessionPrefs.setProfileSetupCompleted(true)
+            sessionPrefs.clearUserSession()
+
+            onProgress("Mengambil data akun & toko dari Cloud...")
+            SyncCoordinator.clearUnavailableOptionalTablesCache()
+            val bridgeRes = syncMutex.withLock {
+                SupabaseSyncBridge.syncAllTables(dao, sessionPrefs, cleanUrl, cleanKey, forceFullReconcile = true)
+            }
+            SyncCoordinator.updateUnavailableOptionalTables(bridgeRes.missingOptionalTables)
+            Unit
         }
     }
 
@@ -1660,9 +1704,18 @@ class KasirRepository(
     }
 
     suspend fun resolveStartupDestination(): StartupDestination = withContext(Dispatchers.IO) {
+        val selectedRole = sessionPrefs.getSelectedUserRole()
         val session = sessionPrefs.sessionFlow.first()
+
+        if (selectedRole.isBlank() && !session.isDatabaseConnected && session.loggedInUserId.isBlank()) {
+            return@withContext StartupDestination.MODE_SELECT
+        }
         if (!session.isDatabaseConnected || session.databaseId.isBlank()) {
-            return@withContext startLocalLimitedDatabase().getOrDefault(StartupDestination.OWNER_MAIN)
+            return@withContext if (selectedRole.isBlank()) {
+                StartupDestination.MODE_SELECT
+            } else {
+                StartupDestination.DATABASE_SELECT
+            }
         }
 
         val userId = session.loggedInUserId
@@ -1698,6 +1751,7 @@ class KasirRepository(
 
     suspend fun startLocalLimitedDatabase(): Result<StartupDestination> = withContext(Dispatchers.IO) {
         runCatching {
+            val selectedRole = sessionPrefs.getSelectedUserRole()
             sessionPrefs.saveDatabaseConnection(
                 connectionLabel = "Kasir KU",
                 supabaseUrl = "",
@@ -1705,18 +1759,41 @@ class KasirRepository(
                 databaseId = LOCAL_LIMITED_DB_ID
             )
             ensureLocalOwnerUserIfEmpty("kasirku@app.local")
-            val ownerUser = dao.getUsersOnce().firstOrNull {
-                it.id == "USR-OWNER" || it.role.equals("Owner", ignoreCase = true)
-            }
-            if (ownerUser != null) {
-                sessionPrefs.setLoggedInUserId(ownerUser.id, ownerUser.role)
-                if (ownerUser.role.equals("Owner", ignoreCase = true)) {
-                    StartupDestination.OWNER_MAIN
-                } else {
-                    StartupDestination.KASIR_MAIN
+            if (selectedRole.equals("KARYAWAN", ignoreCase = true)) {
+                var users = dao.getUsersOnce()
+                var kasirUser = users.firstOrNull { !it.role.equals("Owner", ignoreCase = true) }
+                if (kasirUser == null) {
+                    val localKasir = UserEntity(
+                        id = "USR-KASIR-LOCAL",
+                        nama = "Karyawan",
+                        username = "kasir",
+                        password = "kasir123",
+                        role = "Kasir",
+                        email = "kasir@kasirku.app",
+                        fotoUrl = "",
+                        noTelepon = "",
+                        updatedAtMs = System.currentTimeMillis(),
+                        pendingSync = false
+                    )
+                    dao.upsertUsers(listOf(localKasir))
+                    kasirUser = localKasir
                 }
+                sessionPrefs.setLoggedInUserId(kasirUser.id, kasirUser.role)
+                StartupDestination.KASIR_MAIN
             } else {
-                StartupDestination.LOGIN
+                val ownerUser = dao.getUsersOnce().firstOrNull {
+                    it.id == "USR-OWNER" || it.role.equals("Owner", ignoreCase = true)
+                }
+                if (ownerUser != null) {
+                    sessionPrefs.setLoggedInUserId(ownerUser.id, ownerUser.role)
+                    if (ownerUser.role.equals("Owner", ignoreCase = true)) {
+                        StartupDestination.OWNER_MAIN
+                    } else {
+                        StartupDestination.KASIR_MAIN
+                    }
+                } else {
+                    StartupDestination.LOGIN
+                }
             }
         }
     }

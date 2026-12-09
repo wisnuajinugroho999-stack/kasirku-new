@@ -1,25 +1,35 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Verified
@@ -30,11 +40,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -212,6 +224,161 @@ private fun HeaderCoinMicroStat(
             color = accent,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+fun TopLowCoinNotificationOverlay(
+    visible: Boolean,
+    coinState: CoinUiState,
+    onOpenPusatCoin: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val client = coinState.statusSnapshot?.client
+    val isDepleted = com.example.domain.model.CoinRuleHelper.isCadanganDepleted(client)
+    val isUsingBackupOrReguler = (client?.cadanganTerpakai ?: 0) > 0 || (client?.coinFree ?: 0) <= 0
+    val headline = when {
+        isDepleted -> "Koin Cadangan Habis (0)"
+        isUsingBackupOrReguler -> "Pemakaian Melebihi Koin Free"
+        else -> "Koin Free Tinggal ${client?.coinFree ?: 0}"
+    }
+    val description = when {
+        isDepleted -> "Transaksi dijeda sampai Anda mengisi koin atau mengaktifkan Paket Unlimited di Pusat Coin."
+        isUsingBackupOrReguler -> "Koin Free telah habis & menggunakan Koin Reguler/Cadangan. Segera isi koin atau beli Paket Unlimited di Pusat Coin."
+        else -> "Segera isi koin atau beli Paket Unlimited di Pusat Coin sebelum transaksi Anda terhenti."
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + slideInVertically { -it / 2 },
+        exit = fadeOut() + slideOutVertically { -it / 2 }
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Outside-tap scrim to dismiss cleanly without blocking visuals
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.08f))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) { onDismiss() }
+                    .testTag("top_low_coin_scrim")
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(
+                        1.4.dp,
+                        if (isDepleted) DangerRed.copy(alpha = 0.7f) else PrimaryBlue.copy(alpha = 0.45f)
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                            onDismiss()
+                            onOpenPusatCoin()
+                        }
+                        .testTag("top_low_coin_banner")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = if (isDepleted) {
+                                        listOf(DangerRedContainer.copy(alpha = 0.55f), PureWhite)
+                                    } else {
+                                        listOf(PrimaryBlueContainer.copy(alpha = 0.55f), PureWhite)
+                                    }
+                                )
+                            )
+                            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CoinLetterBadge(
+                                sizeDp = 36,
+                                highlightDanger = isDepleted || isUsingBackupOrReguler,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        color = if (isDepleted) DangerRed else PrimaryBlue,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isDepleted) "AKSI DIPERLUKAN" else "INFO KOIN",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = PureWhite,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = headline,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDepleted) DangerRed else SlateTextPrimary
+                                    )
+                                }
+                                Text(
+                                    text = description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateTextSecondary
+                                )
+                                Surface(
+                                    color = PrimaryBlue,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.padding(top = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Isi Koin / Paket Unlimited →",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("top_low_coin_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Tutup Notifikasi Koin",
+                                    tint = SlateTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

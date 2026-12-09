@@ -46,6 +46,8 @@ import kotlinx.coroutines.delay
 fun SplashScreen(
     onResolveDestination: suspend () -> StartupDestination,
     onNavigateToModeSelect: () -> Unit,
+    onNavigateToDatabaseSelect: () -> Unit,
+    onNavigateToKaryawanConnect: () -> Unit,
     onNavigateToSetup: () -> Unit,
     onNavigateToLogin: () -> Unit,
     onNavigateToOwnerMain: () -> Unit,
@@ -61,6 +63,8 @@ fun SplashScreen(
         delay(900)
         when (latestResolver()) {
             StartupDestination.MODE_SELECT -> onNavigateToModeSelect()
+            StartupDestination.DATABASE_SELECT -> onNavigateToDatabaseSelect()
+            StartupDestination.KARYAWAN_CONNECT -> onNavigateToKaryawanConnect()
             StartupDestination.SETUP -> onNavigateToSetup()
             StartupDestination.LOGIN -> onNavigateToLogin()
             StartupDestination.OWNER_MAIN -> onNavigateToOwnerMain()

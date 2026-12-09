@@ -389,6 +389,76 @@
       box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
     }
 
+    /* Top Low-Coin Floating Banner & Role Selection */
+    .role-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .role-card {
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      background: #fff;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .role-card:hover {
+      border-color: var(--primary);
+      background: #f8fbff;
+      transform: translateY(-1px);
+    }
+    .top-low-coin-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 75;
+      background: rgba(15, 23, 42, 0.22);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 14px;
+    }
+    .top-low-coin-card {
+      width: min(94vw, 520px);
+      background: linear-gradient(135deg, #ffffff 0%, #fff5f5 100%);
+      border: 1.5px solid #fca5a5;
+      border-top: 4px solid var(--danger);
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: 0 18px 42px rgba(220, 38, 38, 0.18);
+      cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .keepalive-details, .helpcenter-details {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: #fff;
+      margin-bottom: 12px;
+    }
+    .keepalive-details summary, .helpcenter-details summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .helpcenter-details {
+      border-color: #fecaca;
+      background: #fff5f5;
+    }
+    .helpcenter-details summary { color: var(--danger); }
+
     @media (max-width: 900px) {
       .sidebar { display: none; }
       .mobile-nav { display: flex; }
@@ -398,6 +468,96 @@
   </style>
 </head>
 <body>
+
+  <!-- 0A. ROLE SELECTION VIEW (First Screen Before Lengkapi Profil / Login) -->
+  <section id="view-role-select" class="center-shell hidden">
+    <div class="card auth-card" style="max-width:620px;">
+      <div style="text-align:center; margin-bottom:8px;">
+        <span class="badge badge-primary" style="margin-bottom:8px;">KASIR KU</span>
+        <h1 style="font-size:22px; font-weight:800;">Pilih Role Anda</h1>
+        <p style="font-size:13px; color:var(--muted); margin-top:4px;">Pilih peran untuk melanjutkan ke profil toko atau sambung database Cloud karyawan.</p>
+      </div>
+
+      <div class="role-grid">
+        <button type="button" id="btn-role-owner" class="role-card" onclick="selectUserRole('OWNER')">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="badge badge-primary">PEMILIK USAHA</span>
+            <span style="font-size:18px; font-weight:800; color:var(--primary);">&rarr;</span>
+          </div>
+          <div style="font-size:17px; font-weight:800; color:var(--text);">Role Owner</div>
+          <p style="font-size:12px; color:var(--muted);">Kelola profil toko, produk, karyawan, laporan keuangan, Pusat Coin, dan Setup Cloud Supabase.</p>
+        </button>
+
+        <button type="button" id="btn-role-karyawan" class="role-card" onclick="selectUserRole('KARYAWAN')">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="badge badge-danger">KASIR / STAF</span>
+            <span style="font-size:18px; font-weight:800; color:var(--danger);">&rarr;</span>
+          </div>
+          <div style="font-size:17px; font-weight:800; color:var(--text);">Role Karyawan</div>
+          <p style="font-size:12px; color:var(--muted);">Sambungkan ke Cloud Owner atau gunakan Penyimpanan Internal perangkat untuk kasir.</p>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 0A-2. DATABASE SELECTION VIEW (After Role Selection) -->
+  <section id="view-database-select" class="center-shell hidden">
+    <div class="card auth-card" style="max-width:640px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="resetAndChooseRole()">&larr; Pilih Role</button>
+        <span id="db-select-role-badge" class="badge badge-primary">Role: Owner</span>
+      </div>
+      <div style="margin-bottom:8px;">
+        <h2 style="font-size:21px; font-weight:800;">Pilih Database Penyimpanan</h2>
+        <p id="db-select-subtitle" style="font-size:13px; color:var(--muted); margin-top:4px;">Tentukan lokasi penyimpanan data toko Anda sebelum masuk.</p>
+      </div>
+
+      <div class="role-grid">
+        <button type="button" id="btn-db-supabase" class="role-card" onclick="chooseWebSupabaseDatabase()">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="badge badge-success">DISARANKAN</span>
+            <span style="font-size:18px; font-weight:800; color:var(--primary);">&rarr;</span>
+          </div>
+          <div style="font-size:17px; font-weight:800; color:var(--text);">Database Cloud (Supabase)</div>
+          <p style="font-size:12px; color:var(--muted);">Sinkron real-time antar perangkat Owner, Karyawan, dan Web. Aman saat ganti perangkat.</p>
+        </button>
+
+        <button type="button" id="btn-db-internal" class="role-card" onclick="chooseWebInternalDatabase()">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="badge badge-primary">PERANGKAT</span>
+            <span style="font-size:18px; font-weight:800; color:var(--primary);">&rarr;</span>
+          </div>
+          <div style="font-size:17px; font-weight:800; color:var(--text);">Penyimpanan Internal</div>
+          <p style="font-size:12px; color:var(--muted);">Data tersimpan langsung di perangkat, cepat digunakan tanpa setup server, dan dapat beralih ke Cloud kapan saja.</p>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 0B. KARYAWAN CODE CONNECT VIEW (Hanya mengisi kode + tombol Hubungkan -> Login) -->
+  <section id="view-karyawan-connect" class="center-shell hidden">
+    <div class="card auth-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="backToDatabaseSelect()">&larr; Pilih Database</button>
+        <span class="badge badge-danger">ROLE KARYAWAN</span>
+      </div>
+      <div style="margin-bottom:12px;">
+        <h2 style="font-size:20px; font-weight:800;">Sambungkan Toko (Karyawan)</h2>
+        <p style="font-size:13px; color:var(--muted); margin-top:4px;">Masukkan atau tempel kode koneksi Supabase dari Owner, lalu tekan Hubungkan untuk menuju halaman Login.</p>
+      </div>
+
+      <div id="karyawan-connect-alert"></div>
+
+      <div class="field">
+        <label>Kode Koneksi</label>
+        <textarea id="karyawan-code-input" class="input" rows="4" placeholder="Masukkan atau tempel kode dari Owner di sini..."></textarea>
+      </div>
+
+      <button id="btn-karyawan-paste-connect" type="button" class="btn btn-primary" style="width:100%;" onclick="connectKaryawanOneClick()">
+        Hubungkan
+      </button>
+    </div>
+  </section>
 
   <!-- 1. LOGIN VIEW (Cloud Authentication Only) -->
   <section id="view-login" class="center-shell hidden">
@@ -426,7 +586,10 @@
 
       <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
         <span id="login-db-badge" class="badge badge-success">Terhubung ke Cloud</span>
-        <button class="btn btn-ghost btn-sm" onclick="activateInternalMode()">Masuk Tanpa Cloud</button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="resetAndChooseRole()">Pilih Role</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="activateInternalMode()">Masuk Tanpa Cloud</button>
+        </div>
       </div>
     </div>
   </section>
@@ -447,6 +610,8 @@
       <button class="btn nav-btn" data-tab="products" onclick="switchTab('products')">Produk</button>
       <button class="btn nav-btn" data-tab="customers" onclick="switchTab('customers')">Pelanggan</button>
       <button class="btn nav-btn" data-tab="history" onclick="switchTab('history')">Riwayat Penjualan</button>
+      <button class="btn nav-btn" data-tab="qrcode" onclick="switchTab('qrcode')">QR Code</button>
+      <button class="btn nav-btn" data-tab="scanner" onclick="switchTab('scanner')">Scanner</button>
       <button class="btn nav-btn" data-tab="coin" onclick="switchTab('coin')" style="color:var(--danger);">
         <span class="coin-c-emblem" style="width:20px; height:20px; font-size:11px;">C</span>
         <span>Pusat Coin</span>
@@ -554,56 +719,53 @@
           </div>
         </section>
 
-        <!-- TAB: POS -->
+        <!-- TAB: POS (Mode Custom Only + Inline Editable/Deletable Cart) -->
         <section id="tab-pos" class="hidden">
           <div class="pos-layout">
             <div>
-              <div class="card" style="margin-bottom:12px;">
-                <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
-                  <div style="display:flex; gap:6px;">
-                    <button type="button" id="btn-pos-mode-catalog" class="chip active" onclick="setPosEntryMode('CATALOG')">Mode POS</button>
-                    <button type="button" id="btn-pos-mode-custom" class="chip" onclick="setPosEntryMode('CUSTOM')">Mode Custom</button>
-                  </div>
-                  <span style="font-size:11px; color:var(--muted);">Pilih katalog produk atau input item manual</span>
-                </div>
-                <div id="pos-catalog-controls">
-                  <input id="pos-search" class="input" placeholder="Cari nama produk atau barcode..." oninput="renderPosCatalog()" style="margin-bottom:10px;" />
-                  <div id="pos-categories" class="chips"></div>
-                </div>
-              </div>
-              <div id="pos-catalog" class="product-grid"></div>
-              <div id="pos-custom-panel" class="card hidden">
-                <h3 style="font-size:16px; font-weight:800; margin-bottom:4px;">Input Produk Custom</h3>
-                <p style="font-size:12px; color:var(--muted); margin-bottom:12px;">Catat produk lepas tanpa harus terdaftar di gudang. Riwayat produk custom otomatis tersimpan sebagai saran autocomplete.</p>
+              <div id="pos-custom-panel" class="card">
+                <h3 style="font-size:16px; font-weight:800; margin-bottom:4px;">Transaksi Mode Custom</h3>
+                <p style="font-size:12px; color:var(--muted); margin-bottom:12px;">Catat item transaksi cepat. Jumlah &amp; satuan default kosong agar fleksibel diisi sesuai kebutuhan.</p>
                 <form onsubmit="addCustomPosItem(event)">
                   <div class="field">
                     <label>Nama Produk *</label>
-                    <input id="custom-pos-name" class="input" list="custom-pos-datalist" required placeholder="Contoh: Jasa Bungkus Kado" oninput="onCustomPosNameInput()" />
+                    <input id="custom-pos-name" class="input" list="custom-pos-datalist" required placeholder="Contoh: Jasa Bungkus Kado / Kopi Susu" oninput="onCustomPosNameInput()" />
                     <datalist id="custom-pos-datalist"></datalist>
                   </div>
                   <div id="custom-pos-history-chips" class="chips"></div>
                   <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                     <div class="field">
                       <label>Jumlah *</label>
-                      <input id="custom-pos-qty" class="input" type="number" min="1" value="1" required />
+                      <input id="custom-pos-qty" class="input" type="number" min="1" value="" placeholder="Jumlah" required />
                     </div>
                     <div class="field">
                       <label>Satuan</label>
-                      <input id="custom-pos-unit" class="input" value="pcs" placeholder="pcs / kg / porsi" />
+                      <input id="custom-pos-unit" class="input" value="" placeholder="Satuan (opsional)" />
                     </div>
                   </div>
                   <div class="field">
                     <label>Harga Satuan (Rp) *</label>
-                    <input id="custom-pos-price" class="input" type="number" min="0" value="0" required />
+                    <input id="custom-pos-price" class="input" type="number" min="0" value="" placeholder="0" required />
                   </div>
-                  <button type="submit" class="btn btn-primary" style="width:100%;">+ Tambah Item Custom ke Keranjang</button>
+                  <button id="btn-add-custom-cart" type="submit" class="btn btn-primary" style="width:100%;">+ Tambah ke Keranjang</button>
                 </form>
+
+                <div style="margin-top:16px; border-top:1px solid var(--border); padding-top:12px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <h4 style="font-size:14px; font-weight:800;">Keranjang Belanja (<span id="pos-cart-count">0</span>)</h4>
+                    <span style="font-size:11px; color:var(--muted);">Ubah atau hapus langsung di sini</span>
+                  </div>
+                  <div id="pos-cart-items" style="display:flex; flex-direction:column; gap:8px;"></div>
+                </div>
               </div>
             </div>
 
             <div class="card" style="position:sticky; top:76px;">
-              <h3 style="font-size:16px; margin-bottom:10px;">Keranjang Belanja</h3>
-              <div id="pos-cart-items" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px; max-height:240px; overflow-y:auto;"></div>
+              <h3 style="font-size:16px; margin-bottom:10px;">Pembayaran &amp; Checkout</h3>
+
+              <div id="pos-cadangan-depleted-alert" class="alert alert-error hidden">
+                Koin Cadangan habis (0). Pembelian terkunci sementara — silakan isi ulang koin atau aktifkan Unlimited di Pusat Coin.
+              </div>
 
               <div class="field">
                 <label>Tipe Checkout</label>
@@ -773,6 +935,52 @@
           </div>
         </section>
 
+        <!-- TAB: QR CODE (Terpisah dari Scanner) -->
+        <section id="tab-qrcode" class="hidden">
+          <div class="card" style="max-width:680px;">
+            <h3 style="font-size:18px; font-weight:800; color:var(--primary); margin-bottom:4px;">Generator QR Code Produk &amp; Label</h3>
+            <p style="font-size:13px; color:var(--muted); margin-bottom:14px;">Buat QR Code produk, katalog, atau nomor transaksi secara instan untuk dicetak dan ditempel di rak toko.</p>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+              <div class="field">
+                <label>Kode / Teks QR *</label>
+                <input id="qr-gen-code" class="input" placeholder="Contoh: 8991234567890" value="KASIRKU-899001" oninput="renderQrCodeGeneratorTab()" />
+              </div>
+              <div class="field">
+                <label>Label Nama Produk</label>
+                <input id="qr-gen-label" class="input" placeholder="Contoh: Kopi Susu Aren" value="Produk Kasir KU" oninput="renderQrCodeGeneratorTab()" />
+              </div>
+            </div>
+            <div style="display:flex; flex-direction:column; align-items:center; gap:10px; background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:18px; margin:8px 0 14px 0;">
+              <div id="qr-gen-preview"></div>
+              <div id="qr-gen-caption" style="font-size:13px; font-weight:700; color:var(--text);">Produk Kasir KU</div>
+              <div id="qr-gen-sub" style="font-size:12px; font-family:ui-monospace, Menlo, monospace; color:var(--muted);">KASIRKU-899001</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" onclick="copyQrCodeText()">Salin Kode</button>
+              <button type="button" class="btn btn-outline" onclick="downloadQrSvg()">Unduh QR SVG</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: SCANNER (Terpisah dari QR Code) -->
+        <section id="tab-scanner" class="hidden">
+          <div class="card" style="max-width:680px; margin-bottom:14px;">
+            <h3 style="font-size:18px; font-weight:800; color:var(--danger); margin-bottom:4px;">Scanner Barcode &amp; Kamera</h3>
+            <p style="font-size:13px; color:var(--muted); margin-bottom:12px;">Mendukung scanner barcode USB/Bluetooth (mode keyboard HID) dan kamera perangkat jika tersedia di browser.</p>
+            <div id="scanner-alert"></div>
+            <form onsubmit="handleScannerSubmit(event)" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+              <input id="scanner-input" class="input" style="flex:1; min-width:220px;" placeholder="Arahkan scanner / ketik barcode lalu Enter..." />
+              <button type="submit" class="btn btn-primary">Proses Barcode</button>
+              <button type="button" class="btn btn-outline" onclick="toggleCameraScanner()">Scan Kamera</button>
+            </form>
+            <div id="scanner-camera-box" class="hidden" style="margin-top:10px;">
+              <video id="scanner-video" autoplay playsinline style="width:100%; max-height:260px; border-radius:12px; background:#0f172a;"></video>
+              <button type="button" class="btn btn-danger btn-sm" style="margin-top:8px;" onclick="stopCameraScanner()">Tutup Kamera</button>
+            </div>
+            <div id="scanner-last-result" style="font-size:13px; color:var(--muted); margin-top:8px;">Belum ada barcode dipindai.</div>
+          </div>
+        </section>
+
         <!-- TAB: PUSAT COIN -->
         <section id="tab-coin" class="hidden">
           <div class="coin-hero-banner">
@@ -856,6 +1064,28 @@
 
         <!-- TAB: SETUP CLOUD (Semua pengaturan & koneksi database dipusatkan di sini) -->
         <section id="tab-setup-cloud" class="hidden">
+          <!-- CARD PALING ATAS: AKUN LOGIN OWNER PERTAMA KALI -->
+          <div id="setup-default-owner-card" class="card" style="margin-bottom:16px; border-left:4px solid var(--primary);">
+            <h3 style="font-size:16px; font-weight:800; margin-bottom:4px;">Akun Login Owner Pertama Kali</h3>
+            <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">Setelah terhubung ke Cloud, masuk menggunakan akun default berikut lalu lengkapi profil toko.</p>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px;">
+              <div style="background:var(--bg); border-radius:10px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                  <div style="font-size:11px; color:var(--muted);">Username</div>
+                  <strong style="font-family:ui-monospace, Menlo, monospace;">owner</strong>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="safeCopyText('owner'); showAlert('setup-alert','Username owner disalin.','success')">Salin</button>
+              </div>
+              <div style="background:var(--bg); border-radius:10px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                  <div style="font-size:11px; color:var(--muted);">Password</div>
+                  <strong style="font-family:ui-monospace, Menlo, monospace;">owner123</strong>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="safeCopyText('owner123'); showAlert('setup-alert','Password owner123 disalin.','success')">Salin</button>
+              </div>
+            </div>
+          </div>
+
           <div class="card" style="margin-bottom:16px; border-left:4px solid var(--primary);">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
               <div>
@@ -883,17 +1113,14 @@
           </div>
 
           <div id="setup-cloud-forms-card" class="card" style="margin-bottom:16px;">
-            <div class="brand-head">
-              <div class="brand-logo">K</div>
-              <div>
-                <h3 style="font-size:18px; font-weight:800;">Setup Cloud Supabase (1-Klik)</h3>
-                <p style="font-size:13px; color:var(--muted);">Hubungkan project, migrasikan data lokal Anda, &amp; buat tabel database otomatis</p>
-              </div>
+            <div style="margin-bottom:12px;">
+              <h3 style="font-size:18px; font-weight:800;">Setup Cloud Supabase (1-Klik)</h3>
+              <p style="font-size:13px; color:var(--muted);">Hubungkan project, migrasikan data lokal Anda, &amp; buat tabel database otomatis</p>
             </div>
 
             <div id="setup-alert"></div>
 
-            <!-- 1-Click Automated Flow -->
+            <!-- 1-Click Automated Flow (Hidden when Cloud already registered) -->
             <div id="setup-1click-box" style="background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:14px;">
               <div style="font-size:13px; font-weight:800; color:var(--primary); margin-bottom:6px;">Otomatisasi 1-Klik (Direkomendasikan)</div>
               <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">
@@ -918,7 +1145,7 @@
             </div>
 
             <!-- Manual Toggle Fallback -->
-            <details id="setup-manual-details" style="margin-bottom:14px;">
+            <details id="setup-manual-details" style="margin-bottom:4px;">
               <summary style="cursor:pointer; font-size:13px; font-weight:700; color:var(--muted); padding:6px 0;">Atau masukkan URL &amp; Anon Key secara manual</summary>
               <div style="padding-top:10px;">
                 <div class="field">
@@ -938,19 +1165,46 @@
             </details>
           </div>
 
-          <!-- Pusat Bantuan (WhatsApp Server) -->
-          <div id="setup-help-center" style="border-radius:12px; border:1px solid #fecaca; background:#fff5f5; padding:14px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-              <div>
-                <div style="font-size:12px; font-weight:800; color:var(--danger); text-transform:uppercase;">Pusat Bantuan</div>
-                <div style="font-size:13px; font-weight:700; color:var(--text); margin-top:2px;">WhatsApp Server: <span id="setup-help-wa">081234567890</span></div>
-                <div style="font-size:12px; color:var(--muted);">Butuh bantuan setup cloud atau aktivasi koin? Hubungi Admin Server.</div>
-              </div>
-              <div style="display:flex; gap:8px;">
-                <button type="button" class="btn btn-danger btn-sm" onclick="openHelpCenterWhatsApp()">Chat WA</button>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="copyHelpCenterWhatsApp()">Salin No.</button>
+          <!-- Penjaga Supabase Aktif (Anti-Pause) - Tersembunyi default -->
+          <details id="setup-keepalive-details" class="keepalive-details">
+            <summary>
+              <span>Penjaga Supabase Aktif (Anti-Pause)</span>
+              <span style="font-size:11px; color:var(--primary);">Tampilkan / Sembunyikan</span>
+            </summary>
+            <div style="padding-top:10px;">
+              <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">Menjaga database Supabase agar tidak otomatis pause karena tidak aktif.</p>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="runManualKeepAlivePing()">Ping Supabase Sekarang</button>
+                <span id="keepalive-ping-status" style="font-size:12px; color:var(--muted);">Belum dijalankan</span>
               </div>
             </div>
+          </details>
+
+          <!-- Pusat Bantuan - Tersembunyi default -->
+          <details id="setup-help-details" class="helpcenter-details">
+            <summary>
+              <span>Pusat Bantuan (Admin Server)</span>
+              <span style="font-size:11px; color:var(--danger);">Tampilkan / Sembunyikan</span>
+            </summary>
+            <div id="setup-help-center" style="padding-top:10px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div>
+                  <div style="font-size:13px; font-weight:700; color:var(--text);">WhatsApp Server: <span id="setup-help-wa">081234567890</span></div>
+                  <div style="font-size:12px; color:var(--muted);">Butuh bantuan setup cloud atau aktivasi koin? Hubungi Admin Server.</div>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn btn-danger btn-sm" onclick="openHelpCenterWhatsApp()">Chat WA</button>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="copyHelpCenterWhatsApp()">Salin No.</button>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <!-- Tombol Pilih Role di paling bawah -->
+          <div style="margin-top:8px;">
+            <button id="btn-setup-choose-role" type="button" class="btn btn-outline" style="width:100%;" onclick="resetAndChooseRole()">
+              Pilih Role (Owner / Karyawan)
+            </button>
           </div>
         </section>
 
@@ -990,6 +1244,19 @@
           </div>
 
           <div class="card" style="margin-bottom:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <div>
+                <h3 style="font-size:16px; font-weight:800;">Program Poin &amp; Loyalitas</h3>
+                <p style="font-size:12px; color:var(--muted);">Aktifkan poin loyalitas pelanggan otomatis (default nonaktif / OFF).</p>
+              </div>
+              <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-weight:700; font-size:13px;">
+                <input id="set-loyalty-enabled" type="checkbox" onchange="toggleLoyaltySetting(this.checked)" />
+                <span id="set-loyalty-status-label">Nonaktif (OFF)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:16px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
               <div>
                 <h3 style="font-size:17px; font-weight:800;">Manajemen Karyawan</h3>
@@ -1016,21 +1283,33 @@
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
               <div>
-                <h3 style="font-size:17px; font-weight:800; color:var(--primary);">Kode HTML Embed Google Sites</h3>
-                <p style="font-size:13px; color:var(--muted);">Sematkan Kasir KU Web ke halaman Google Sites Anda agar tampil penuh &amp; responsif.</p>
+                <h3 style="font-size:17px; font-weight:800; color:var(--primary);">Versi Web &amp; Kode HTML Google Sites</h3>
+                <p style="font-size:13px; color:var(--muted);">Buka versi Web, unduh file <code>index.html</code> siap hosting (GitHub Pages / Netlify / Vercel), atau salin kode HTML langsung untuk Google Sites.</p>
               </div>
               <button type="button" class="btn btn-outline btn-sm" onclick="openGoogleSitesGuideModal()">Panduan Lengkap</button>
             </div>
 
             <div class="field">
-              <label>URL Aplikasi Web Kasir KU</label>
-              <input id="settings-web-url" class="input" oninput="renderSettingsEmbedCode()" />
+              <label>URL Link Versi Web (HTTPS Hosting Asli)</label>
+              <input id="settings-web-url" class="input" placeholder="https://nama-toko.github.io/kasirku/ atau https://kasirku.netlify.app" oninput="renderSettingsEmbedCode()" />
             </div>
 
-            <div id="settings-embed-code" class="code-box" style="margin-bottom:12px;"></div>
+            <div id="settings-web-url-warning" class="alert alert-warn hidden" style="font-size:12px;"></div>
+
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+              <button id="btn-open-web-link" type="button" class="btn btn-primary btn-sm" onclick="openWebAppLink()">Buka Link Web</button>
+              <button id="btn-copy-web-link" type="button" class="btn btn-outline btn-sm" onclick="copyWebAppLink()">Salin Link Web</button>
+              <button id="btn-download-web-html" type="button" class="btn btn-success btn-sm" onclick="downloadStandaloneWebHtml()">Unduh File index.html</button>
+            </div>
+
+            <div class="field">
+              <label>Kode Iframe untuk Google Sites (Jika Sudah Ada Link Web HTTPS)</label>
+              <div id="settings-embed-code" class="code-box"></div>
+            </div>
 
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button id="btn-copy-embed-html" type="button" class="btn btn-primary" onclick="copyGoogleSitesHtml()">Salin Kode HTML</button>
+              <button id="btn-copy-embed-html" type="button" class="btn btn-primary" onclick="copyGoogleSitesHtml()">Salin Kode Iframe</button>
+              <button id="btn-copy-self-contained-html" type="button" class="btn btn-success" onclick="copySelfContainedGoogleSitesHtml()">Salin HTML Langsung (Tanpa Hosting)</button>
               <button type="button" class="btn btn-ghost" onclick="openGoogleSitesGuideModal()">Lihat Panduan Lengkap</button>
             </div>
           </div>
@@ -1087,6 +1366,21 @@
     <div id="modal-content" class="modal-box"></div>
   </div>
 
+  <!-- TOP FLOATING LOW COIN NOTIFICATION (Click outside or X to dismiss; tap card -> Pusat Coin) -->
+  <div id="top-low-coin-backdrop" class="top-low-coin-backdrop hidden" onclick="if(event.target===this) dismissTopLowCoinAlert()">
+    <div id="top-low-coin-alert" class="top-low-coin-card" onclick="dismissTopLowCoinAlert(); switchTab('coin');">
+      <span class="coin-c-emblem lg">C</span>
+      <div style="flex:1; min-width:0;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+          <strong style="font-size:14px; color:var(--danger);">Saldo Koin Free Menipis!</strong>
+          <button id="btn-close-top-low-coin" type="button" aria-label="Tutup notifikasi koin" onclick="event.stopPropagation(); dismissTopLowCoinAlert();" style="background:none; border:none; cursor:pointer; color:var(--muted); font-size:18px; line-height:1; padding:0 4px;">&times;</button>
+        </div>
+        <p id="top-low-coin-msg" style="font-size:12px; color:var(--text); margin-top:4px;">Segera isi koin atau beli paket Unlimited di Pusat Coin agar transaksi tidak terganggu.</p>
+        <div style="font-size:11px; font-weight:700; color:var(--primary); margin-top:6px;">Ketuk notifikasi ini untuk buka Pusat Coin &rarr;</div>
+      </div>
+    </div>
+  </div>
+
   <!-- FLOATING ORDER APPROVED NOTIFICATION -->
   <div id="order-approved-toast" class="hidden" style="position:fixed; bottom:20px; right:20px; z-index:60; width:min(92vw, 380px); border-radius:16px; border:1px solid #a7f3d0; background:#ffffff; padding:16px; box-shadow:0 20px 40px rgba(15, 23, 42, 0.14);">
     <div style="display:flex; align-items:flex-start; gap:12px;">
@@ -1105,9 +1399,64 @@
   </div>
 
   <script>
-    const DEFAULT_WEB_APP_URL = "https://ais-pre-6cq4lv4lfaeyrjoabj3oke-94195315362.asia-northeast1.run.app";
+    const _memStorage = {};
+    function safeStorageGet(k, fallback = null) {
+      try {
+        const v = window.localStorage.getItem(k);
+        return v === null ? fallback : v;
+      } catch (_) {
+        return Object.prototype.hasOwnProperty.call(_memStorage, k) ? _memStorage[k] : fallback;
+      }
+    }
+    function safeStorageSet(k, v) {
+      _memStorage[k] = String(v);
+      try { window.localStorage.setItem(k, String(v)); } catch (_) {}
+    }
+    function safeStorageRemove(k) {
+      delete _memStorage[k];
+      try { window.localStorage.removeItem(k); } catch (_) {}
+    }
+    async function safeCopyText(text) {
+      const val = String(text ?? "");
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(val);
+          return true;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = val;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return ok;
+      } catch (_) {
+        return false;
+      }
+    }
+    function isBrokenPreviewWebUrl(url) {
+      const u = String(url || "").trim().toLowerCase();
+      return !u || u.includes("ais-pre-") || u.includes("ais-dev-") || u.includes("googleusercontent.com");
+    }
+    function detectHostedWebUrl() {
+      try {
+        const href = String(window.location?.href || "");
+        if (href.startsWith("https://") && !isBrokenPreviewWebUrl(href)) {
+          return href.split("#")[0].split("?")[0];
+        }
+      } catch (_) {}
+      return "";
+    }
+
+    const DEFAULT_WEB_APP_URL = detectHostedWebUrl() || "";
     const DAILY_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
-    const LOW_COIN_SETUP_THRESHOLD = 5;
+    const LOW_FREE_COIN_BANNER_THRESHOLD = 15;
+    const LOW_COIN_ALERT_INTERVAL_MS = 5 * 60 * 1000;
 
     const COIN_CONFIG = {
       serverCode: "SRV-CSH-2026-MAIN",
@@ -1457,7 +1806,7 @@ ON CONFLICT (id) DO NOTHING;
         const seenKey = `mahika_seen_approved_${phone}`;
         let seenCodes;
         try {
-          seenCodes = new Set(JSON.parse(localStorage.getItem(seenKey) || "[]"));
+          seenCodes = new Set(JSON.parse(safeStorageGet(seenKey, "[]") || "[]"));
         } catch {
           seenCodes = new Set();
         }
@@ -1469,7 +1818,7 @@ ON CONFLICT (id) DO NOTHING;
 
         const saveSeen = () => {
           try {
-            localStorage.setItem(seenKey, JSON.stringify(Array.from(seenCodes).slice(-30)));
+            safeStorageSet(seenKey, JSON.stringify(Array.from(seenCodes).slice(-30)));
           } catch (_) {}
         };
 
@@ -1599,13 +1948,14 @@ ON CONFLICT (id) DO NOTHING;
 
     const STORAGE_KEYS = {
       MODE: "kasirku_web_storage_mode", // "CLOUD" | "INTERNAL"
+      ROLE: "kasirku_web_selected_role", // "OWNER" | "KARYAWAN" | ""
       URL: "kasirku_web_supabase_url",
       KEY: "kasirku_web_supabase_key",
       SESSION: "kasirku_web_session",
+      LOYALTY_CONFIG: "kasirku_web_loyalty_config",
       COIN_WA: "kasirku_coin_wa_phone",
       COIN_STATUS_CACHE: "kasirku_coin_status_cache",
       COIN_TOPUP_BASELINE: "kasirku_coin_topup_baseline",
-      LOW_COIN_SETUP_PROMPTED: "kasirku_low_coin_setup_prompted",
       COIN_PKG_CACHE: "kasirku_coin_pkg_cache",
       COIN_PKG_SYNC_MS: "kasirku_coin_pkg_sync_ms",
       CLOUD_REGISTERED_PHONES: "kasirku_cloud_registered_phones",
@@ -1636,7 +1986,7 @@ ON CONFLICT (id) DO NOTHING;
       },
       async saveSnapshot(payload) {
         try {
-          localStorage.setItem(STORAGE_KEYS.LOCAL_SNAPSHOT, JSON.stringify(payload));
+          safeStorageSet(STORAGE_KEYS.LOCAL_SNAPSHOT, JSON.stringify(payload));
           const db = await this.openDb();
           if (!db) return;
           const tx = db.transaction("kv", "readwrite");
@@ -1655,7 +2005,7 @@ ON CONFLICT (id) DO NOTHING;
             });
             if (val) return val;
           }
-          const raw = localStorage.getItem(STORAGE_KEYS.LOCAL_SNAPSHOT);
+          const raw = safeStorageGet(STORAGE_KEYS.LOCAL_SNAPSHOT);
           return raw ? JSON.parse(raw) : null;
         } catch (_) {
           return null;
@@ -1663,7 +2013,7 @@ ON CONFLICT (id) DO NOTHING;
       },
       getOutbox() {
         try {
-          const list = JSON.parse(localStorage.getItem(STORAGE_KEYS.OUTBOX) || "[]");
+          const list = JSON.parse(safeStorageGet(STORAGE_KEYS.OUTBOX, "[]") || "[]");
           return Array.isArray(list) ? list : [];
         } catch (_) {
           return [];
@@ -1671,7 +2021,7 @@ ON CONFLICT (id) DO NOTHING;
       },
       saveOutbox(list) {
         try {
-          localStorage.setItem(STORAGE_KEYS.OUTBOX, JSON.stringify(list || []));
+          safeStorageSet(STORAGE_KEYS.OUTBOX, JSON.stringify(list || []));
         } catch (_) {}
         updateHeaderPendingBadge();
       },
@@ -1722,7 +2072,7 @@ ON CONFLICT (id) DO NOTHING;
 
     function loadCachedPackages() {
       try {
-        const cached = JSON.parse(localStorage.getItem(STORAGE_KEYS.COIN_PKG_CACHE) || "null");
+        const cached = JSON.parse(safeStorageGet(STORAGE_KEYS.COIN_PKG_CACHE, "null") || "null");
         return Array.isArray(cached) && cached.length ? cached : FALLBACK_COIN_PACKAGES;
       } catch (_) {
         return FALLBACK_COIN_PACKAGES;
@@ -1731,7 +2081,7 @@ ON CONFLICT (id) DO NOTHING;
 
     function loadCachedCoinStatus() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEYS.COIN_STATUS_CACHE);
+        const raw = safeStorageGet(STORAGE_KEYS.COIN_STATUS_CACHE);
         return raw ? JSON.parse(raw) : null;
       } catch (_) {
         return null;
@@ -1740,7 +2090,7 @@ ON CONFLICT (id) DO NOTHING;
 
     function loadCloudRegisteredPhones() {
       try {
-        const arr = JSON.parse(localStorage.getItem(STORAGE_KEYS.CLOUD_REGISTERED_PHONES) || "[]");
+        const arr = JSON.parse(safeStorageGet(STORAGE_KEYS.CLOUD_REGISTERED_PHONES, "[]") || "[]");
         return Array.isArray(arr) ? arr : [];
       } catch (_) {
         return [];
@@ -1757,7 +2107,7 @@ ON CONFLICT (id) DO NOTHING;
       const set = new Set(loadCloudRegisteredPhones());
       set.add(phone08);
       try {
-        localStorage.setItem(STORAGE_KEYS.CLOUD_REGISTERED_PHONES, JSON.stringify(Array.from(set)));
+        safeStorageSet(STORAGE_KEYS.CLOUD_REGISTERED_PHONES, JSON.stringify(Array.from(set)));
       } catch (_) {}
     }
 
@@ -1792,41 +2142,73 @@ ON CONFLICT (id) DO NOTHING;
       return state.storageMode === "CLOUD" && Boolean(state.url && state.key);
     }
 
+    function loadLoyaltyConfig() {
+      try {
+        const raw = JSON.parse(safeStorageGet(STORAGE_KEYS.LOYALTY_CONFIG, "null") || "null");
+        if (raw && typeof raw === "object") {
+          return {
+            enabled: Boolean(raw.enabled),
+            pointsPerRp: Number(raw.pointsPerRp || 10000),
+            enabledAtMs: Number(raw.enabledAtMs || 0)
+          };
+        }
+      } catch (_) {}
+      return { enabled: false, pointsPerRp: 10000, enabledAtMs: 0 };
+    }
+
+    function safeJsonParse(raw, fallback) {
+      try {
+        if (!raw) return fallback;
+        return JSON.parse(raw);
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    const storedEmbedUrl = safeStorageGet(STORAGE_KEYS.WEB_EMBED_URL, "") || "";
+    const initialWebEmbedUrl = (!isBrokenPreviewWebUrl(storedEmbedUrl) ? storedEmbedUrl : "") || DEFAULT_WEB_APP_URL;
+
     const state = {
-      storageMode: localStorage.getItem(STORAGE_KEYS.MODE) || "INTERNAL",
-      url: localStorage.getItem(STORAGE_KEYS.URL) || "",
-      key: localStorage.getItem(STORAGE_KEYS.KEY) || "",
-      user: JSON.parse(localStorage.getItem(STORAGE_KEYS.SESSION) || "null"),
-      settings: JSON.parse(localStorage.getItem(STORAGE_KEYS.STORE_BACKUP) || "null") || {
+      storageMode: safeStorageGet(STORAGE_KEYS.MODE, "INTERNAL") || "INTERNAL",
+      selectedRole: safeStorageGet(STORAGE_KEYS.ROLE, "") || "",
+      dbChoicePending: !(safeStorageGet(STORAGE_KEYS.MODE, "") || ""),
+      showKaryawanCodeScreen: false,
+      url: safeStorageGet(STORAGE_KEYS.URL, "") || "",
+      key: safeStorageGet(STORAGE_KEYS.KEY, "") || "",
+      user: safeJsonParse(safeStorageGet(STORAGE_KEYS.SESSION, "null"), null),
+      loyaltyConfig: loadLoyaltyConfig(),
+      settings: safeJsonParse(safeStorageGet(STORAGE_KEYS.STORE_BACKUP, "null"), null) || {
         nama_warung: "Kasir KU",
         alamat: "",
         no_telepon: "",
         catatan_struk: "Terima kasih telah berbelanja!"
       },
-      ownerBackup: JSON.parse(localStorage.getItem(STORAGE_KEYS.OWNER_BACKUP) || "null") || { nama: "", username: "owner", no_telepon: "" },
+      ownerBackup: safeJsonParse(safeStorageGet(STORAGE_KEYS.OWNER_BACKUP, "null"), null) || { nama: "", username: "owner", no_telepon: "" },
       users: [],
       products: [],
       customers: [],
       transactions: [],
       customItemsHistory: [],
       cart: [],
-      selectedCategory: "Semua",
-      posEntryMode: "CATALOG",
+      posEntryMode: "CUSTOM",
       posOrderMode: "Bayar Langsung",
       showCheckoutCustomer: false,
-      hideDashboardSaldo: localStorage.getItem(STORAGE_KEYS.HIDE_DASH_SALDO) === "1",
+      hideDashboardSaldo: safeStorageGet(STORAGE_KEYS.HIDE_DASH_SALDO) === "1",
       payMethod: "Tunai",
       activeTab: "dashboard",
-      coinPhone: localStorage.getItem(STORAGE_KEYS.COIN_WA) || "",
+      coinPhone: safeStorageGet(STORAGE_KEYS.COIN_WA, "") || "",
       coinStatus: loadCachedCoinStatus(),
       coinPackages: loadCachedPackages(),
-      coinLastPkgSyncMs: Number(localStorage.getItem(STORAGE_KEYS.COIN_PKG_SYNC_MS) || 0),
+      coinLastPkgSyncMs: Number(safeStorageGet(STORAGE_KEYS.COIN_PKG_SYNC_MS, "0") || 0),
       coinActiveOrder: null,
       coinBusy: false,
       coinError: "",
-      webEmbedUrl: localStorage.getItem(STORAGE_KEYS.WEB_EMBED_URL) || DEFAULT_WEB_APP_URL,
+      webEmbedUrl: initialWebEmbedUrl,
       isFlushingOutbox: false,
       cloudAutoSyncTimer: null,
+      lowCoinRepeatTimer: null,
+      topLowCoinDismissed: false,
+      scannerStream: null,
       orderApprovalUnsub: null,
       orderToastTimer: null,
       lastApprovedToastOrderCode: ""
@@ -2106,26 +2488,54 @@ ON CONFLICT (id) DO NOTHING;
       showAlert("app-toast", `Profil toko tersimpan & No. WA Client (${phone08}) otomatis terkonfirmasi!`, "success");
     }
 
-    function routeViews() {
-      const vLogin = document.getElementById("view-login");
-      const vApp = document.getElementById("view-app");
-      const mNav = document.getElementById("mobile-nav");
-      [vLogin, vApp, mNav].forEach((e) => e.classList.add("hidden"));
+    function selectUserRole(role) {
+      const normalized = role === "KARYAWAN" ? "KARYAWAN" : "OWNER";
+      state.selectedRole = normalized;
+      state.dbChoicePending = true;
+      state.showKaryawanCodeScreen = false;
+      safeStorageSet(STORAGE_KEYS.ROLE, normalized);
+      routeViews();
+    }
 
-      // Default langsung ke penyimpanan internal tanpa menampilkan halaman Setup/Landing
-      if (!state.storageMode || (state.storageMode === "CLOUD" && (!state.url || !state.key))) {
-        state.storageMode = "INTERNAL";
-        localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
-      }
-      if (!isCloudConnected()) {
-        stopCloudAutoSync();
-      }
-      if (state.storageMode === "CLOUD" && !state.user) {
-        vLogin.classList.remove("hidden");
-        loadStoreTitleForLogin();
+    function backToDatabaseSelect() {
+      state.showKaryawanCodeScreen = false;
+      state.dbChoicePending = true;
+      routeViews();
+    }
+
+    function chooseWebSupabaseDatabase() {
+      state.dbChoicePending = false;
+      if (state.selectedRole === "KARYAWAN") {
+        state.showKaryawanCodeScreen = true;
+        routeViews();
         return;
       }
-      if (!state.user) {
+      if (isCloudConnected()) {
+        state.activeTab = "dashboard";
+        routeViews();
+      } else {
+        state.storageMode = "INTERNAL";
+        safeStorageSet(STORAGE_KEYS.MODE, "INTERNAL");
+        state.activeTab = "setup-cloud";
+        routeViews();
+      }
+    }
+
+    function chooseWebInternalDatabase() {
+      state.dbChoicePending = false;
+      state.showKaryawanCodeScreen = false;
+      state.storageMode = "INTERNAL";
+      safeStorageSet(STORAGE_KEYS.MODE, "INTERNAL");
+      if (state.selectedRole === "KARYAWAN") {
+        state.user = {
+          id: "USR-INTERNAL-KASIR",
+          nama: "Karyawan",
+          username: "kasir",
+          role: "Kasir",
+          no_telepon: state.settings?.no_telepon || ""
+        };
+        safeStorageSet(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+      } else if (!state.user || String(state.user.role || "").toLowerCase() !== "owner") {
         state.user = {
           id: "USR-INTERNAL-OWNER",
           nama: state.ownerBackup?.nama || "",
@@ -2133,7 +2543,164 @@ ON CONFLICT (id) DO NOTHING;
           role: "Owner",
           no_telepon: state.ownerBackup?.no_telepon || state.settings?.no_telepon || ""
         };
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+        safeStorageSet(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+      }
+      state.activeTab = "dashboard";
+      routeViews();
+    }
+
+    function resetAndChooseRole() {
+      stopCloudAutoSync();
+      stopLowCoinRepeatTicker();
+      stopCameraScanner();
+      state.selectedRole = "";
+      state.dbChoicePending = true;
+      state.showKaryawanCodeScreen = false;
+      safeStorageRemove(STORAGE_KEYS.ROLE);
+      safeStorageRemove(STORAGE_KEYS.MODE);
+      document.getElementById("mandatory-profile-backdrop")?.classList.add("hidden");
+      routeViews();
+    }
+
+    async function connectKaryawanOneClick() {
+      const inputEl = document.getElementById("karyawan-code-input");
+      let raw = (inputEl?.value || "").trim();
+      if (!raw && navigator.clipboard?.readText) {
+        try {
+          raw = (await navigator.clipboard.readText() || "").trim();
+          if (raw && inputEl) inputEl.value = raw;
+        } catch (_) {}
+      }
+      if (!raw) {
+        showAlert("karyawan-connect-alert", "Isi atau tempel kode koneksi dari Owner terlebih dahulu.", "error");
+        return;
+      }
+      const urlMatch = raw.match(/https:\/\/[a-zA-Z0-9-]+\.supabase\.co/);
+      const jwtMatch = raw.match(/eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/);
+      const pubMatch = raw.match(/sb_publishable_[a-zA-Z0-9_-]+/);
+      const url = urlMatch ? urlMatch[0].replace(/\/+$/, "") : "";
+      const key = jwtMatch ? jwtMatch[0] : (pubMatch ? pubMatch[0] : "");
+      if (!url || !key || key.includes("service_role") || key.startsWith("sb_secret_")) {
+        showAlert("karyawan-connect-alert", "Format kode tidak valid. Pastikan berisi URL https://...supabase.co dan Anon/Publishable Key.", "error");
+        return;
+      }
+      const btn = document.getElementById("btn-karyawan-paste-connect");
+      if (btn) { btn.disabled = true; btn.textContent = "Menghubungkan..."; }
+      showAlert("karyawan-connect-alert", "");
+      try {
+        await sbFetch("users?select=id&limit=1", {}, url, key);
+        state.selectedRole = "KARYAWAN";
+        state.dbChoicePending = false;
+        state.showKaryawanCodeScreen = false;
+        state.storageMode = "CLOUD";
+        state.url = url;
+        state.key = key;
+        state.user = null;
+        safeStorageSet(STORAGE_KEYS.ROLE, "KARYAWAN");
+        safeStorageSet(STORAGE_KEYS.MODE, "CLOUD");
+        safeStorageSet(STORAGE_KEYS.URL, url);
+        safeStorageSet(STORAGE_KEYS.KEY, key);
+        safeStorageRemove(STORAGE_KEYS.SESSION);
+        routeViews();
+      } catch (err) {
+        showAlert("karyawan-connect-alert", `Gagal menghubungkan: ${err.message}`, "error");
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Hubungkan"; }
+      }
+    }
+
+    function routeViews() {
+      const vRole = document.getElementById("view-role-select");
+      const vDbSelect = document.getElementById("view-database-select");
+      const vKaryawanConnect = document.getElementById("view-karyawan-connect");
+      const vLogin = document.getElementById("view-login");
+      const vApp = document.getElementById("view-app");
+      const mNav = document.getElementById("mobile-nav");
+      [vRole, vDbSelect, vKaryawanConnect, vLogin, vApp, mNav].forEach((e) => e?.classList.add("hidden"));
+
+      // Infer role cleanly only if returning session already has an authenticated user
+      if (!state.selectedRole && state.user) {
+        state.selectedRole = String(state.user.role || "").toLowerCase() === "owner" ? "OWNER" : "KARYAWAN";
+        state.dbChoicePending = false;
+        safeStorageSet(STORAGE_KEYS.ROLE, state.selectedRole);
+      }
+
+      if (!state.selectedRole) {
+        stopCloudAutoSync();
+        stopLowCoinRepeatTicker();
+        document.getElementById("mandatory-profile-backdrop")?.classList.add("hidden");
+        vRole?.classList.remove("hidden");
+        return;
+      }
+
+      if (state.showKaryawanCodeScreen && state.selectedRole === "KARYAWAN") {
+        stopCloudAutoSync();
+        stopLowCoinRepeatTicker();
+        document.getElementById("mandatory-profile-backdrop")?.classList.add("hidden");
+        vKaryawanConnect?.classList.remove("hidden");
+        return;
+      }
+
+      if (state.dbChoicePending && !state.user && !isCloudConnected()) {
+        stopCloudAutoSync();
+        stopLowCoinRepeatTicker();
+        document.getElementById("mandatory-profile-backdrop")?.classList.add("hidden");
+        const badgeEl = document.getElementById("db-select-role-badge");
+        const subEl = document.getElementById("db-select-subtitle");
+        if (badgeEl) {
+          badgeEl.textContent = state.selectedRole === "KARYAWAN" ? "Role: Karyawan" : "Role: Owner";
+          badgeEl.className = state.selectedRole === "KARYAWAN" ? "badge badge-danger" : "badge badge-primary";
+        }
+        if (subEl) {
+          subEl.textContent = state.selectedRole === "KARYAWAN"
+            ? "Pilih Database Supabase untuk memasukkan kode koneksi dari Owner, atau gunakan Penyimpanan Internal."
+            : "Tentukan lokasi penyimpanan data toko Anda sebelum masuk.";
+        }
+        vDbSelect?.classList.remove("hidden");
+        return;
+      }
+
+      if (state.selectedRole === "KARYAWAN") {
+        if (state.storageMode === "CLOUD" && !isCloudConnected()) {
+          stopCloudAutoSync();
+          stopLowCoinRepeatTicker();
+          document.getElementById("mandatory-profile-backdrop")?.classList.add("hidden");
+          vKaryawanConnect?.classList.remove("hidden");
+          return;
+        }
+        if (state.storageMode === "CLOUD" && !state.user) {
+          stopCloudAutoSync();
+          stopLowCoinRepeatTicker();
+          document.getElementById("mandatory-profile-backdrop")?.classList.add("hidden");
+          vLogin?.classList.remove("hidden");
+          loadStoreTitleForLogin();
+          return;
+        }
+      }
+
+      // Role OWNER or logged-in user
+      if (!state.storageMode || (state.storageMode === "CLOUD" && (!state.url || !state.key))) {
+        state.storageMode = "INTERNAL";
+        safeStorageSet(STORAGE_KEYS.MODE, "INTERNAL");
+      }
+      if (!isCloudConnected()) {
+        stopCloudAutoSync();
+      }
+      if (state.storageMode === "CLOUD" && !state.user) {
+        stopLowCoinRepeatTicker();
+        vLogin?.classList.remove("hidden");
+        loadStoreTitleForLogin();
+        return;
+      }
+      if (!state.user) {
+        state.user = {
+          id: state.selectedRole === "KARYAWAN" ? "USR-INTERNAL-KASIR" : "USR-INTERNAL-OWNER",
+          nama: state.selectedRole === "KARYAWAN" ? "Karyawan" : (state.ownerBackup?.nama || ""),
+          username: state.selectedRole === "KARYAWAN" ? "kasir" : (state.ownerBackup?.username || "owner"),
+          role: state.selectedRole === "KARYAWAN" ? "Kasir" : "Owner",
+          no_telepon: state.ownerBackup?.no_telepon || state.settings?.no_telepon || ""
+        };
+        safeStorageSet(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
       }
       vApp.classList.remove("hidden");
       mNav.classList.remove("hidden");
@@ -2147,13 +2714,17 @@ ON CONFLICT (id) DO NOTHING;
       const setupWa = document.getElementById("setup-help-wa");
       if (setupWa) setupWa.textContent = state.coinStatus?.payment_info?.admin_wa || "081234567890";
 
+      switchTab(state.activeTab || "dashboard");
       renderSetupCloudSection();
       renderSettingsSection();
       syncAll(false);
       syncCoinPackagesDaily(false);
       syncOrderApprovalSubscription();
       if (isCloud) startCloudAutoSync();
-      checkMandatoryProfileModal();
+      startLowCoinRepeatTicker();
+      if (state.activeTab !== "setup-cloud") {
+        checkMandatoryProfileModal();
+      }
     }
 
     // 1-Click Supabase Management API setup + Auto SQL Init
@@ -2430,12 +3001,21 @@ ON CONFLICT (id) DO NOTHING;
           return;
         }
         state.user = users[0];
+        state.topLowCoinDismissed = false;
         localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
         if (String(state.user.role || "").toLowerCase() === "owner") {
+          state.selectedRole = "OWNER";
+          localStorage.setItem(STORAGE_KEYS.ROLE, "OWNER");
           state.ownerBackup = { nama: state.user.nama || state.user.username, username: state.user.username };
           localStorage.setItem(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
+        } else {
+          state.selectedRole = "KARYAWAN";
+          localStorage.setItem(STORAGE_KEYS.ROLE, "KARYAWAN");
         }
+        state.activeTab = "dashboard";
         routeViews();
+        await refreshCoinStatus(false);
+        maybeTriggerTopLowCoinBanner(true);
       } catch (err) {
         showAlert("login-alert", `Gagal login: ${err.message}`, "error");
       } finally {
@@ -2530,8 +3110,9 @@ ON CONFLICT (id) DO NOTHING;
 
     function switchTab(tab) {
       state.activeTab = tab;
-      ["dashboard", "pos", "products", "customers", "history", "coin", "setup-cloud", "settings"].forEach((t) => {
-        document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== tab);
+      if (tab !== "scanner") stopCameraScanner();
+      ["dashboard", "pos", "products", "customers", "history", "qrcode", "scanner", "coin", "setup-cloud", "settings"].forEach((t) => {
+        document.getElementById(`tab-${t}`)?.classList.toggle("hidden", t !== tab);
       });
       document.querySelectorAll(".nav-btn").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.tab === tab);
@@ -2542,12 +3123,20 @@ ON CONFLICT (id) DO NOTHING;
         products: "Manajemen Produk",
         customers: "Pelanggan",
         history: "Riwayat Penjualan",
+        qrcode: "QR Code",
+        scanner: "Scanner",
         coin: "Pusat Coin",
         "setup-cloud": "Setup Cloud",
         settings: "Pengaturan"
       };
       document.getElementById("topbar-title").textContent = titles[tab] || "Kasir KU";
-      if (tab === "coin") {
+      if (tab === "pos") {
+        renderCustomPosHistory();
+      } else if (tab === "qrcode") {
+        renderQrCodeGeneratorTab();
+      } else if (tab === "scanner") {
+        setTimeout(() => document.getElementById("scanner-input")?.focus(), 80);
+      } else if (tab === "coin") {
         syncCoinPackagesDaily(false);
       } else if (tab === "setup-cloud") {
         renderSetupCloudSection();
@@ -2619,22 +3208,12 @@ ON CONFLICT (id) DO NOTHING;
         : `<tr><td colspan="6" style="color:var(--muted);">Belum ada transaksi.</td></tr>`;
     }
 
-    function setPosEntryMode(mode) {
-      state.posEntryMode = mode === "CUSTOM" ? "CUSTOM" : "CATALOG";
-      document.getElementById("btn-pos-mode-catalog")?.classList.toggle("active", state.posEntryMode === "CATALOG");
-      document.getElementById("btn-pos-mode-custom")?.classList.toggle("active", state.posEntryMode === "CUSTOM");
-      document.getElementById("pos-catalog-controls")?.classList.toggle("hidden", state.posEntryMode !== "CATALOG");
-      document.getElementById("pos-catalog")?.classList.toggle("hidden", state.posEntryMode !== "CATALOG");
-      document.getElementById("pos-custom-panel")?.classList.toggle("hidden", state.posEntryMode !== "CUSTOM");
-      if (state.posEntryMode === "CUSTOM") renderCustomPosHistory();
-    }
-
     function renderCustomPosHistory() {
       const listEl = document.getElementById("custom-pos-datalist");
       const chipsEl = document.getElementById("custom-pos-history-chips");
       const history = (state.customItemsHistory || []).slice().sort((a, b) => Number(b.last_used_at_ms || 0) - Number(a.last_used_at_ms || 0));
       if (listEl) {
-        listEl.innerHTML = history.map((h) => `<option value="${esc(h.nama_produk)}">${esc(h.satuan || "pcs")} • ${rupiah(h.harga_terakhir)}</option>`).join("");
+        listEl.innerHTML = history.map((h) => `<option value="${esc(h.nama_produk)}">${h.satuan ? esc(h.satuan) + " • " : ""}${rupiah(h.harga_terakhir)}</option>`).join("");
       }
       if (chipsEl) {
         chipsEl.innerHTML = history.slice(0, 6).map((h) =>
@@ -2647,8 +3226,8 @@ ON CONFLICT (id) DO NOTHING;
       const found = (state.customItemsHistory || []).find((h) => String(h.nama_produk || "").toLowerCase() === String(name || "").toLowerCase());
       if (!found) return;
       document.getElementById("custom-pos-name").value = found.nama_produk;
-      document.getElementById("custom-pos-unit").value = found.satuan || "pcs";
-      document.getElementById("custom-pos-price").value = String(found.harga_terakhir || 0);
+      document.getElementById("custom-pos-unit").value = found.satuan || "";
+      document.getElementById("custom-pos-price").value = found.harga_terakhir ? String(found.harga_terakhir) : "";
     }
 
     function onCustomPosNameInput() {
@@ -2656,22 +3235,23 @@ ON CONFLICT (id) DO NOTHING;
       if (!val) return;
       const exact = (state.customItemsHistory || []).find((h) => String(h.nama_produk || "").toLowerCase() === val);
       if (exact) {
-        document.getElementById("custom-pos-unit").value = exact.satuan || "pcs";
-        document.getElementById("custom-pos-price").value = String(exact.harga_terakhir || 0);
+        document.getElementById("custom-pos-unit").value = exact.satuan || "";
+        document.getElementById("custom-pos-price").value = exact.harga_terakhir ? String(exact.harga_terakhir) : "";
       }
     }
 
     async function addCustomPosItem(ev) {
       ev.preventDefault();
       const name = document.getElementById("custom-pos-name").value.trim();
-      const qty = Math.floor(Number(document.getElementById("custom-pos-qty").value || 0));
-      const unit = (document.getElementById("custom-pos-unit").value || "pcs").trim() || "pcs";
+      const qtyRaw = document.getElementById("custom-pos-qty").value.trim();
+      const qty = Math.floor(Number(qtyRaw || 0));
+      const unit = (document.getElementById("custom-pos-unit").value || "").trim();
       const price = Math.floor(Number(document.getElementById("custom-pos-price").value || -1));
-      if (!name || qty <= 0 || price < 0) {
+      if (!name || !qtyRaw || qty <= 0 || price < 0) {
         showAlert("app-toast", "Nama produk, jumlah (> 0), dan harga (>= 0) wajib diisi benar.", "error");
         return;
       }
-      const existingCart = state.cart.find((c) => c.productId.startsWith("CUSTOM-") && c.namaProduk.toLowerCase() === name.toLowerCase() && c.hargaJual === price);
+      const existingCart = state.cart.find((c) => c.productId.startsWith("CUSTOM-") && c.namaProduk.toLowerCase() === name.toLowerCase() && c.hargaJual === price && (c.satuan || "") === unit);
       if (existingCart) {
         existingCart.qty += qty;
       } else {
@@ -2707,11 +3287,55 @@ ON CONFLICT (id) DO NOTHING;
       }
 
       document.getElementById("custom-pos-name").value = "";
-      document.getElementById("custom-pos-qty").value = "1";
-      document.getElementById("custom-pos-price").value = "0";
+      document.getElementById("custom-pos-qty").value = "";
+      document.getElementById("custom-pos-unit").value = "";
+      document.getElementById("custom-pos-price").value = "";
       renderCustomPosHistory();
       renderCart();
-      showAlert("app-toast", `'${name}' (${qty} ${unit}) ditambahkan ke keranjang.`, "success");
+      const unitSuffix = unit ? ` ${unit}` : "";
+      showAlert("app-toast", `'${name}' (${qty}${unitSuffix}) ditambahkan ke keranjang.`, "success");
+    }
+
+    function openEditCartItemModal(idx) {
+      const item = state.cart[idx];
+      if (!item) return;
+      openModal(`
+        <h3 style="margin-bottom:10px;">Ubah Item Keranjang</h3>
+        <form onsubmit="saveEditedCartItem(event, ${idx})">
+          <div class="field"><label>Nama Produk *</label><input id="edit-cart-name" class="input" required value="${esc(item.namaProduk)}" /></div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div class="field"><label>Jumlah *</label><input id="edit-cart-qty" class="input" type="number" min="1" required value="${item.qty}" /></div>
+            <div class="field"><label>Satuan</label><input id="edit-cart-unit" class="input" placeholder="Opsional" value="${esc(item.satuan || "")}" /></div>
+          </div>
+          <div class="field"><label>Harga Satuan (Rp) *</label><input id="edit-cart-price" class="input" type="number" min="0" required value="${item.hargaJual}" /></div>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal()">Batal</button>
+            <button type="submit" class="btn btn-primary" style="flex:1;">Simpan Perubahan</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function saveEditedCartItem(ev, idx) {
+      ev.preventDefault();
+      const item = state.cart[idx];
+      if (!item) return;
+      const nama = document.getElementById("edit-cart-name").value.trim();
+      const qty = Math.floor(Number(document.getElementById("edit-cart-qty").value || 0));
+      const unit = (document.getElementById("edit-cart-unit").value || "").trim();
+      const price = Math.floor(Number(document.getElementById("edit-cart-price").value || -1));
+      if (!nama || qty <= 0 || price < 0) return;
+      state.cart[idx] = { ...item, namaProduk: nama, qty, satuan: unit, hargaJual: price };
+      closeModal();
+      renderCart();
+      showAlert("app-toast", `Item '${nama}' diperbarui.`, "success");
+    }
+
+    function removeCartItem(idx) {
+      if (idx < 0 || idx >= state.cart.length) return;
+      const removed = state.cart.splice(idx, 1)[0];
+      renderCart();
+      showAlert("app-toast", `Item '${removed.namaProduk}' dihapus dari keranjang.`, "info");
     }
 
     function setPosOrderMode(mode) {
@@ -2735,6 +3359,10 @@ ON CONFLICT (id) DO NOTHING;
     }
 
     function openSplitOrderModal() {
+      if (isCadanganDepleted(state.coinStatus?.client)) {
+        showAlert("app-toast", "Koin Cadangan habis (0). Pembelian terkunci sampai isi ulang atau Unlimited aktif.", "error");
+        return;
+      }
       if (!state.cart.length) {
         showAlert("app-toast", "Keranjang masih kosong.", "error");
         return;
@@ -2751,35 +3379,9 @@ ON CONFLICT (id) DO NOTHING;
     }
 
     function renderPosCatalog() {
-      const cats = ["Semua", ...new Set(state.products.map((p) => p.kategori || "Umum").filter(Boolean))];
-      document.getElementById("pos-categories").innerHTML = cats.map((c) =>
-        `<button type="button" class="chip ${state.selectedCategory === c ? "active" : ""}" onclick="state.selectedCategory='${esc(c)}'; renderPosCatalog();">${esc(c)}</button>`
-      ).join("");
-
-      const q = (document.getElementById("pos-search").value || "").toLowerCase();
-      const list = state.products.filter((p) => {
-        const catOk = state.selectedCategory === "Semua" || (p.kategori || "Umum") === state.selectedCategory;
-        const qOk = !q || (p.nama_produk || "").toLowerCase().includes(q) || (p.kode_barcode || "").toLowerCase().includes(q);
-        return catOk && qOk;
-      });
-
-      document.getElementById("pos-catalog").innerHTML = list.length
-        ? list.map((p) => {
-            const unlim = Number(p.stok) < 0;
-            const stokLabel = unlim ? "Tak Terbatas" : `Stok: ${p.stok} ${esc(p.satuan || "pcs")}`;
-            const imgHtml = p.foto_url && p.foto_url.startsWith("http")
-              ? `<img class="product-thumb" src="${esc(p.foto_url)}" alt="${esc(p.nama_produk)}" />`
-              : `<div class="product-thumb">${esc((p.nama_produk || "P").slice(0, 2).toUpperCase())}</div>`;
-            return `<div class="product-card" onclick="addToCart('${esc(p.id)}')">
-              ${imgHtml}
-              <div style="font-weight:700; font-size:14px;">${esc(p.nama_produk)}</div>
-              <div style="color:var(--primary); font-weight:800; font-size:14px;">${rupiah(p.harga_jual)}</div>
-              <div style="color:var(--muted); font-size:12px;">${stokLabel}</div>
-            </div>`;
-          }).join("")
-        : `<div class="card" style="grid-column:1/-1; color:var(--muted);">Produk tidak ditemukan.</div>`;
-
+      renderCustomPosHistory();
       const custSel = document.getElementById("pos-customer");
+      if (!custSel) return;
       const currentVal = custSel.value;
       custSel.innerHTML = `<option value="">Pelanggan Umum</option>` + state.customers.map((c) =>
         `<option value="${esc(c.id)}">${esc(c.nama)} ${c.no_telepon ? `(${esc(c.no_telepon)})` : ""}</option>`
@@ -2803,7 +3405,7 @@ ON CONFLICT (id) DO NOTHING;
         namaProduk: p.nama_produk,
         hargaJual: Number(p.harga_jual || 0),
         qty: 1,
-        satuan: p.satuan || "pcs"
+        satuan: p.satuan || ""
       });
       renderCart();
     }
@@ -2844,20 +3446,25 @@ ON CONFLICT (id) DO NOTHING;
 
     function renderCart() {
       const el = document.getElementById("pos-cart-items");
+      const countEl = document.getElementById("pos-cart-count");
+      if (countEl) countEl.textContent = String(state.cart.length);
+      if (!el) return;
       el.innerHTML = state.cart.length
-        ? state.cart.map((c) => `
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px; background:var(--bg); border-radius:8px;">
-            <div style="min-width:0; flex:1;">
-              <div style="font-weight:700; font-size:13px;">${esc(c.namaProduk)}</div>
-              <div style="font-size:12px; color:var(--muted);">${rupiah(c.hargaJual)} x ${c.qty} = <strong>${rupiah(c.hargaJual * c.qty)}</strong></div>
-            </div>
-            <div style="display:flex; align-items:center; gap:4px;">
-              <button type="button" class="btn btn-ghost btn-sm" onclick="updateCartQty('${esc(c.productId)}', -1)">-</button>
-              <strong style="min-width:22px; text-align:center;">${c.qty}</strong>
-              <button type="button" class="btn btn-ghost btn-sm" onclick="updateCartQty('${esc(c.productId)}', 1)">+</button>
-            </div>
-          </div>`).join("")
-        : `<div style="color:var(--muted); font-size:13px; padding:10px 0;">Keranjang masih kosong. Klik produk untuk menambah.</div>`;
+        ? state.cart.map((c, idx) => {
+            const unitPart = c.satuan ? ` ${esc(c.satuan)}` : "";
+            return `
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px; background:var(--bg); border:1px solid var(--border); border-radius:10px; flex-wrap:wrap;">
+                <div style="min-width:150px; flex:1;">
+                  <div style="font-weight:700; font-size:13px;">${esc(c.namaProduk)}</div>
+                  <div style="font-size:12px; color:var(--muted);">${c.qty}${unitPart} x ${rupiah(c.hargaJual)} = <strong>${rupiah(c.hargaJual * c.qty)}</strong></div>
+                </div>
+                <div style="display:flex; align-items:center; gap:4px;">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="openEditCartItemModal(${idx})">Ubah</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="removeCartItem(${idx})">Hapus</button>
+                </div>
+              </div>`;
+          }).join("")
+        : `<div style="color:var(--muted); font-size:13px; padding:8px 0;">Keranjang masih kosong. Tambahkan item menggunakan form di atas.</div>`;
       renderCartSummary();
     }
 
@@ -2871,8 +3478,18 @@ ON CONFLICT (id) DO NOTHING;
       chEl.style.color = change < 0 ? "var(--danger)" : "var(--success)";
     }
 
+    function isCadanganDepleted(c) {
+      if (!c) return false;
+      if (Boolean(c.is_unlimited)) return false;
+      return Number(c.coin_cadangan || 0) <= 0;
+    }
+
     async function submitCheckout(orderMode = "Bayar Langsung") {
       if (state.coinBusy) return;
+      if (isCadanganDepleted(state.coinStatus?.client)) {
+        showAlert("app-toast", "Koin Cadangan habis (0). Pembelian terkunci sementara — silakan isi ulang koin atau beli paket Unlimited di Pusat Coin.", "error");
+        return;
+      }
       if (!state.cart.length) {
         showAlert("app-toast", "Keranjang kosong.", "error");
         return;
@@ -3629,15 +4246,56 @@ ON CONFLICT (id) DO NOTHING;
         }
       }
 
-      // Auto-open Setup Cloud when balance <= 5 (unless Unlimited is active)
-      if (!isUnlimited && totalCoins <= LOW_COIN_SETUP_THRESHOLD) {
-        if (!localStorage.getItem(STORAGE_KEYS.LOW_COIN_SETUP_PROMPTED)) {
-          localStorage.setItem(STORAGE_KEYS.LOW_COIN_SETUP_PROMPTED, "1");
-          switchTab("setup-cloud");
-          showAlert("setup-alert", `Saldo koin Anda tinggal ${totalCoins} koin. Anda dapat menghubungkan Cloud Supabase di sini atau isi ulang di Pusat Coin.`, "warn");
+      maybeTriggerTopLowCoinBanner(false);
+    }
+
+    function shouldShowTopLowCoinBanner(c) {
+      if (!c) return false;
+      if (Boolean(c.is_unlimited)) return false;
+      const freeCoins = Number(c.coin_free || 0);
+      const cadUsed = Number(c.cadangan_terpakai || 0);
+      return freeCoins <= LOW_FREE_COIN_BANNER_THRESHOLD || cadUsed > 0;
+    }
+
+    function maybeTriggerTopLowCoinBanner(forceShow = false) {
+      const c = state.coinStatus?.client || null;
+      if (!state.user || !shouldShowTopLowCoinBanner(c)) {
+        dismissTopLowCoinAlert();
+        return;
+      }
+      if (!forceShow && state.topLowCoinDismissed) return;
+      const msgEl = document.getElementById("top-low-coin-msg");
+      if (msgEl) {
+        const freeCoins = Number(c.coin_free || 0);
+        const cadUsed = Number(c.cadangan_terpakai || 0);
+        msgEl.textContent = cadUsed > 0
+          ? `Pemakaian sudah memakai Koin Cadangan (terpakai ${cadUsed}). Segera isi koin atau beli paket Unlimited di Pusat Coin.`
+          : `Koin Free Anda tinggal ${freeCoins} koin. Segera isi koin atau beli paket Unlimited di Pusat Coin.`;
+      }
+      document.getElementById("top-low-coin-backdrop")?.classList.remove("hidden");
+      state.topLowCoinDismissed = false;
+    }
+
+    function dismissTopLowCoinAlert() {
+      state.topLowCoinDismissed = true;
+      document.getElementById("top-low-coin-backdrop")?.classList.add("hidden");
+    }
+
+    function startLowCoinRepeatTicker() {
+      stopLowCoinRepeatTicker();
+      state.lowCoinRepeatTimer = setInterval(() => {
+        const c = state.coinStatus?.client || null;
+        if (state.user && c && !Boolean(c.is_unlimited) && Number(c.coin_free || 0) < LOW_FREE_COIN_BANNER_THRESHOLD) {
+          state.topLowCoinDismissed = false;
+          maybeTriggerTopLowCoinBanner(true);
         }
-      } else {
-        localStorage.removeItem(STORAGE_KEYS.LOW_COIN_SETUP_PROMPTED);
+      }, LOW_COIN_ALERT_INTERVAL_MS);
+    }
+
+    function stopLowCoinRepeatTicker() {
+      if (state.lowCoinRepeatTimer) {
+        clearInterval(state.lowCoinRepeatTimer);
+        state.lowCoinRepeatTimer = null;
       }
     }
 
@@ -3827,6 +4485,14 @@ ON CONFLICT (id) DO NOTHING;
       if (unlBadge) unlBadge.classList.toggle("hidden", !isUnlimited);
       updateHeaderPendingBadge();
 
+      // Update POS 0-cadangan guard & action buttons
+      const cadDepleted = isCadanganDepleted(c);
+      document.getElementById("pos-cadangan-depleted-alert")?.classList.toggle("hidden", !cadDepleted);
+      const btnPay = document.getElementById("btn-pos-checkout");
+      const btnSplit = document.getElementById("btn-pos-split");
+      if (btnPay) btnPay.disabled = state.coinBusy || cadDepleted;
+      if (btnSplit) btnSplit.disabled = state.coinBusy || cadDepleted;
+
       // Slim contextual Dashboard alert: hidden by default; only appears when low coin warning/exhausted (or Cloud outbox)
       const slimAlert = document.getElementById("dash-coin-slim-alert");
       if (slimAlert) {
@@ -3837,14 +4503,14 @@ ON CONFLICT (id) DO NOTHING;
             <button type="button" class="btn btn-outline btn-sm" onclick="syncAll(true)">Sinkron Sekarang</button>
           </div>`;
         }
-        if (isBlocked) {
+        if (cadDepleted || isBlocked) {
           html += `<div class="alert alert-error" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span>Coin habis — segera isi ulang di Menu Pusat Coin agar transaksi berikutnya tetap lancar.</span>
+            <span>Koin Cadangan habis — pembelian terkunci sementara sampai isi ulang atau Unlimited aktif di Pusat Coin.</span>
             <button type="button" class="btn btn-danger btn-sm" onclick="switchTab('coin')">Buka Pusat Coin</button>
           </div>`;
         } else if (isLow) {
           html += `<div class="alert alert-warn" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span>Saldo Coin menipis (${totalCoins} coin). Segera top-up di Pusat Coin.</span>
+            <span>Saldo Koin Free menipis (${freeCoins} free). Segera top-up di Pusat Coin.</span>
             <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('coin')">Isi Koin</button>
           </div>`;
         }
@@ -4011,11 +4677,121 @@ ON CONFLICT (id) DO NOTHING;
       }
     }
 
+    function renderQrCodeGeneratorTab() {
+      const code = (document.getElementById("qr-gen-code")?.value || "KASIRKU-899001").trim() || "KASIRKU-899001";
+      const label = (document.getElementById("qr-gen-label")?.value || "Produk Kasir KU").trim();
+      const preview = document.getElementById("qr-gen-preview");
+      if (preview) preview.innerHTML = renderQrSvgMarkup(code);
+      const capEl = document.getElementById("qr-gen-caption");
+      const subEl = document.getElementById("qr-gen-sub");
+      if (capEl) capEl.textContent = label || code;
+      if (subEl) subEl.textContent = code;
+    }
+
+    function copyQrCodeText() {
+      const code = (document.getElementById("qr-gen-code")?.value || "").trim();
+      if (!code) return;
+      navigator.clipboard?.writeText(code);
+      showAlert("app-toast", `Kode QR '${code}' disalin.`, "success");
+    }
+
+    function downloadQrSvg() {
+      const code = (document.getElementById("qr-gen-code")?.value || "kasirku-qr").trim();
+      const svg = renderQrSvgMarkup(code);
+      const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `qr-${code.replace(/[^a-zA-Z0-9_-]/g, "_")}.svg`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function handleScannerSubmit(ev) {
+      ev.preventDefault();
+      const inp = document.getElementById("scanner-input");
+      const code = (inp?.value || "").trim();
+      if (!code) return;
+      const found = state.products.find((p) =>
+        String(p.kode_barcode || "").toLowerCase() === code.toLowerCase() ||
+        String(p.nama_produk || "").toLowerCase() === code.toLowerCase()
+      );
+      const resEl = document.getElementById("scanner-last-result");
+      if (found) {
+        addToCart(found.id);
+        if (resEl) resEl.innerHTML = `<span class="badge badge-success">Ditemukan</span> <strong>${esc(found.nama_produk)}</strong> (${rupiah(found.harga_jual)}) ditambahkan ke keranjang.`;
+        showAlert("scanner-alert", `Produk '${found.nama_produk}' ditambahkan ke keranjang.`, "success");
+      } else {
+        if (resEl) resEl.innerHTML = `<span class="badge badge-warn">Barcode: ${esc(code)}</span> — Gunakan Mode Custom di POS jika item belum terdaftar.`;
+        showAlert("scanner-alert", `Kode '${code}' dipindai.`, "info");
+      }
+      if (inp) { inp.value = ""; inp.focus(); }
+    }
+
+    async function toggleCameraScanner() {
+      const box = document.getElementById("scanner-camera-box");
+      if (!box) return;
+      if (!box.classList.contains("hidden")) {
+        stopCameraScanner();
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        showAlert("scanner-alert", "Browser tidak mendukung akses kamera atau gunakan scanner USB/Bluetooth.", "warn");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        state.scannerStream = stream;
+        const vid = document.getElementById("scanner-video");
+        if (vid) vid.srcObject = stream;
+        box.classList.remove("hidden");
+        showAlert("scanner-alert", "Kamera scanner aktif.", "info");
+      } catch (err) {
+        showAlert("scanner-alert", `Gagal membuka kamera: ${err.message}`, "error");
+      }
+    }
+
+    function stopCameraScanner() {
+      if (state.scannerStream) {
+        state.scannerStream.getTracks().forEach((t) => t.stop());
+        state.scannerStream = null;
+      }
+      document.getElementById("scanner-camera-box")?.classList.add("hidden");
+    }
+
+    async function runManualKeepAlivePing() {
+      const stEl = document.getElementById("keepalive-ping-status");
+      if (!isCloudConnected()) {
+        if (stEl) stEl.textContent = "Hubungkan Cloud Supabase terlebih dahulu.";
+        return;
+      }
+      if (stEl) stEl.textContent = "Mengirim ping ke Supabase...";
+      try {
+        await sbFetch("users?select=id&limit=1");
+        if (stEl) stEl.textContent = `Ping berhasil (${nowTime()}) — Database aktif!`;
+      } catch (err) {
+        if (stEl) stEl.textContent = `Ping gagal: ${err.message}`;
+      }
+    }
+
+    function toggleLoyaltySetting(enabled) {
+      state.loyaltyConfig = {
+        ...state.loyaltyConfig,
+        enabled: Boolean(enabled),
+        enabledAtMs: enabled ? (state.loyaltyConfig.enabledAtMs || Date.now()) : 0
+      };
+      try {
+        localStorage.setItem(STORAGE_KEYS.LOYALTY_CONFIG, JSON.stringify(state.loyaltyConfig));
+      } catch (_) {}
+      const lbl = document.getElementById("set-loyalty-status-label");
+      if (lbl) lbl.textContent = state.loyaltyConfig.enabled ? "Aktif (ON)" : "Nonaktif (OFF)";
+    }
+
     function renderSetupCloudSection() {
       const titleEl = document.getElementById("setup-cloud-status-title");
       const descEl = document.getElementById("setup-cloud-status-desc");
       const badgeEl = document.getElementById("setup-cloud-badge");
       const discBtn = document.getElementById("btn-setup-disconnect-cloud");
+      const oneClickBox = document.getElementById("setup-1click-box");
       const formsCard = document.getElementById("setup-cloud-forms-card");
       const shareCard = document.getElementById("setup-cloud-share-card");
       const shareCode = document.getElementById("setup-cloud-share-code");
@@ -4023,15 +4799,16 @@ ON CONFLICT (id) DO NOTHING;
       const waEl = document.getElementById("setup-help-wa");
       if (waEl) waEl.textContent = state.coinStatus?.payment_info?.admin_wa || "081234567890";
       const isCloud = isCloudConnected();
+      const isRegistered = isCloud || isCloudRegisteredForPhone(state.coinPhone);
       renderTopbarCloudIndicator();
+      if (oneClickBox) oneClickBox.classList.toggle("hidden", isRegistered);
       if (formsCard) formsCard.classList.toggle("hidden", isCloud);
       if (shareCard) {
         shareCard.classList.toggle("hidden", !isCloud);
         if (isCloud && shareCode) shareCode.textContent = `SUPABASE_URL=${state.url}\nSUPABASE_ANON_KEY=${state.key}`;
       }
       if (feeBanner) {
-        const reg = isCloudRegisteredForPhone(state.coinPhone);
-        feeBanner.classList.toggle("hidden", isCloud || reg);
+        feeBanner.classList.toggle("hidden", isCloud || isRegistered);
       }
       if (titleEl && descEl && badgeEl) {
         if (isCloud) {
@@ -4042,11 +4819,11 @@ ON CONFLICT (id) DO NOTHING;
           discBtn?.classList.remove("hidden");
         } else {
           titleEl.textContent = "Siap Hubungkan Cloud Supabase";
-          descEl.textContent = isCloudRegisteredForPhone(state.coinPhone)
+          descEl.textContent = isRegistered
             ? "Akun ini sudah terdaftar Cloud sebelumnya (sambung ulang gratis 0 Koin)."
             : "Gunakan Setup 1-Klik di bawah agar seluruh data usaha otomatis tersinkron ke Cloud Supabase.";
           badgeEl.className = "badge badge-primary";
-          badgeEl.textContent = isCloudRegisteredForPhone(state.coinPhone) ? "Siap Sambung (0 Koin)" : "Belum Terhubung";
+          badgeEl.textContent = isRegistered ? "Siap Sambung (0 Koin)" : "Belum Terhubung";
           discBtn?.classList.add("hidden");
         }
       }
@@ -4054,6 +4831,10 @@ ON CONFLICT (id) DO NOTHING;
 
     function renderSettingsSection() {
       renderSettingsEmbedCode();
+      const loyaltyChk = document.getElementById("set-loyalty-enabled");
+      const loyaltyLbl = document.getElementById("set-loyalty-status-label");
+      if (loyaltyChk) loyaltyChk.checked = Boolean(state.loyaltyConfig?.enabled);
+      if (loyaltyLbl) loyaltyLbl.textContent = state.loyaltyConfig?.enabled ? "Aktif (ON)" : "Nonaktif (OFF)";
       const ownerEl = document.getElementById("set-owner-name");
       const storeEl = document.getElementById("set-store-name");
       const phoneEl = document.getElementById("set-store-phone");

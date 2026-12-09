@@ -294,7 +294,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val _shouldAutoOpenSetupCloud = MutableStateFlow(false)
     val shouldAutoOpenSetupCloud: StateFlow<Boolean> = _shouldAutoOpenSetupCloud.asStateFlow()
 
+    private val _showTopLowCoinBanner = MutableStateFlow(false)
+    val showTopLowCoinBanner: StateFlow<Boolean> = _showTopLowCoinBanner.asStateFlow()
+
+    val selectedUserRole: StateFlow<String> = sessionPrefs.selectedUserRoleFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
     private var hasAutoOpenedSetupForLowCoin: Boolean = false
+    private var hasShownLowFreeCoinBannerOnce: Boolean = false
     private var previousOnlineState: Boolean? = null
     private var coinPendingPollingJob: Job? = null
 
@@ -358,6 +365,28 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     !_coinUiState.value.isLoadingStatus
                 ) {
                     refreshCoinStatus(silent = true)
+                }
+            }
+        }
+        viewModelScope.launch {
+            // Re-show top low-coin notification every 5 minutes while logged in and coinFree < 15
+            combine(
+                sessionState.map { it.isDatabaseConnected && it.loggedInUserId.isNotBlank() }.distinctUntilChanged(),
+                _coinUiState.map { it.statusSnapshot?.client }.distinctUntilChanged()
+            ) { isLoggedIn, client ->
+                isLoggedIn && CoinRuleHelper.shouldRepeatLowCoinBannerTimer(client)
+            }.distinctUntilChanged().collect { shouldRepeat ->
+                if (shouldRepeat) {
+                    while (true) {
+                        delay(CoinRuleHelper.LOW_COIN_ALERT_INTERVAL_MS)
+                        val latestClient = _coinUiState.value.statusSnapshot?.client
+                        val loggedIn = sessionState.value.isDatabaseConnected &&
+                            sessionState.value.loggedInUserId.isNotBlank()
+                        if (!loggedIn || !CoinRuleHelper.shouldRepeatLowCoinBannerTimer(latestClient)) {
+                            break
+                        }
+                        _showTopLowCoinBanner.value = true
+                    }
                 }
             }
         }
@@ -1152,6 +1181,89 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun resolveStartupDestination(): StartupDestination =
         repository.resolveStartupDestination()
 
+    val selectedUserRole: StateFlow<String> = sessionPrefs.selectedUserRoleFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    fun selectOwnerRole(onReady: () -> Unit = {}) {
+        viewModelScope.launch {
+            sessionPrefs.setSelectedUserRole("OWNER")
+            onReady()
+        }
+    }
+
+    fun selectKaryawanRole(onReady: () -> Unit = {}) {
+        viewModelScope.launch {
+            sessionPrefs.setSelectedUserRole("KARYAWAN")
+            onReady()
+        }
+    }
+
+    fun chooseSupabaseDatabase(
+        onKaryawanConnect: () -> Unit,
+        onOwnerSetup: () -> Unit,
+        onNavigateToMain: (StartupDestination) -> Unit
+    ) {
+        viewModelScope.launch {
+            val role = sessionPrefs.getSelectedUserRole()
+            if (role.equals("KARYAWAN", ignoreCase = true)) {
+                onKaryawanConnect()
+                return@launch
+            }
+            val sess = sessionState.value
+            if (sess.isCloudDatabase) {
+                val dest = repository.resolveStartupDestination()
+                onNavigateToMain(dest)
+            } else {
+                onOwnerSetup()
+            }
+        }
+    }
+
+    fun resetRoleSelection(onReady: () -> Unit = {}) {
+        viewModelScope.launch {
+            sessionPrefs.setSelectedUserRole("")
+            onReady()
+        }
+    }
+
+    fun connectKaryawanWithCode(
+        rawSnippet: String,
+        onSuccessGoLogin: () -> Unit
+    ) {
+        val text = rawSnippet.trim()
+        if (text.isBlank()) {
+            emitMessage("Clipboard/kolom kode kosong. Salin kode URL & Anon Key dari perangkat Owner.")
+            return
+        }
+        val extractedUrl = SupabaseSyncClient.extractSupabaseUrl(text)
+        val extractedKey = SupabaseSyncClient.extractAnonKeyOnly(text)
+        if (extractedUrl.isBlank() || extractedKey.isBlank()) {
+            emitMessage("Kode tidak valid. Pastikan kode berisi URL https://...supabase.co dan Anon Key.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _busyMessage.value = "Menghubungkan perangkat Karyawan..."
+            val res = repository.connectKaryawanCloudDatabase(
+                rawUrl = extractedUrl,
+                rawAnonKey = extractedKey
+            ) { msg ->
+                _busyMessage.value = msg
+            }
+            _isBusy.value = false
+            res.onSuccess {
+                SyncCoordinator.ensurePeriodicBackgroundSync(context)
+                verifySupabaseConnection(silent = true)
+                emitMessage("Berhasil terhubung ke toko! Silakan login dengan akun Karyawan.")
+                onSuccessGoLogin()
+            }.onFailure { err ->
+                emitMessage(
+                    err.message ?: SupabaseSyncClient.extractReadableError(err)
+                )
+            }
+        }
+    }
+
     fun enterLocalLimitedDatabase(onReady: (StartupDestination) -> Unit) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1205,6 +1317,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
             if (matched != null) {
                 sessionPrefs.setLoggedInUserId(matched.id, matched.role)
+                sessionPrefs.setSelectedUserRole(if (matched.isOwner) "OWNER" else "KARYAWAN")
+                if (!matched.isOwner) {
+                    sessionPrefs.setProfileSetupCompleted(true)
+                }
                 logActivity(
                     category = "Login",
                     actionTitle = "Masuk Aplikasi",
@@ -1213,6 +1329,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 if (sessionState.value.isCloudDatabase) {
                     SyncCoordinator.triggerBackgroundSync(getApplication())
+                }
+                val currentClient = _coinUiState.value.statusSnapshot?.client
+                if (CoinRuleHelper.shouldShowTopLowCoinBanner(currentClient)) {
+                    _showTopLowCoinBanner.value = true
                 }
                 emitMessage("Selamat datang, ${matched.nama} (${matched.role})")
                 onSuccess(matched)
@@ -1226,6 +1346,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             clearCart()
             _lastCompletedTransaction.value = null
+            _showTopLowCoinBanner.value = false
             sessionPrefs.clearUserSession()
             onDone()
         }
@@ -1339,7 +1460,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         name: String,
         price: Long,
         qty: Int = 1,
-        unit: String = "pcs"
+        unit: String = ""
     ) {
         val cleanName = name.trim()
         if (cleanName.isBlank()) {
@@ -1351,7 +1472,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val safeQty = qty.coerceAtLeast(1)
-        val safeUnit = unit.trim().ifBlank { "pcs" }
+        val safeUnit = unit.trim()
         val customId = Formatters.generateId("CUSTOM")
         val current = _cart.value.toMutableList()
         current.add(
@@ -1373,6 +1494,44 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             repository.recordCustomItemHistory(cleanName, safeUnit, price)
         }
         emitMessage("Produk custom '$cleanName' ditambahkan ke keranjang.")
+    }
+
+    fun updateCartItem(
+        productId: String,
+        name: String,
+        price: Long,
+        qty: Int,
+        unit: String
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            emitMessage("Nama produk tidak boleh kosong.")
+            return
+        }
+        if (qty <= 0) {
+            removeCartItem(productId)
+            return
+        }
+        if (price < 0L) {
+            emitMessage("Harga produk tidak boleh negatif.")
+            return
+        }
+        val cleanUnit = unit.trim()
+        val current = _cart.value.toMutableList()
+        val idx = current.indexOfFirst { it.productId == productId }
+        if (idx >= 0) {
+            val prev = current[idx]
+            current[idx] = prev.copy(
+                namaProduk = cleanName,
+                hargaJual = price,
+                hargaAsli = price,
+                diskonPerUnit = 0L,
+                qty = qty,
+                satuan = cleanUnit
+            )
+            _cart.value = current
+            emitMessage("Item '$cleanName' diperbarui.")
+        }
     }
 
     fun clearCart() {
@@ -3627,6 +3786,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         _coinTopupSuccessNotice.value = null
     }
 
+    fun dismissTopLowCoinBanner() {
+        _showTopLowCoinBanner.value = false
+    }
+
     fun consumeAutoOpenSetupCloud() {
         _shouldAutoOpenSetupCloud.value = false
     }
@@ -3669,6 +3832,15 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
         } else {
             hasAutoOpenedSetupForLowCoin = false
+        }
+        if (CoinRuleHelper.shouldShowTopLowCoinBanner(client)) {
+            if (!hasShownLowFreeCoinBannerOnce) {
+                hasShownLowFreeCoinBannerOnce = true
+                _showTopLowCoinBanner.value = true
+            }
+        } else {
+            hasShownLowFreeCoinBannerOnce = false
+            _showTopLowCoinBanner.value = false
         }
         updateCoinPendingOrderPolling(snapshot)
     }
@@ -3886,6 +4058,17 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 lastError = msg,
                 lastErrorType = CoinErrorType.INVALID_PHONE
             )
+            emitMessage(msg)
+            return false
+        }
+        val cachedClient = _coinUiState.value.statusSnapshot?.client
+        if (CoinRuleHelper.isCadanganDepleted(cachedClient)) {
+            val msg = "Koin cadangan habis (0). Transaksi tidak dapat dilakukan. Silakan isi ulang atau beli Paket Unlimited di Pusat Coin."
+            _coinUiState.value = _coinUiState.value.copy(
+                lastError = msg,
+                lastErrorType = CoinErrorType.INSUFFICIENT_COINS
+            )
+            _showTopLowCoinBanner.value = true
             emitMessage(msg)
             return false
         }

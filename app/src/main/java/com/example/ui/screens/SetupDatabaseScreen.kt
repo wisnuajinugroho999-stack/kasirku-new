@@ -137,6 +137,7 @@ fun SetupDatabaseScreen(
     onNavigateToLogin: () -> Unit,
     onNavigateToMain: (StartupDestination) -> Unit = {},
     onBackToModeSelect: () -> Unit = {},
+    onChooseRole: () -> Unit = onBackToModeSelect,
     isEmbedded: Boolean = false
 ) {
     val context = LocalContext.current
@@ -189,6 +190,8 @@ fun SetupDatabaseScreen(
     }
 
     var showManualFields by remember { mutableStateOf(false) }
+    var showKeepAliveCard by remember { mutableStateOf(false) }
+    var showHelpCenterCard by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
     var showConnectedCredentialsDialog by remember { mutableStateOf(false) }
 
@@ -259,14 +262,6 @@ fun SetupDatabaseScreen(
                     }
                 }
 
-                Image(
-                    painter = painterResource(R.drawable.logo_kasir_ku),
-                    contentDescription = "Logo Kasir KU",
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                )
-                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "Setup Cloud 1-Klik",
                     style = MaterialTheme.typography.headlineMedium,
@@ -282,7 +277,94 @@ fun SetupDatabaseScreen(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
+
+                // CARD: AKUN LOGIN OWNER PERTAMA KALI (Diletakkan paling atas)
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.dp, SlateBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_default_owner_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                color = PrimaryBlueContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = PrimaryBlue)
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text("Akun Login Owner Pertama Kali", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Setelah terhubung, login menggunakan akun berikut lalu lengkapi profil Anda.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateTextSecondary
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(SlateBackground, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Username", style = MaterialTheme.typography.labelSmall, color = SlateTextMuted)
+                                    Text("owner", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = SlateTextPrimary)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString("owner"))
+                                        viewModel.emitMessage("Username 'owner' disalin!")
+                                    },
+                                    modifier = Modifier.size(36.dp).testTag("copy_default_owner_user")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Salin Username", tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(SlateBackground, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Password", style = MaterialTheme.typography.labelSmall, color = SlateTextMuted)
+                                    Text("owner123", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = SlateTextPrimary)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString("owner123"))
+                                        viewModel.emitMessage("Password 'owner123' disalin!")
+                                    },
+                                    modifier = Modifier.size(36.dp).testTag("copy_default_owner_pass")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Salin Password", tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
 
                 val activeSupabaseUrl = session.supabaseUrl
                     .ifBlank { savedSupabaseUrl }
@@ -624,6 +706,7 @@ fun SetupDatabaseScreen(
 
                 Spacer(Modifier.height(12.dp))
 
+                if (!coinState.isCloudRegistered) {
                 // CARD 1: ONE-CLICK SUPABASE SETUP WIZARD (4 STAGES)
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -1280,6 +1363,7 @@ fun SetupDatabaseScreen(
                         }
                     }
                 }
+                } // end if (!coinState.isCloudRegistered)
 
                 Spacer(Modifier.height(14.dp))
 
@@ -1437,7 +1521,7 @@ fun SetupDatabaseScreen(
                 if (session.isCloudDatabase) {
                     Spacer(Modifier.height(14.dp))
 
-                    // CARD: PENJAGA SUPABASE AKTIF (ANTI-PAUSE) — pindahan dari Pengaturan
+                    // CARD: PENJAGA SUPABASE AKTIF (ANTI-PAUSE) — tersembunyi default
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = PureWhite),
@@ -1459,167 +1543,107 @@ fun SetupDatabaseScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.CloudDone, contentDescription = null, tint = PrimaryBlue)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Penjaga Supabase Aktif (Anti-Pause)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SlateTextPrimary
-                                )
-                            }
-                            Surface(
-                                color = when (keepAliveStatus.lastSuccess) {
-                                    true -> SuccessGreenContainer
-                                    false -> DangerRedContainer
-                                    null -> PrimaryBlueContainer.copy(alpha = 0.55f)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showKeepAliveCard = !showKeepAliveCard }
+                                    .testTag("setup_toggle_keep_alive_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(
-                                        text = "Jadwal Otomatis: Setiap 24 Jam (WorkManager)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PrimaryBlue
-                                    )
-                                    Text(
-                                        text = "Ping terakhir: $lastPingLabel",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateTextPrimary
-                                    )
-                                    if (keepAliveStatus.lastMessage.isNotBlank()) {
+                                    Icon(Icons.Default.CloudDone, contentDescription = null, tint = PrimaryBlue)
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
                                         Text(
-                                            text = "Hasil: ${keepAliveStatus.lastMessage}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = when (keepAliveStatus.lastSuccess) {
-                                                true -> SuccessGreen
-                                                false -> DangerRed
-                                                null -> SlateTextSecondary
-                                            }
+                                            text = "Penjaga Supabase Aktif (Anti-Pause)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SlateTextPrimary
+                                        )
+                                        Text(
+                                            text = if (showKeepAliveCard) "Ketuk untuk sembunyikan" else "Tampilkan status penjaga anti-pause",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateTextSecondary
                                         )
                                     }
                                 }
-                            }
-                            Text(
-                                text = "Menjaga proyek Supabase Anda tetap aktif setiap hari agar tidak di-pause otomatis oleh server.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateTextSecondary
-                            )
-                            Button(
-                                onClick = { viewModel.pingSupabaseNow() },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_test_keep_alive_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Tes Ping Sekarang", fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-
-                if (!isCloudAlreadyConnected) {
-                Spacer(Modifier.height(14.dp))
-
-                // CARD 3: AKUN OWNER DEFAULT (TANPA DEMO)
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.dp, SlateBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("setup_default_owner_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                color = PrimaryBlueContainer,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = PrimaryBlue)
-                                }
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("Akun Login Owner Pertama Kali", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "Setelah terhubung, login menggunakan akun berikut lalu lengkapi profil Anda.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SlateTextSecondary
+                                Icon(
+                                    imageVector = if (showKeepAliveCard) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (showKeepAliveCard) "Sembunyikan" else "Tampilkan",
+                                    tint = SlateTextSecondary
                                 )
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .background(SlateBackground, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Username", style = MaterialTheme.typography.labelSmall, color = SlateTextMuted)
-                                    Text("owner", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = SlateTextPrimary)
-                                }
-                                IconButton(
-                                    onClick = {
-                                        clipboardManager.setText(AnnotatedString("owner"))
-                                        viewModel.emitMessage("Username 'owner' disalin!")
-                                    },
-                                    modifier = Modifier.size(36.dp).testTag("copy_default_owner_user")
-                                ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = "Salin Username", tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .background(SlateBackground, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Password", style = MaterialTheme.typography.labelSmall, color = SlateTextMuted)
-                                    Text("owner123", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = SlateTextPrimary)
-                                }
-                                IconButton(
-                                    onClick = {
-                                        clipboardManager.setText(AnnotatedString("owner123"))
-                                        viewModel.emitMessage("Password 'owner123' disalin!")
-                                    },
-                                    modifier = Modifier.size(36.dp).testTag("copy_default_owner_pass")
-                                ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = "Salin Password", tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                            AnimatedVisibility(visible = showKeepAliveCard) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Surface(
+                                        color = when (keepAliveStatus.lastSuccess) {
+                                            true -> SuccessGreenContainer
+                                            false -> DangerRedContainer
+                                            null -> PrimaryBlueContainer.copy(alpha = 0.55f)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Jadwal Otomatis: Setiap 24 Jam (WorkManager)",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PrimaryBlue
+                                            )
+                                            Text(
+                                                text = "Ping terakhir: $lastPingLabel",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateTextPrimary
+                                            )
+                                            if (keepAliveStatus.lastMessage.isNotBlank()) {
+                                                Text(
+                                                    text = "Hasil: ${keepAliveStatus.lastMessage}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = when (keepAliveStatus.lastSuccess) {
+                                                        true -> SuccessGreen
+                                                        false -> DangerRed
+                                                        null -> SlateTextSecondary
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "Menjaga proyek Supabase Anda tetap aktif setiap hari agar tidak di-pause otomatis oleh server.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateTextSecondary
+                                    )
+                                    Button(
+                                        onClick = { viewModel.pingSupabaseNow() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("settings_test_keep_alive_button"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Tes Ping Sekarang", fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                } // end if (!isCloudAlreadyConnected)
 
                 Spacer(Modifier.height(14.dp))
 
-                // CARD 4: PUSAT BANTUAN (WHATSAPP SERVER)
+                // CARD: PUSAT BANTUAN (WHATSAPP SERVER) — tersembunyi default
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = PureWhite),
@@ -1634,6 +1658,11 @@ fun SetupDatabaseScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showHelpCenterCard = !showHelpCenterCard }
+                                .testTag("setup_toggle_help_center_button"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -1659,75 +1688,84 @@ fun SetupDatabaseScreen(
                                     color = SlateTextPrimary
                                 )
                                 Text(
-                                    text = "Butuh bantuan aktivasi Cloud Supabase atau Koin? Hubungi Admin Server WhatsApp resmi.",
+                                    text = if (showHelpCenterCard) "Ketuk untuk sembunyikan" else "Ketuk untuk tampilkan kontak Admin WA Server",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateTextSecondary
                                 )
                             }
+                            Icon(
+                                imageVector = if (showHelpCenterCard) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (showHelpCenterCard) "Sembunyikan" else "Tampilkan",
+                                tint = SlateTextSecondary
+                            )
                         }
 
-                        Surface(
-                            color = SlateBackground,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, SlateBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "WhatsApp Server Resmi",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SlateTextMuted
-                                    )
-                                    Text(
-                                        text = serverAdminWa,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = SlateTextPrimary,
-                                        modifier = Modifier.testTag("setup_server_wa_number")
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        clipboardManager.setText(AnnotatedString(serverAdminWa))
-                                        viewModel.emitMessage("Nomor WA Pusat Bantuan ($serverAdminWa) disalin!")
-                                    },
-                                    modifier = Modifier.testTag("setup_copy_server_wa_button")
+                        AnimatedVisibility(visible = showHelpCenterCard) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(
+                                    color = SlateBackground,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, SlateBorder),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = "Salin Nomor WA Server", tint = PrimaryBlue)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "WhatsApp Server Resmi",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SlateTextMuted
+                                            )
+                                            Text(
+                                                text = serverAdminWa,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = SlateTextPrimary,
+                                                modifier = Modifier.testTag("setup_server_wa_number")
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                clipboardManager.setText(AnnotatedString(serverAdminWa))
+                                                viewModel.emitMessage("Nomor WA Pusat Bantuan ($serverAdminWa) disalin!")
+                                            },
+                                            modifier = Modifier.testTag("setup_copy_server_wa_button")
+                                        ) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = "Salin Nomor WA Server", tint = PrimaryBlue)
+                                        }
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val res = WhatsAppManager.openDirectWhatsAppChat(
+                                            context = context,
+                                            phone = serverAdminWa,
+                                            message = "Halo Pusat Bantuan Kasir KU, saya butuh bantuan setup database Cloud / informasi Server.",
+                                            preferBusiness = storeSettings.waPreferBusiness
+                                        )
+                                        res.onFailure {
+                                            viewModel.emitMessage(it.message ?: "Gagal membuka WhatsApp.")
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("setup_chat_server_wa_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                                ) {
+                                    Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Chat Pusat Bantuan via WhatsApp", fontWeight = FontWeight.Bold)
                                 }
                             }
-                        }
-
-                        Button(
-                            onClick = {
-                                val res = WhatsAppManager.openDirectWhatsAppChat(
-                                    context = context,
-                                    phone = serverAdminWa,
-                                    message = "Halo Pusat Bantuan Kasir KU, saya butuh bantuan setup database Cloud / informasi Server.",
-                                    preferBusiness = storeSettings.waPreferBusiness
-                                )
-                                res.onFailure {
-                                    viewModel.emitMessage(it.message ?: "Gagal membuka WhatsApp.")
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("setup_chat_server_wa_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
-                        ) {
-                            Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Chat Pusat Bantuan via WhatsApp", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1739,6 +1777,27 @@ fun SetupDatabaseScreen(
                     color = SlateTextMuted,
                     textAlign = TextAlign.Center
                 )
+
+                Spacer(Modifier.height(14.dp))
+
+                OutlinedButton(
+                    onClick = onChooseRole,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.2.dp, PrimaryBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("setup_choose_role_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        tint = PrimaryBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Pilih Role", color = PrimaryBlue, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

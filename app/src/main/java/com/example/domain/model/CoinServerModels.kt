@@ -180,6 +180,8 @@ data class PendingCoinTransactionEvent(
 
 object CoinRuleHelper {
     const val LOW_COIN_SETUP_THRESHOLD = 5
+    const val LOW_FREE_COIN_BANNER_THRESHOLD = 15
+    const val LOW_COIN_ALERT_INTERVAL_MS = 5L * 60L * 1000L
     const val ADD_KARYAWAN_COIN_COST = 75
     const val REGISTER_CLOUD_COIN_COST = 100
     const val ACTION_ADD_KARYAWAN = "ADD_KARYAWAN"
@@ -188,6 +190,21 @@ object CoinRuleHelper {
     fun shouldTriggerSetupForLowCoin(client: CoinClientStatus?): Boolean {
         if (client == null || client.isUnlimited) return false
         return client.usableCoins <= LOW_COIN_SETUP_THRESHOLD
+    }
+
+    fun shouldShowTopLowCoinBanner(client: CoinClientStatus?): Boolean {
+        if (client == null || client.isUnlimited) return false
+        return client.coinFree <= LOW_FREE_COIN_BANNER_THRESHOLD || client.cadanganTerpakai > 0
+    }
+
+    fun shouldRepeatLowCoinBannerTimer(client: CoinClientStatus?): Boolean {
+        if (client == null || client.isUnlimited) return false
+        return client.coinFree < LOW_FREE_COIN_BANNER_THRESHOLD
+    }
+
+    fun isCadanganDepleted(client: CoinClientStatus?): Boolean {
+        if (client == null || client.isUnlimited) return false
+        return client.coinCadangan <= 0
     }
 
     fun detectTopupSuccess(

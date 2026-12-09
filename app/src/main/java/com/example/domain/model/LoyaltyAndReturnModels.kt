@@ -25,7 +25,7 @@ enum class MemberTier(
 }
 
 data class LoyaltyConfig(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val earnStepRp: Long = 10_000L,
     val pointsPerStep: Int = 1,
     val redeemValuePerPointRp: Long = 100L,

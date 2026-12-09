@@ -45,7 +45,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.sync.SyncCoordinator
 import com.example.ui.components.BusyOverlayDialog
+import com.example.ui.screens.DatabaseChoiceScreen
 import com.example.ui.screens.DatabaseModeSelectionScreen
+import com.example.ui.screens.KaryawanCodeConnectScreen
 import com.example.ui.screens.KasirMainScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.OwnerMainScreen
@@ -58,6 +60,8 @@ import com.example.util.configureAppCheck
 object KasirRoutes {
     const val ROUTE_SPLASH = "splash"
     const val ROUTE_MODE_SELECT = "mode_select"
+    const val ROUTE_DATABASE_SELECT = "database_select"
+    const val ROUTE_KARYAWAN_CONNECT = "karyawan_connect"
     const val ROUTE_SETUP = "setup_database"
     const val ROUTE_LOGIN = "login"
     const val ROUTE_OWNER_MAIN = "owner_main"
@@ -144,13 +148,15 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Ensure default internal phone storage is always active without auto-opening Setup
+    // Ensure default internal phone storage only auto-initializes when not in role/karyawan/setup onboarding
     LaunchedEffect(sessionState.isDatabaseConnected, sessionState.databaseId, currentRoute) {
         val dbDisconnected = !sessionState.isDatabaseConnected || sessionState.databaseId.isBlank()
         if (dbDisconnected &&
             currentRoute != null &&
             currentRoute != KasirRoutes.ROUTE_SPLASH &&
             currentRoute != KasirRoutes.ROUTE_MODE_SELECT &&
+            currentRoute != KasirRoutes.ROUTE_DATABASE_SELECT &&
+            currentRoute != KasirRoutes.ROUTE_KARYAWAN_CONNECT &&
             currentRoute != KasirRoutes.ROUTE_SETUP
         ) {
             viewModel.enterLocalLimitedDatabase { destination ->
@@ -167,6 +173,13 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
     }
 
     val smoothEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val navigateToRoleSelection: () -> Unit = {
+        viewModel.resetRoleSelection {
+            navController.navigate(KasirRoutes.ROUTE_MODE_SELECT) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
@@ -199,6 +212,16 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                             popUpTo(KasirRoutes.ROUTE_SPLASH) { inclusive = true }
                         }
                     },
+                    onNavigateToDatabaseSelect = {
+                        navController.navigate(KasirRoutes.ROUTE_DATABASE_SELECT) {
+                            popUpTo(KasirRoutes.ROUTE_SPLASH) { inclusive = true }
+                        }
+                    },
+                    onNavigateToKaryawanConnect = {
+                        navController.navigate(KasirRoutes.ROUTE_KARYAWAN_CONNECT) {
+                            popUpTo(KasirRoutes.ROUTE_SPLASH) { inclusive = true }
+                        }
+                    },
                     onNavigateToSetup = {
                         navController.navigate(KasirRoutes.ROUTE_SETUP) {
                             popUpTo(KasirRoutes.ROUTE_SPLASH) { inclusive = true }
@@ -225,16 +248,49 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
             composable(KasirRoutes.ROUTE_MODE_SELECT) {
                 DatabaseModeSelectionScreen(
                     viewModel = viewModel,
-                    onSelectCloudSetup = {
+                    onRoleSelected = {
+                        navController.navigate(KasirRoutes.ROUTE_DATABASE_SELECT)
+                    }
+                )
+            }
+
+            composable(KasirRoutes.ROUTE_DATABASE_SELECT) {
+                DatabaseChoiceScreen(
+                    viewModel = viewModel,
+                    onBackToRoleSelect = navigateToRoleSelection,
+                    onKaryawanSupabaseSelected = {
+                        navController.navigate(KasirRoutes.ROUTE_KARYAWAN_CONNECT)
+                    },
+                    onOwnerSetupSelected = {
                         navController.navigate(KasirRoutes.ROUTE_SETUP)
                     },
                     onNavigateToMain = { destination ->
                         val target = when (destination) {
                             com.example.data.remote.StartupDestination.OWNER_MAIN -> KasirRoutes.ROUTE_OWNER_MAIN
                             com.example.data.remote.StartupDestination.KASIR_MAIN -> KasirRoutes.ROUTE_KASIR_MAIN
+                            com.example.data.remote.StartupDestination.KARYAWAN_CONNECT -> KasirRoutes.ROUTE_KARYAWAN_CONNECT
+                            com.example.data.remote.StartupDestination.SETUP -> KasirRoutes.ROUTE_SETUP
                             else -> KasirRoutes.ROUTE_LOGIN
                         }
                         navController.navigate(target) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    }
+                )
+            }
+
+            composable(KasirRoutes.ROUTE_KARYAWAN_CONNECT) {
+                KaryawanCodeConnectScreen(
+                    viewModel = viewModel,
+                    onBackToDatabaseSelect = {
+                        if (!navController.popBackStack()) {
+                            navController.navigate(KasirRoutes.ROUTE_DATABASE_SELECT) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        }
+                    },
+                    onConnectedToLogin = {
+                        navController.navigate(KasirRoutes.ROUTE_LOGIN) {
                             popUpTo(0) { inclusive = true }
                         }
                     }
@@ -261,11 +317,10 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                     },
                     onBackToModeSelect = {
                         if (!navController.popBackStack()) {
-                            navController.navigate(KasirRoutes.ROUTE_MODE_SELECT) {
-                                popUpTo(0) { inclusive = true }
-                            }
+                            navigateToRoleSelection()
                         }
-                    }
+                    },
+                    onChooseRole = navigateToRoleSelection
                 )
             }
 
@@ -293,6 +348,7 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
             composable(KasirRoutes.ROUTE_OWNER_MAIN) {
                 OwnerMainScreen(
                     viewModel = viewModel,
+                    onOpenRoleSelect = navigateToRoleSelection,
                     onLogout = {
                         navController.navigate(KasirRoutes.ROUTE_LOGIN) {
                             popUpTo(0) { inclusive = true }
@@ -304,6 +360,7 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
             composable(KasirRoutes.ROUTE_KASIR_MAIN) {
                 KasirMainScreen(
                     viewModel = viewModel,
+                    onOpenRoleSelect = navigateToRoleSelection,
                     onLogout = {
                         navController.navigate(KasirRoutes.ROUTE_LOGIN) {
                             popUpTo(0) { inclusive = true }

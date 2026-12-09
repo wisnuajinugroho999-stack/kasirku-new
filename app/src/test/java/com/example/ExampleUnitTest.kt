@@ -613,6 +613,35 @@ class ExampleUnitTest {
         assertEquals("Jasa Kado", hist.namaProduk)
         assertEquals(15_000L, hist.hargaTerakhir)
     }
+
+    @Test
+    fun coinLowBannerRepeaterAndCadanganDepletedAndLoyaltyDefaultsWork() {
+        assertEquals(15, com.example.domain.model.CoinRuleHelper.LOW_FREE_COIN_BANNER_THRESHOLD)
+        assertEquals(300_000L, com.example.domain.model.CoinRuleHelper.LOW_COIN_ALERT_INTERVAL_MS)
+
+        val free15 = com.example.domain.model.CoinClientStatus(noWa = "081234567890", coinFree = 15, coinCadangan = 100, isUnlimited = false)
+        val free14 = free15.copy(coinFree = 14)
+        val free20CadUsed = free15.copy(coinFree = 20, cadanganTerpakai = 5)
+        val free20Safe = free15.copy(coinFree = 20, cadanganTerpakai = 0)
+        val cadanganZero = free15.copy(coinFree = 0, coinCadangan = 0, cadanganTerpakai = 100)
+        val unlimitedZero = cadanganZero.copy(isUnlimited = true)
+
+        assertTrue(com.example.domain.model.CoinRuleHelper.shouldShowTopLowCoinBanner(free15))
+        assertTrue(com.example.domain.model.CoinRuleHelper.shouldShowTopLowCoinBanner(free20CadUsed))
+        assertFalse(com.example.domain.model.CoinRuleHelper.shouldShowTopLowCoinBanner(free20Safe))
+        assertFalse(com.example.domain.model.CoinRuleHelper.shouldShowTopLowCoinBanner(unlimitedZero))
+
+        assertFalse(com.example.domain.model.CoinRuleHelper.shouldRepeatLowCoinBannerTimer(free15))
+        assertTrue(com.example.domain.model.CoinRuleHelper.shouldRepeatLowCoinBannerTimer(free14))
+
+        assertFalse(com.example.domain.model.CoinRuleHelper.isCadanganDepleted(free14))
+        assertTrue(com.example.domain.model.CoinRuleHelper.isCadanganDepleted(cadanganZero))
+        assertFalse(com.example.domain.model.CoinRuleHelper.isCadanganDepleted(unlimitedZero))
+
+        assertFalse(com.example.domain.model.LoyaltyConfig().enabled)
+        val emptyUnitCartItem = CartItem("CUSTOM-1", "", "Jasa", 10_000L, 2, "")
+        assertEquals("", emptyUnitCartItem.satuan)
+    }
 }
 
 

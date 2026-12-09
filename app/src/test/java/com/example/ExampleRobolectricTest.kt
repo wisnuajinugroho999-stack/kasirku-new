@@ -727,7 +727,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `disconnected database auto-initializes default internal storage and routes directly to OWNER_MAIN`() = kotlinx.coroutines.runBlocking {
+    fun `role-first startup routes unset role to MODE_SELECT and OWNER role to OWNER_MAIN`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = com.example.data.local.KasirDatabase.getInstance(context)
         val prefs = com.example.data.local.SessionPreferences(context)
@@ -737,7 +737,11 @@ class ExampleRobolectricTest {
             sessionPrefs = prefs
         )
         try {
+            prefs.setSelectedUserRole("")
             prefs.disconnectDatabase()
+            assertEquals(com.example.data.remote.StartupDestination.MODE_SELECT, repo.resolveStartupDestination())
+
+            prefs.setSelectedUserRole("OWNER")
             assertEquals(com.example.data.remote.StartupDestination.OWNER_MAIN, repo.resolveStartupDestination())
             assertEquals("Kasir KU", prefs.sessionFlow.first().connectionLabel)
 
@@ -751,6 +755,7 @@ class ExampleRobolectricTest {
             repo.disconnectDatabase()
             assertEquals(com.example.data.remote.StartupDestination.OWNER_MAIN, repo.resolveStartupDestination())
         } finally {
+            prefs.setSelectedUserRole("")
             repo.disconnectDatabase()
         }
     }
@@ -828,7 +833,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `legacy demo preference auto-routes to default internal OWNER_MAIN and connected database routes to LOGIN`() = kotlinx.coroutines.runBlocking {
+    fun `karyawan role without cloud routes to KARYAWAN_CONNECT and legacy demo with owner routes to OWNER_MAIN`() = kotlinx.coroutines.runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = com.example.data.local.KasirDatabase.getInstance(context)
         val dao = db.kasirDao()
@@ -839,6 +844,10 @@ class ExampleRobolectricTest {
             sessionPrefs = prefs
         )
         try {
+            prefs.setSelectedUserRole("KARYAWAN")
+            assertEquals(com.example.data.remote.StartupDestination.KARYAWAN_CONNECT, repo.resolveStartupDestination())
+
+            prefs.setSelectedUserRole("OWNER")
             prefs.saveDatabaseConnection(
                 connectionLabel = "Legacy Demo",
                 supabaseUrl = "",
@@ -854,6 +863,7 @@ class ExampleRobolectricTest {
             assertTrue(repo.saveSupabaseManualCredentials("https://rbcpjgppwyohfnsawpxi.supabase.co", validKey).isSuccess)
             assertEquals(com.example.data.remote.StartupDestination.LOGIN, repo.resolveStartupDestination())
         } finally {
+            prefs.setSelectedUserRole("")
             repo.disconnectDatabase()
         }
     }
@@ -2187,5 +2197,18 @@ class ExampleRobolectricTest {
         assertNotNull(notice)
         assertEquals(600, notice?.addedCoins)
         assertEquals("ORD-20261208-0099", notice?.orderCode)
+    }
+
+    @Test
+    fun `loyalty config defaults off and additional hub splits qrcode from scanner`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.local.SessionPreferences(context)
+        val defaultLoyalty = prefs.loyaltyConfigFlow.first()
+        assertFalse("Loyalty Poin should default to OFF", defaultLoyalty.enabled)
+
+        val pages = com.example.ui.screens.TambahanSubPage.entries
+        assertTrue(pages.contains(com.example.ui.screens.TambahanSubPage.QR_CODE))
+        assertTrue(pages.contains(com.example.ui.screens.TambahanSubPage.SCANNER))
+        assertTrue(pages.indexOf(com.example.ui.screens.TambahanSubPage.QR_CODE) != pages.indexOf(com.example.ui.screens.TambahanSubPage.SCANNER))
     }
 }

@@ -80,6 +80,7 @@ import com.example.ui.components.HeaderCoinSummaryChip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
+import com.example.ui.components.TopLowCoinNotificationOverlay
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
@@ -113,6 +114,7 @@ enum class OwnerPage(val title: String, val isDrawerRoot: Boolean) {
 @Composable
 fun OwnerMainScreen(
     viewModel: KasirViewModel,
+    onOpenRoleSelect: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
@@ -127,6 +129,7 @@ fun OwnerMainScreen(
     val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
     val topupSuccessNotice by viewModel.coinTopupSuccessNotice.collectAsStateWithLifecycle()
     val shouldAutoOpenSetupCloud by viewModel.shouldAutoOpenSetupCloud.collectAsStateWithLifecycle()
+    val showTopLowCoinBanner by viewModel.showTopLowCoinBanner.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -154,6 +157,7 @@ fun OwnerMainScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -418,7 +422,7 @@ fun OwnerMainScreen(
                                         currentPage = OwnerPage.TAMBAHAN
                                     }
                                     DashboardQuickMenu.GENERATE_BARCODE -> {
-                                        tambahanInitialSubPage = TambahanSubPage.QR_SCANNER
+                                        tambahanInitialSubPage = TambahanSubPage.QR_CODE
                                         tambahanNavNonce++
                                         currentPage = OwnerPage.TAMBAHAN
                                     }
@@ -473,6 +477,7 @@ fun OwnerMainScreen(
                             onNavigateToLogin = { currentPage = OwnerPage.DASHBOARD },
                             onNavigateToMain = { currentPage = OwnerPage.DASHBOARD },
                             onBackToModeSelect = { currentPage = OwnerPage.DASHBOARD },
+                            onChooseRole = onOpenRoleSelect,
                             isEmbedded = true
                         )
                         OwnerPage.ATUR_AKSES_CEPAT -> AturAksesCepatScreen(viewModel = viewModel)
@@ -485,6 +490,17 @@ fun OwnerMainScreen(
             }
         }
     }
+
+    TopLowCoinNotificationOverlay(
+        visible = showTopLowCoinBanner,
+        coinState = coinState,
+        onOpenPusatCoin = {
+            viewModel.dismissTopLowCoinBanner()
+            currentPage = OwnerPage.PUSAT_COIN
+        },
+        onDismiss = { viewModel.dismissTopLowCoinBanner() }
+    )
+    } // end root Box
 
     topupSuccessNotice?.let { notice ->
         CoinTopupSuccessDialog(

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.AddCard
 import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.DashboardQuickMenu
 import com.example.ui.components.CashFlowBottomSheet
 import com.example.ui.components.CoinLetterBadge
 import com.example.ui.components.CoinTopupSuccessDialog
@@ -94,6 +97,7 @@ import com.example.ui.components.HeaderCoinSummaryChip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
+import com.example.ui.components.TopLowCoinNotificationOverlay
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
@@ -110,6 +114,7 @@ import com.example.util.Formatters
 import kotlinx.coroutines.launch
 
 private enum class KasirPage(val label: String, val shortLabel: String = label) {
+    DASHBOARD("Dashboard"),
     POS("Transaksi"),
     PRODUK("Produk"),
     DISKON("Pengaturan Diskon", "Diskon"),
@@ -120,7 +125,8 @@ private enum class KasirPage(val label: String, val shortLabel: String = label) 
     GUDANG("Gudang"),
     PELANGGAN("Pelanggan"),
     RETUR("Retur Penjualan", "Retur"),
-    GENERATE_BARCODE("Generate Barcode / QR"),
+    QR_CODE("QR Code"),
+    SCANNER("Scanner"),
     PUSAT_COIN("Pusat Coin", "Coin"),
     SETUP_CLOUD("Setup Cloud", "Cloud")
 }
@@ -129,6 +135,7 @@ private enum class KasirPage(val label: String, val shortLabel: String = label) 
 @Composable
 fun KasirMainScreen(
     viewModel: KasirViewModel,
+    onOpenRoleSelect: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
@@ -143,10 +150,11 @@ fun KasirMainScreen(
     val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
     val topupSuccessNotice by viewModel.coinTopupSuccessNotice.collectAsStateWithLifecycle()
     val shouldAutoOpenSetupCloud by viewModel.shouldAutoOpenSetupCloud.collectAsStateWithLifecycle()
+    val showTopLowCoinBanner by viewModel.showTopLowCoinBanner.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var selectedPage by remember { mutableStateOf(KasirPage.POS) }
+    var selectedPage by remember { mutableStateOf(KasirPage.DASHBOARD) }
     var isCheckoutOpen by remember { mutableStateOf(false) }
     var showTutupKasirDialog by remember { mutableStateOf(false) }
 
@@ -158,14 +166,15 @@ fun KasirMainScreen(
         }
     }
 
-    BackHandler(enabled = drawerState.isOpen || isCheckoutOpen || selectedPage != KasirPage.POS) {
+    BackHandler(enabled = drawerState.isOpen || isCheckoutOpen || selectedPage != KasirPage.DASHBOARD) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
             isCheckoutOpen -> isCheckoutOpen = false
-            selectedPage != KasirPage.POS -> selectedPage = KasirPage.POS
+            selectedPage != KasirPage.DASHBOARD -> selectedPage = KasirPage.DASHBOARD
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = !isCheckoutOpen,
@@ -213,6 +222,7 @@ fun KasirMainScreen(
                 Spacer(Modifier.height(8.dp))
 
                 val drawerItems = listOf(
+                    Triple(KasirPage.DASHBOARD, Icons.Default.Dashboard, "kasir_drawer_dashboard"),
                     Triple(KasirPage.POS, Icons.Default.PointOfSale, "kasir_drawer_pos"),
                     Triple(KasirPage.PRODUK, Icons.Default.Inventory2, "kasir_drawer_produk"),
                     Triple(KasirPage.DISKON, Icons.Default.LocalOffer, "kasir_drawer_diskon"),
@@ -223,7 +233,8 @@ fun KasirMainScreen(
                     Triple(KasirPage.GUDANG, Icons.Default.LocalShipping, "kasir_drawer_gudang"),
                     Triple(KasirPage.PELANGGAN, Icons.Default.People, "kasir_drawer_pelanggan"),
                     Triple(KasirPage.RETUR, Icons.Default.AssignmentReturn, "kasir_drawer_retur"),
-                    Triple(KasirPage.GENERATE_BARCODE, Icons.Default.QrCode2, "kasir_drawer_generate_barcode"),
+                    Triple(KasirPage.QR_CODE, Icons.Default.QrCode2, "kasir_drawer_qr_code"),
+                    Triple(KasirPage.SCANNER, Icons.Default.QrCodeScanner, "kasir_drawer_scanner"),
                     Triple(KasirPage.PUSAT_COIN, Icons.Default.MonetizationOn, "kasir_drawer_pusat_coin"),
                     Triple(KasirPage.SETUP_CLOUD, Icons.Default.CloudUpload, "kasir_drawer_setup_cloud")
                 )
@@ -366,11 +377,11 @@ fun KasirMainScreen(
                         HorizontalDivider(color = SlateBorder.copy(alpha = 0.7f))
                         NavigationBar(containerColor = PureWhite, tonalElevation = 0.dp) {
                             val items = listOf(
+                                Triple(KasirPage.DASHBOARD, Icons.Default.Dashboard, "kasir_tab_dashboard"),
                                 Triple(KasirPage.POS, Icons.Default.PointOfSale, "kasir_tab_pos"),
                                 Triple(KasirPage.PRODUK, Icons.Default.Inventory2, "kasir_tab_produk"),
                                 Triple(KasirPage.PESANAN, Icons.Default.ReceiptLong, "kasir_tab_pesanan"),
-                                Triple(KasirPage.RIWAYAT, Icons.Default.History, "kasir_tab_riwayat"),
-                                Triple(KasirPage.KAS, Icons.Default.AccountBalanceWallet, "kasir_tab_kas")
+                                Triple(KasirPage.RIWAYAT, Icons.Default.History, "kasir_tab_riwayat")
                             )
                             items.forEach { (tab, icon, tag) ->
                                 NavigationBarItem(
@@ -422,6 +433,26 @@ fun KasirMainScreen(
                         )
                     } else {
                         when (page) {
+                            KasirPage.DASHBOARD -> DashboardScreen(
+                                viewModel = viewModel,
+                                onOpenQuickMenu = { menu ->
+                                    when (menu) {
+                                        DashboardQuickMenu.POS -> selectedPage = KasirPage.POS
+                                        DashboardQuickMenu.PRODUK -> selectedPage = KasirPage.PRODUK
+                                        DashboardQuickMenu.GUDANG -> selectedPage = KasirPage.GUDANG
+                                        DashboardQuickMenu.DISKON -> selectedPage = KasirPage.DISKON
+                                        DashboardQuickMenu.AI_PRODUK -> selectedPage = KasirPage.AI_PRODUK
+                                        DashboardQuickMenu.PESANAN -> selectedPage = KasirPage.PESANAN
+                                        DashboardQuickMenu.RIWAYAT -> selectedPage = KasirPage.RIWAYAT
+                                        DashboardQuickMenu.PELANGGAN -> selectedPage = KasirPage.PELANGGAN
+                                        DashboardQuickMenu.GENERATE_BARCODE -> selectedPage = KasirPage.QR_CODE
+                                        DashboardQuickMenu.RETUR_PENJUALAN -> selectedPage = KasirPage.RETUR
+                                        DashboardQuickMenu.PUSAT_COIN -> selectedPage = KasirPage.PUSAT_COIN
+                                        else -> selectedPage = KasirPage.DASHBOARD
+                                    }
+                                },
+                                onOpenPusatCoin = { selectedPage = KasirPage.PUSAT_COIN }
+                            )
                             KasirPage.POS -> PosScreen(
                                 viewModel = viewModel,
                                 onNavigateToCheckout = { isCheckoutOpen = true }
@@ -441,13 +472,15 @@ fun KasirMainScreen(
                             KasirPage.GUDANG -> WarehouseScreen(viewModel = viewModel)
                             KasirPage.PELANGGAN -> CustomerManagementScreen(viewModel = viewModel)
                             KasirPage.RETUR -> SalesReturnScreen(viewModel = viewModel)
-                            KasirPage.GENERATE_BARCODE -> BarcodeGeneratorScreen(viewModel = viewModel)
+                            KasirPage.QR_CODE -> BarcodeGeneratorScreen(viewModel = viewModel)
+                            KasirPage.SCANNER -> ScannerConfigAndTesterView(viewModel = viewModel)
                             KasirPage.PUSAT_COIN -> PusatCoinScreen(viewModel = viewModel)
                             KasirPage.SETUP_CLOUD -> SetupDatabaseScreen(
                                 viewModel = viewModel,
-                                onNavigateToLogin = { selectedPage = KasirPage.POS },
-                                onNavigateToMain = { selectedPage = KasirPage.POS },
-                                onBackToModeSelect = { selectedPage = KasirPage.POS },
+                                onNavigateToLogin = { selectedPage = KasirPage.DASHBOARD },
+                                onNavigateToMain = { selectedPage = KasirPage.DASHBOARD },
+                                onBackToModeSelect = { selectedPage = KasirPage.DASHBOARD },
+                                onChooseRole = onOpenRoleSelect,
                                 isEmbedded = true
                             )
                         }
@@ -456,6 +489,18 @@ fun KasirMainScreen(
             }
         }
     }
+
+    TopLowCoinNotificationOverlay(
+        visible = showTopLowCoinBanner,
+        coinState = coinState,
+        onOpenPusatCoin = {
+            viewModel.dismissTopLowCoinBanner()
+            isCheckoutOpen = false
+            selectedPage = KasirPage.PUSAT_COIN
+        },
+        onDismiss = { viewModel.dismissTopLowCoinBanner() }
+    )
+    } // end root Box
 
     topupSuccessNotice?.let { notice ->
         CoinTopupSuccessDialog(
@@ -471,7 +516,7 @@ fun KasirMainScreen(
         )
     }
 
-    if (!profileSetupCompleted && currentUser != null) {
+    if (!profileSetupCompleted && currentUser?.isOwner == true) {
         ProfileCompletionPopupDialog(
             initialOwnerName = savedOwnerProfile.first.ifBlank { currentUser?.nama.orEmpty() },
             initialStoreSettings = storeSettings,

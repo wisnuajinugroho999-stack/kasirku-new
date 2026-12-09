@@ -89,7 +89,8 @@ enum class TambahanSubPage(val title: String) {
     LOYALTY_VOUCHER("Poin, Voucher & Member"),
     LAYANAN("Layanan"),
     LOG_AKTIVITAS("Log Aktivitas Karyawan"),
-    QR_SCANNER("QR Code & Scanner")
+    QR_CODE("QR Code"),
+    SCANNER("Scanner")
 }
 
 private data class TambahanMenuOption(
@@ -149,10 +150,16 @@ fun TambahanHubScreen(
                     icon = Icons.Default.Assignment
                 ),
                 TambahanMenuOption(
-                    subPage = TambahanSubPage.QR_SCANNER,
-                    title = "QR Code & Scanner",
-                    subtitle = "Generate label barcode/QR serta konfigurasi & tes scanner kamera/USB/BT.",
+                    subPage = TambahanSubPage.QR_CODE,
+                    title = "QR Code",
+                    subtitle = "Generate dan cetak label Barcode / QR Code produk.",
                     icon = Icons.Default.QrCode2
+                ),
+                TambahanMenuOption(
+                    subPage = TambahanSubPage.SCANNER,
+                    title = "Scanner",
+                    subtitle = "Konfigurasi & tes scanner kamera, USB OTG, dan Bluetooth HID.",
+                    icon = Icons.Default.QrCodeScanner
                 )
             )
         }
@@ -277,7 +284,8 @@ fun TambahanHubScreen(
                     TambahanSubPage.LOYALTY_VOUCHER -> LoyaltyManagementScreen(viewModel = viewModel)
                     TambahanSubPage.LAYANAN -> LayananScreen(viewModel = viewModel)
                     TambahanSubPage.LOG_AKTIVITAS -> EmployeeActivityLogScreen(viewModel = viewModel)
-                    TambahanSubPage.QR_SCANNER -> QrAndScannerHubContent(viewModel = viewModel)
+                    TambahanSubPage.QR_CODE -> BarcodeGeneratorScreen(viewModel = viewModel)
+                    TambahanSubPage.SCANNER -> ScannerConfigAndTesterView(viewModel = viewModel)
                 }
             }
         }
@@ -285,40 +293,7 @@ fun TambahanHubScreen(
 }
 
 @Composable
-private fun QrAndScannerHubContent(viewModel: KasirViewModel) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Generate Barcode/QR, 1 = Scanner Lengkap
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = PureWhite,
-            contentColor = PrimaryBlue
-        ) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text("Generate Barcode / QR") },
-                modifier = Modifier.testTag("qr_tab_generate")
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("Pengaturan & Tes Scanner") },
-                modifier = Modifier.testTag("qr_tab_scanner")
-            )
-        }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (selectedTab == 0) {
-                BarcodeGeneratorScreen(viewModel = viewModel)
-            } else {
-                ScannerConfigAndTesterView(viewModel = viewModel)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScannerConfigAndTesterView(viewModel: KasirViewModel) {
+internal fun ScannerConfigAndTesterView(viewModel: KasirViewModel) {
     val context = LocalContext.current
     val savedSettings by viewModel.scannerSettings.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
