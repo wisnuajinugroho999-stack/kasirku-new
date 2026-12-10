@@ -475,9 +475,54 @@ class KasirRepository(
                     throw IllegalStateException("Supabase Anon Key belum dikonfigurasi.")
                 }
 
-                SupabaseSyncBridge.syncAllTables(dao, sessionPrefs, url, key, forceFullReconcile)
+                val res = SupabaseSyncBridge.syncAllTables(dao, sessionPrefs, url, key, forceFullReconcile)
+                runCatching {
+                    pruneOldSyncedTransactions()
+                    cleanupOrphanLocalImages()
+                }
+                res
             }
         }
+    }
+
+    suspend fun pruneOldSyncedTransactions(
+        retentionDays: Int? = null,
+        todayDate: String = Formatters.todayDate()
+    ): Int = withContext(Dispatchers.IO) {
+        val days = (retentionDays ?: sessionPrefs.getTransactionRetentionDays()).coerceIn(90, 180)
+        val cal = java.util.Calendar.getInstance()
+        runCatching {
+            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            cal.time = sdf.parse(todayDate) ?: java.util.Date()
+            cal.add(java.util.Calendar.DAY_OF_YEAR, -days)
+            val cutoff = sdf.format(cal.time)
+            dao.pruneOldSyncedTransactions(cutoff)
+        }.getOrDefault(0)
+    }
+
+    suspend fun cleanupOrphanLocalImages(minAgeMs: Long = 5L * 60L * 1000L): Int = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "local_images")
+        if (!dir.exists() || !dir.isDirectory) return@withContext 0
+        val referenced = HashSet<String>()
+        fun collectRef(uriOrPath: String?) {
+            val clean = uriOrPath?.trim().orEmpty()
+            if (clean.isBlank()) return
+            val name = clean.substringAfterLast('/').substringBefore('?')
+            if (name.isNotBlank()) referenced.add(name)
+        }
+        dao.getProductsOnce().forEach { collectRef(it.fotoUrl) }
+        dao.getUsersOnce().forEach { collectRef(it.fotoUrl) }
+        collectRef(dao.getStoreSettingsOnce()?.logoUrl)
+        collectRef(sessionPrefs.getSavedOwnerProfileBackup().second)
+
+        val cutoffMs = System.currentTimeMillis() - minAgeMs.coerceAtLeast(0L)
+        var deleted = 0
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name !in referenced && file.lastModified() < cutoffMs) {
+                if (file.delete()) deleted++
+            }
+        }
+        deleted
     }
 
     // --- Image Upload to Supabase Storage ("kasir-images") with local offline fallback ---
@@ -1772,10 +1817,9 @@ class KasirRepository(
                         email = "kasir@kasirku.app",
                         fotoUrl = "",
                         noTelepon = "",
-                        updatedAtMs = System.currentTimeMillis(),
                         pendingSync = false
                     )
-                    dao.upsertUsers(listOf(localKasir))
+                    dao.insertUsers(listOf(localKasir))
                     kasirUser = localKasir
                 }
                 sessionPrefs.setLoggedInUserId(kasirUser.id, kasirUser.role)

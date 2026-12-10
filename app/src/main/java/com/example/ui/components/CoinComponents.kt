@@ -521,9 +521,11 @@ fun CoinTopupSuccessDialog(
 }
 
 fun buildGoogleSitesEmbedHtml(webAppUrl: String): String {
-    val cleanUrl = webAppUrl.trim()
-        .ifBlank { "https://ais-pre-6cq4lv4lfaeyrjoabj3oke-94195315362.asia-northeast1.run.app" }
-        .let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
+    val trimmed = webAppUrl.trim()
+    val cleanUrl = trimmed
+        .takeIf { com.example.data.local.SessionPreferences.isValidPublicWebUrl(it) }
+        ?: com.example.data.local.SessionPreferences.DEFAULT_WEB_APP_URL
+            .let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
     return """
         <div style="width:100%;max-width:100%;height:88vh;min-height:680px;border-radius:14px;overflow:hidden;border:1px solid #E2E8F0;background:#F8FAFC;">
           <iframe

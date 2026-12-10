@@ -153,7 +153,16 @@ object ResilientCloudSyncLayer {
                     remaining.addAll(events.subList(idx, events.size))
                     break
                 } else {
-                    // Business error (e.g. client blocked / expired): drop or keep? Avoid infinite retry loops.
+                    sessionPrefs.appendOfflineCoinFailure(
+                        com.example.domain.model.OfflineCoinFailureRecord(
+                            id = "FAIL-${ev.refCode}-${System.currentTimeMillis()}",
+                            refCode = ev.refCode,
+                            actionType = ev.actionType,
+                            phone08 = ev.phone08,
+                            errorMessage = coinErr.message.ifBlank { "Event koin offline ditolak oleh server." },
+                            failedAtMs = System.currentTimeMillis()
+                        )
+                    )
                     continue
                 }
             }

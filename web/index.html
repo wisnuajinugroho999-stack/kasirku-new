@@ -413,28 +413,102 @@
       background: #f8fbff;
       transform: translateY(-1px);
     }
-    .top-low-coin-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 75;
-      background: rgba(15, 23, 42, 0.22);
-      display: flex;
-      align-items: flex-start;
+    .topbar-bell-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
       justify-content: center;
-      padding: 14px;
-    }
-    .top-low-coin-card {
-      width: min(94vw, 520px);
-      background: linear-gradient(135deg, #ffffff 0%, #fff5f5 100%);
-      border: 1.5px solid #fca5a5;
-      border-top: 4px solid var(--danger);
-      border-radius: 16px;
-      padding: 14px 16px;
-      box-shadow: 0 18px 42px rgba(220, 38, 38, 0.18);
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--text);
       cursor: pointer;
+      position: relative;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+    }
+    .topbar-bell-btn:hover { border-color: var(--primary); background: var(--primary-soft); }
+    .topbar-bell-btn.has-error { border-color: #fca5a5; background: #fee2e2; color: var(--danger); }
+    .topbar-bell-badge {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1.5px solid #fff;
+    }
+    .topbar-bell-badge.error { background: var(--danger); }
+    .hdr-notif-strip {
       display: flex;
-      align-items: flex-start;
-      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 20px;
+      font-size: 12px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .hdr-notif-strip.info { background: #eff6ff; color: #1e40af; border-bottom-color: #bfdbfe; }
+    .hdr-notif-strip.success { background: #f0fdf4; color: #166534; border-bottom-color: #bbf7d0; }
+    .hdr-notif-strip.warn { background: #fffbeb; color: #92400e; border-bottom-color: #fde68a; }
+    .hdr-notif-strip.error { background: #fef2f2; color: #991b1b; border-bottom-color: #fecaca; }
+    .promo-banner-bar {
+      position: relative;
+      width: 100%;
+      height: 74px;
+      background: #ffffff;
+      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .promo-marquee-track {
+      display: inline-flex;
+      align-items: center;
+      height: 74px;
+      white-space: nowrap;
+      will-change: transform;
+      animation: promoMarqueeScroll 22s linear infinite;
+    }
+    .promo-banner-bar:hover .promo-marquee-track,
+    .promo-banner-bar:active .promo-marquee-track {
+      animation-play-state: paused;
+    }
+    @keyframes promoMarqueeScroll {
+      0% { transform: translateX(100vw); }
+      100% { transform: translateX(-100%); }
+    }
+    .promo-banner-close {
+      position: absolute;
+      top: 6px;
+      right: 8px;
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(15, 23, 42, 0.65);
+      color: #ffffff;
+      font-size: 16px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 3;
+    }
+    .coin-pkg-card.promo-highlight {
+      border: 2px solid var(--primary);
+      box-shadow: 0 0 0 4px rgba(29, 78, 216, 0.16);
+      background: linear-gradient(180deg, #eff6ff 0%, #ffffff 45%);
     }
     .keepalive-details, .helpcenter-details {
       border: 1px solid var(--border);
@@ -655,6 +729,12 @@
               <span id="hdr-pending-badge" class="badge badge-warn hidden">0 antre</span>
             </div>
           </button>
+          <button id="topbar-notif-btn" type="button" class="topbar-bell-btn" onclick="openNotificationCenterModal()" title="Pusat Notifikasi" aria-label="Pusat Notifikasi">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+            </svg>
+            <span id="hdr-notif-badge" class="topbar-bell-badge hidden">0</span>
+          </button>
           <button id="topbar-cloud-indicator" type="button" class="topbar-cloud-btn" onclick="onTopbarCloudClick()" title="Status Cloud" aria-label="Status Cloud">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
@@ -664,9 +744,10 @@
           <button id="topbar-logout-btn" class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="logout()">Keluar</button>
         </div>
       </header>
+      <div id="header-active-notif-strip"></div>
+      <div id="client-promo-banner" class="promo-banner-bar hidden"></div>
 
       <main class="content">
-        <div id="app-toast"></div>
 
         <!-- TAB: DASHBOARD -->
         <section id="tab-dashboard">
@@ -807,6 +888,24 @@
                   <button type="button" class="chip" onclick="addQuickCash(20000)">+20.000</button>
                   <button type="button" class="chip" onclick="addQuickCash(50000)">+50.000</button>
                   <button type="button" class="chip" onclick="addQuickCash(100000)">+100.000</button>
+                </div>
+              </div>
+              <div class="field hidden" id="pos-dp-box">
+                <label>Nominal Uang Muka / DP (Rp, Opsional)</label>
+                <div style="display:flex; gap:8px; margin-bottom:6px;">
+                  <input id="pos-dp-input" class="input" type="number" min="0" value="" placeholder="0 (Tanpa DP)" oninput="renderCartSummary()" />
+                  <button type="button" class="btn btn-outline" onclick="setPosDpZero()">0 DP</button>
+                </div>
+                <div class="chips" style="margin-bottom:8px;">
+                  <button type="button" class="chip" onclick="addQuickDp(5000)">+5.000</button>
+                  <button type="button" class="chip" onclick="addQuickDp(10000)">+10.000</button>
+                  <button type="button" class="chip" onclick="addQuickDp(20000)">+20.000</button>
+                  <button type="button" class="chip" onclick="addQuickDp(50000)">+50.000</button>
+                  <button type="button" class="chip" onclick="addQuickDp(100000)">+100.000</button>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:#eff6ff; border:1px solid #bfdbfe; font-size:13px;">
+                  <span>Sisa Tagihan Setelah DP</span>
+                  <strong id="pos-dp-remaining" style="color:var(--primary);">Rp 0</strong>
                 </div>
               </div>
 
@@ -1001,6 +1100,7 @@
           </div>
 
           <div id="coin-pending-outbox-alert"></div>
+          <div id="coin-offline-failures-card"></div>
 
           <div class="card" style="margin-bottom:16px; border-top:4px solid var(--primary);">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -1257,6 +1357,27 @@
           </div>
 
           <div class="card" style="margin-bottom:16px;">
+            <h3 style="font-size:16px; font-weight:800; color:var(--primary); margin-bottom:4px;">Konfigurasi Gemini AI (Gambar Produk) &amp; Retensi Riwayat</h3>
+            <p style="font-size:12px; color:var(--muted); margin-bottom:12px;">Masukkan Gemini API Key pribadi jika menggunakan Web standalone tanpa variabel environment <code>VITE_GEMINI_API_KEY</code>.</p>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+              <div class="field">
+                <label>Gemini API Key (Opsional untuk Web)</label>
+                <input id="set-gemini-api-key" class="input" type="password" placeholder="Tempel API key Gemini Anda..." />
+              </div>
+              <div class="field">
+                <label>Retensi Riwayat Lokal (90–180 Hari)</label>
+                <select id="set-retention-days" class="select" onchange="saveRetentionDaysSetting(this.value)">
+                  <option value="90">90 Hari</option>
+                  <option value="120">120 Hari</option>
+                  <option value="150">150 Hari</option>
+                  <option value="180">180 Hari</option>
+                </select>
+              </div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="saveGeminiWebKeySetting()">Simpan Konfigurasi AI &amp; Retensi</button>
+          </div>
+
+          <div class="card" style="margin-bottom:16px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
               <div>
                 <h3 style="font-size:17px; font-weight:800;">Manajemen Karyawan</h3>
@@ -1364,38 +1485,6 @@
   <!-- MODAL -->
   <div id="modal-backdrop" class="modal-backdrop hidden" onclick="if(event.target===this) closeModal()">
     <div id="modal-content" class="modal-box"></div>
-  </div>
-
-  <!-- TOP FLOATING LOW COIN NOTIFICATION (Click outside or X to dismiss; tap card -> Pusat Coin) -->
-  <div id="top-low-coin-backdrop" class="top-low-coin-backdrop hidden" onclick="if(event.target===this) dismissTopLowCoinAlert()">
-    <div id="top-low-coin-alert" class="top-low-coin-card" onclick="dismissTopLowCoinAlert(); switchTab('coin');">
-      <span class="coin-c-emblem lg">C</span>
-      <div style="flex:1; min-width:0;">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-          <strong style="font-size:14px; color:var(--danger);">Saldo Koin Free Menipis!</strong>
-          <button id="btn-close-top-low-coin" type="button" aria-label="Tutup notifikasi koin" onclick="event.stopPropagation(); dismissTopLowCoinAlert();" style="background:none; border:none; cursor:pointer; color:var(--muted); font-size:18px; line-height:1; padding:0 4px;">&times;</button>
-        </div>
-        <p id="top-low-coin-msg" style="font-size:12px; color:var(--text); margin-top:4px;">Segera isi koin atau beli paket Unlimited di Pusat Coin agar transaksi tidak terganggu.</p>
-        <div style="font-size:11px; font-weight:700; color:var(--primary); margin-top:6px;">Ketuk notifikasi ini untuk buka Pusat Coin &rarr;</div>
-      </div>
-    </div>
-  </div>
-
-  <!-- FLOATING ORDER APPROVED NOTIFICATION -->
-  <div id="order-approved-toast" class="hidden" style="position:fixed; bottom:20px; right:20px; z-index:60; width:min(92vw, 380px); border-radius:16px; border:1px solid #a7f3d0; background:#ffffff; padding:16px; box-shadow:0 20px 40px rgba(15, 23, 42, 0.14);">
-    <div style="display:flex; align-items:flex-start; gap:12px;">
-      <div style="width:40px; height:40px; border-radius:12px; background:#059669; color:#ffffff; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
-      </div>
-      <div style="min-width:0; flex:1;">
-        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px;">
-          <h4 style="font-size:14px; font-weight:800; color:#0f172a; margin:0;">Pembelian Berhasil</h4>
-          <button type="button" onclick="dismissOrderApprovedToast()" aria-label="Tutup notifikasi" style="background:none; border:none; cursor:pointer; color:#94a3b8; font-size:16px; line-height:1; padding:2px;">&times;</button>
-        </div>
-        <p id="order-toast-detail" style="margin-top:4px; font-size:12px; font-weight:700; color:#047857;">Saldo coin Anda telah diperbarui otomatis</p>
-        <p id="order-toast-meta" style="margin-top:4px; font-size:11px; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; color:#64748b;"></p>
-      </div>
-    </div>
   </div>
 
   <script>
@@ -1662,6 +1751,22 @@ ON CONFLICT (username) DO NOTHING;
 INSERT INTO public.store_settings (id, nama_warung, alamat, no_telepon, catatan_struk, updated_at_ms)
 VALUES ('STORE-1', 'Kasir KU', '', '', 'Terima kasih telah berbelanja!', 1)
 ON CONFLICT (id) DO NOTHING;
+CREATE OR REPLACE FUNCTION public.adjust_product_stock(
+  p_product_id TEXT,
+  p_delta_qty INTEGER
+) RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+  v_curr INTEGER;
+  v_next INTEGER;
+BEGIN
+  SELECT stok INTO v_curr FROM public.products WHERE id = p_product_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF v_curr < 0 THEN RETURN v_curr; END IF;
+  v_next := GREATEST(0, v_curr + COALESCE(p_delta_qty, 0));
+  UPDATE public.products SET stok = v_next, updated_at_ms = (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT WHERE id = p_product_id;
+  RETURN v_next;
+END;
+$$;
 `;
 
     class CoinServerConnector {
@@ -1724,7 +1829,8 @@ ON CONFLICT (id) DO NOTHING;
         return this.rpc("rpc_client_get_status", { p_no_wa: phone, p_app_signature: this.config.clientAccessKey });
       }
       async getPackages() {
-        const res = await fetch(`${this.config.supabaseUrl}/rest/v1/coin_packages?select=*&is_active=eq.true&order=sort_order.asc`, {
+        const cols = "id,name,package_type,coin_amount,duration_months,price_idr,service_fee_percent,tax_percent,discount_percent,promo_active,promo_poster_url,promo_interval_minutes,description,qr_code_url,is_active,sort_order";
+        const res = await fetch(`${this.config.supabaseUrl}/rest/v1/coin_packages?select=${cols}&is_active=eq.true&order=sort_order.asc`, {
           headers: {
             apikey: this.config.supabaseAnonKey,
             Authorization: `Bearer ${this.config.supabaseAnonKey}`
@@ -1870,61 +1976,113 @@ ON CONFLICT (id) DO NOTHING;
           } catch (_) {}
         };
 
-        // Lightweight Supabase Realtime Broadcast (`mahika-client-sync`) listener
-        try {
-          const wsBase = this.config.supabaseUrl.replace(/^http/i, "ws");
-          const wsUrl = `${wsBase}/realtime/v1/websocket?apikey=${encodeURIComponent(this.config.supabaseAnonKey)}&vsn=1.0.0`;
-          ws = new WebSocket(wsUrl);
-          let refCounter = 1;
-          ws.onopen = () => {
-            if (disposed || !ws) return;
-            ws.send(JSON.stringify({
-              topic: "realtime:mahika-client-sync",
-              event: "phx_join",
-              payload: { config: { broadcast: { ack: false, self: false } } },
-              ref: String(refCounter++)
-            }));
-            heartbeatTimer = setInterval(() => {
-              if (!disposed && ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(refCounter++) }));
-              }
-            }, 25000);
-          };
-          ws.onmessage = (evt) => {
-            if (disposed) return;
-            try {
-              const msg = JSON.parse(evt.data);
-              if (msg?.event !== "broadcast" || msg?.payload?.event !== "sync") return;
-              const payload = msg.payload?.payload;
-              if (!payload) return;
-              if (payload.event === "CONFIG_UPDATED") {
-                callbacks.onConfigUpdate?.();
-                void syncNow();
-                return;
-              }
-              if (payload.no_wa && payload.no_wa !== phone) return;
-              if (payload.event === "ORDER_APPROVED" && payload.order_code && !seenCodes.has(payload.order_code)) {
-                seenCodes.add(payload.order_code);
-                pendingCodes.delete(payload.order_code);
-                saveSeen();
-                callbacks.onOrderApproved?.({
-                  order_code: payload.order_code,
-                  no_wa: phone,
-                  package_name: payload.package_name,
-                  package_type: payload.package_type,
-                  coin_amount: payload.coin_amount,
-                  duration_months: payload.duration_months,
-                  total_coins: payload.total_coins
-                });
-              }
-              void syncNow();
-            } catch (_) {}
-          };
-        } catch (_) {}
+        // Lightweight Supabase Realtime Broadcast (`mahika-client-sync`) + Postgres Changes (`coin_packages`)
+        let configDebounceTimer = null;
+        const scheduleConfigUpdate = () => {
+          if (configDebounceTimer) clearTimeout(configDebounceTimer);
+          configDebounceTimer = setTimeout(() => {
+            configDebounceTimer = null;
+            if (!disposed) callbacks.onConfigUpdate?.();
+          }, 2500);
+        };
 
-        const onFocus = () => void syncNow();
+        const openWs = () => {
+          if (disposed || ws) return;
+          try {
+            const wsBase = this.config.supabaseUrl.replace(/^http/i, "ws");
+            const wsUrl = `${wsBase}/realtime/v1/websocket?apikey=${encodeURIComponent(this.config.supabaseAnonKey)}&vsn=1.0.0`;
+            const sock = new WebSocket(wsUrl);
+            ws = sock;
+            let refCounter = 1;
+            sock.onopen = () => {
+              if (disposed || ws !== sock) return;
+              sock.send(JSON.stringify({
+                topic: "realtime:public:coin_packages",
+                event: "phx_join",
+                payload: {
+                  config: {
+                    postgres_changes: [{ event: "*", schema: "public", table: "coin_packages" }]
+                  }
+                },
+                ref: String(refCounter++)
+              }));
+              sock.send(JSON.stringify({
+                topic: "realtime:mahika-client-sync",
+                event: "phx_join",
+                payload: { config: { broadcast: { ack: false, self: false } } },
+                ref: String(refCounter++)
+              }));
+              if (heartbeatTimer) clearInterval(heartbeatTimer);
+              heartbeatTimer = setInterval(() => {
+                if (!disposed && ws === sock && sock.readyState === WebSocket.OPEN) {
+                  sock.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(refCounter++) }));
+                }
+              }, 25000);
+            };
+            sock.onmessage = (evt) => {
+              if (disposed) return;
+              try {
+                const msg = JSON.parse(evt.data);
+                if (msg?.topic === "realtime:public:coin_packages" && msg?.event === "postgres_changes") {
+                  scheduleConfigUpdate();
+                  return;
+                }
+                if (msg?.event !== "broadcast") return;
+                const bcastEvent = msg?.payload?.event || "";
+                const payload = msg.payload?.payload || msg.payload;
+                if (!payload) return;
+                const action = String(payload.event || payload.type || payload.action || "").toUpperCase();
+                if (action === "CONFIG_UPDATED") {
+                  scheduleConfigUpdate();
+                  void syncNow();
+                  return;
+                }
+                if (payload.no_wa && payload.no_wa !== phone) return;
+                if ((bcastEvent === "sync" || action === "ORDER_APPROVED") && payload.order_code && !seenCodes.has(payload.order_code)) {
+                  seenCodes.add(payload.order_code);
+                  pendingCodes.delete(payload.order_code);
+                  saveSeen();
+                  callbacks.onOrderApproved?.({
+                    order_code: payload.order_code,
+                    no_wa: phone,
+                    package_name: payload.package_name,
+                    package_type: payload.package_type,
+                    coin_amount: payload.coin_amount,
+                    duration_months: payload.duration_months,
+                    total_coins: payload.total_coins
+                  });
+                }
+                if (bcastEvent === "sync") {
+                  scheduleConfigUpdate();
+                  void syncNow();
+                }
+              } catch (_) {}
+            };
+            sock.onclose = () => {
+              if (ws === sock) ws = null;
+              if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+            };
+            sock.onerror = () => {
+              if (ws === sock) ws = null;
+            };
+          } catch (_) {}
+        };
+        openWs();
+
+        const onFocus = () => {
+          if (document.visibilityState === "visible") {
+            openWs();
+            void syncNow();
+          }
+        };
         const onVisibilityChange = () => {
-          if (document.visibilityState === "visible") void syncNow();
+          if (document.visibilityState === "visible") {
+            openWs();
+            void syncNow();
+          } else {
+            if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+            if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+          }
         };
         window.addEventListener("focus", onFocus);
         document.addEventListener("visibilitychange", onVisibilityChange);
@@ -1934,6 +2092,7 @@ ON CONFLICT (id) DO NOTHING;
           disposed = true;
           if (timer) { clearInterval(timer); timer = null; }
           if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+          if (configDebounceTimer) { clearTimeout(configDebounceTimer); configDebounceTimer = null; }
           window.removeEventListener("focus", onFocus);
           document.removeEventListener("visibilitychange", onVisibilityChange);
           if (ws) {
@@ -1964,7 +2123,10 @@ ON CONFLICT (id) DO NOTHING;
       STORE_BACKUP: "kasirku_web_store_backup",
       OUTBOX: "kasirku_web_outbox_v1",
       LOCAL_SNAPSHOT: "kasirku_web_local_snapshot_v1",
-      WEB_EMBED_URL: "kasirku_web_embed_url"
+      WEB_EMBED_URL: "kasirku_web_embed_url",
+      OFFLINE_COIN_FAILURES: "kasirku_offline_coin_failures_v1",
+      GEMINI_API_KEY: "kasirku_web_gemini_api_key",
+      RETENTION_DAYS: "kasirku_web_retention_days"
     };
 
     // Resilient IndexedDB + LocalStorage Outbox Engine
@@ -2060,7 +2222,16 @@ ON CONFLICT (id) DO NOTHING;
             if (CoinServerConnector.isTransientOutage(err)) {
               remaining.push(item);
             } else {
-              // Non-transient rejection (e.g., duplicate PK) -> treat as resolved
+              if (item.kind === "COIN_CONSUME") {
+                appendOfflineCoinFailure({
+                  id: `FAIL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  refCode: item.refCode || "",
+                  actionType: item.actionType || "TRANSAKSI",
+                  phone08: item.phone || "",
+                  errorMessage: err?.message || "Event koin offline ditolak server.",
+                  failedAtMs: Date.now()
+                });
+              }
               flushed++;
             }
           }
@@ -2168,6 +2339,34 @@ ON CONFLICT (id) DO NOTHING;
     const storedEmbedUrl = safeStorageGet(STORAGE_KEYS.WEB_EMBED_URL, "") || "";
     const initialWebEmbedUrl = (!isBrokenPreviewWebUrl(storedEmbedUrl) ? storedEmbedUrl : "") || DEFAULT_WEB_APP_URL;
 
+    function clampRetentionDays(raw) {
+      const n = Math.floor(Number(raw || 120));
+      if (!Number.isFinite(n)) return 120;
+      return Math.min(180, Math.max(90, n));
+    }
+    function loadOfflineCoinFailures() {
+      const arr = safeJsonParse(safeStorageGet(STORAGE_KEYS.OFFLINE_COIN_FAILURES, "[]"), []);
+      return Array.isArray(arr) ? arr : [];
+    }
+    function saveOfflineCoinFailures(list) {
+      state.offlineCoinFailures = (Array.isArray(list) ? list : []).slice(-40);
+      safeStorageSet(STORAGE_KEYS.OFFLINE_COIN_FAILURES, JSON.stringify(state.offlineCoinFailures));
+      renderHeaderNotifications();
+      renderCoinSection();
+    }
+    function appendOfflineCoinFailure(record) {
+      const curr = loadOfflineCoinFailures();
+      if (record.refCode && curr.some((x) => x.refCode === record.refCode)) return;
+      curr.push(record);
+      saveOfflineCoinFailures(curr);
+      pushHeaderNotification(
+        "Event Koin Offline Gagal",
+        `${record.actionType} (${record.refCode || "-"}): ${record.errorMessage}`,
+        "error",
+        "PUSAT_COIN"
+      );
+    }
+
     const state = {
       storageMode: safeStorageGet(STORAGE_KEYS.MODE, "INTERNAL") || "INTERNAL",
       selectedRole: safeStorageGet(STORAGE_KEYS.ROLE, "") || "",
@@ -2210,8 +2409,19 @@ ON CONFLICT (id) DO NOTHING;
       topLowCoinDismissed: false,
       scannerStream: null,
       orderApprovalUnsub: null,
-      orderToastTimer: null,
-      lastApprovedToastOrderCode: ""
+      lastApprovedToastOrderCode: "",
+      headerNotifications: [],
+      activeHeaderNotif: null,
+      headerStripTimer: null,
+      offlineCoinFailures: safeJsonParse(safeStorageGet(STORAGE_KEYS.OFFLINE_COIN_FAILURES, "[]"), []),
+      retentionDays: clampRetentionDays(safeStorageGet(STORAGE_KEYS.RETENTION_DAYS, "120")),
+      promoHighlightPackageId: "",
+      promoActiveScheduledPkg: null,
+      promoSchedulerTimer: null,
+      promoHideTimeout: null,
+      aiProductCooldownSec: 0,
+      aiCooldownTimer: null,
+      aiGeneratedOnce: false
     };
 
     const rupiah = (n) => "Rp " + Number(n || 0).toLocaleString("id-ID");
@@ -2222,7 +2432,111 @@ ON CONFLICT (id) DO NOTHING;
       return String(str ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
     }
 
+    function computeDynamicPackagePrice(pkg) {
+      const base = Math.max(0, Math.round(Number(pkg?.price_idr || 0)));
+      const isNego = String(pkg?.package_type || "").toUpperCase() === "NEGO" || base <= 0;
+      if (isNego) {
+        return { basePrice: 0, discountAmount: 0, serviceFeeAmount: 0, taxAmount: 0, finalPrice: 0, isNego: true, hasAdjustments: false };
+      }
+      const discPct = Math.min(100, Math.max(0, Number(pkg?.discount_percent || 0)));
+      const feePct = Math.min(100, Math.max(0, Number(pkg?.service_fee_percent || 0)));
+      const taxPct = Math.min(100, Math.max(0, Number(pkg?.tax_percent || 0)));
+      const discountAmount = Math.round(base * (discPct / 100));
+      const serviceFeeAmount = Math.round(base * (feePct / 100));
+      const taxAmount = Math.round(base * (taxPct / 100));
+      const finalPrice = Math.max(0, base - discountAmount + serviceFeeAmount + taxAmount);
+      return {
+        basePrice: base,
+        discountAmount,
+        serviceFeeAmount,
+        taxAmount,
+        finalPrice,
+        isNego: false,
+        hasAdjustments: discountAmount > 0 || serviceFeeAmount > 0 || taxAmount > 0
+      };
+    }
+
+    function isPromoBannerEligible(pkg) {
+      const active = pkg?.is_active !== false;
+      return active && Boolean(pkg?.promo_active) && Boolean(String(pkg?.promo_poster_url || "").trim());
+    }
+
+    function pushHeaderNotification(title, message, severity = "info", targetAction = "NONE") {
+      const notif = {
+        id: `NTF-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: title || (severity === "error" ? "Peringatan" : severity === "warn" ? "Perhatian" : severity === "success" ? "Berhasil" : "Info"),
+        message: String(message || ""),
+        severity,
+        targetAction,
+        createdAtMs: Date.now(),
+        isRead: false
+      };
+      state.headerNotifications = [notif, ...(state.headerNotifications || [])].slice(0, 40);
+      state.activeHeaderNotif = notif;
+      if (state.headerStripTimer) { clearTimeout(state.headerStripTimer); state.headerStripTimer = null; }
+      if (severity === "info" || severity === "success") {
+        state.headerStripTimer = setTimeout(() => {
+          if (state.activeHeaderNotif?.id === notif.id) {
+            state.activeHeaderNotif = null;
+            renderHeaderNotifications();
+          }
+        }, 7000);
+      }
+      renderHeaderNotifications();
+    }
+
+    function renderHeaderNotifications() {
+      const unread = (state.headerNotifications || []).filter((n) => !n.isRead).length + (state.offlineCoinFailures || []).length;
+      const hasErr = (state.offlineCoinFailures || []).length > 0 || (state.headerNotifications || []).some((n) => !n.isRead && (n.severity === "error" || n.severity === "warn"));
+      const bellBtn = document.getElementById("topbar-notif-btn");
+      const badgeEl = document.getElementById("hdr-notif-badge");
+      if (bellBtn) bellBtn.classList.toggle("has-error", hasErr);
+      if (badgeEl) {
+        badgeEl.classList.toggle("hidden", unread <= 0);
+        badgeEl.classList.toggle("error", hasErr);
+        badgeEl.textContent = unread > 99 ? "99+" : String(unread);
+      }
+      const stripEl = document.getElementById("header-active-notif-strip");
+      if (!stripEl) return;
+      const active = state.activeHeaderNotif;
+      if (!active) {
+        stripEl.innerHTML = "";
+        return;
+      }
+      const sevClass = active.severity === "error" ? "error" : active.severity === "warn" ? "warn" : active.severity === "success" ? "success" : "info";
+      const actionLabel = active.targetAction === "PUSAT_COIN" ? "Pusat Coin" : active.targetAction === "SETUP_CLOUD" ? "Setup Cloud" : "";
+      stripEl.innerHTML = `
+        <div class="hdr-notif-strip ${sevClass}" onclick="onHeaderStripClick()">
+          <div style="flex:1; min-width:0;">
+            <strong>${esc(active.title)}:</strong> <span>${esc(active.message)}</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+            ${actionLabel ? `<button type="button" class="btn btn-sm btn-outline" style="min-height:28px; padding:2px 10px; font-size:11px;" onclick="event.stopPropagation(); onHeaderStripClick();">${actionLabel}</button>` : ""}
+            <button type="button" aria-label="Tutup" onclick="event.stopPropagation(); dismissHeaderStrip();" style="background:none; border:none; font-size:18px; line-height:1; cursor:pointer; color:inherit;">&times;</button>
+          </div>
+        </div>`;
+    }
+
+    function dismissHeaderStrip() {
+      if (state.headerStripTimer) { clearTimeout(state.headerStripTimer); state.headerStripTimer = null; }
+      state.activeHeaderNotif = null;
+      renderHeaderNotifications();
+    }
+
+    function onHeaderStripClick() {
+      const target = state.activeHeaderNotif?.targetAction || "NONE";
+      dismissHeaderStrip();
+      if (target === "PUSAT_COIN") switchTab("coin");
+      else if (target === "SETUP_CLOUD") switchTab("setup-cloud");
+    }
+
     function showAlert(targetId, msg, type = "info") {
+      if (targetId === "app-toast") {
+        if (!msg) { dismissHeaderStrip(); return; }
+        const title = type === "error" ? "Terjadi Kesalahan" : type === "warn" ? "Perhatian" : type === "success" ? "Berhasil" : "Notifikasi";
+        pushHeaderNotification(title, msg, type, "NONE");
+        return;
+      }
       const el = document.getElementById(targetId);
       if (!el) return;
       if (!msg) { el.innerHTML = ""; return; }
@@ -2258,6 +2572,42 @@ ON CONFLICT (id) DO NOTHING;
       }
     }
 
+    async function sbFetchAll(basePath, options = {}, customUrl = null, customKey = null) {
+      const pageSize = 1000;
+      let offset = 0;
+      const all = [];
+      for (let page = 0; page < 20; page++) {
+        const rangeHeader = `${offset}-${offset + pageSize - 1}`;
+        try {
+          const chunk = await sbFetch(basePath, {
+            ...options,
+            headers: { ...(options.headers || {}), Range: rangeHeader }
+          }, customUrl, customKey);
+          if (!Array.isArray(chunk) || chunk.length === 0) break;
+          all.push(...chunk);
+          if (chunk.length < pageSize) break;
+          offset += pageSize;
+        } catch (err) {
+          if (err?.httpStatus === 416) break;
+          throw err;
+        }
+      }
+      return all;
+    }
+
+    function pruneOldSyncedTransactions(days = state.retentionDays) {
+      const retention = clampRetentionDays(days);
+      const cutoffMs = Date.now() - retention * 24 * 60 * 60 * 1000;
+      const before = (state.transactions || []).length;
+      state.transactions = (state.transactions || []).filter((t) => {
+        const st = String(t?.status || "");
+        if (st === "Pending" || st === "Hutang") return true;
+        const tsMs = Number(t?.updated_at_ms || 0) || (t?.tanggal ? Date.parse(`${t.tanggal}T00:00:00`) : Date.now());
+        return Number.isNaN(tsMs) || tsMs >= cutoffMs;
+      });
+      return before - state.transactions.length;
+    }
+
     async function persistLocalSnapshot() {
       await ResilientWebSyncEngine.saveSnapshot({
         settings: state.settings,
@@ -2272,7 +2622,7 @@ ON CONFLICT (id) DO NOTHING;
 
     async function activateInternalMode() {
       state.storageMode = "INTERNAL";
-      localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
+      safeStorageSet(STORAGE_KEYS.MODE, "INTERNAL");
       stopCloudAutoSync();
       const snap = await ResilientWebSyncEngine.loadSnapshot();
       if (snap) {
@@ -2291,7 +2641,7 @@ ON CONFLICT (id) DO NOTHING;
         role: "Owner",
         no_telepon: state.ownerBackup?.no_telepon || state.settings?.no_telepon || ""
       };
-      localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+      safeStorageSet(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
       routeViews();
     }
 
@@ -2370,7 +2720,7 @@ ON CONFLICT (id) DO NOTHING;
       const p08 = normalizePhone08Safe(state.settings?.no_telepon || state.user?.no_telepon || state.ownerBackup?.no_telepon || "");
       if (p08 && p08 !== state.coinPhone) {
         state.coinPhone = p08;
-        localStorage.setItem(STORAGE_KEYS.COIN_WA, p08);
+        safeStorageSet(STORAGE_KEYS.COIN_WA, p08);
       }
     }
 
@@ -2445,14 +2795,14 @@ ON CONFLICT (id) DO NOTHING;
         no_telepon: phone628,
         updated_at_ms: Date.now()
       };
-      localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
+      safeStorageSet(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
 
       state.ownerBackup = { nama: ownerName, username: state.user?.username || "owner", no_telepon: phone628 };
-      localStorage.setItem(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
+      safeStorageSet(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
 
       if (state.user) {
         state.user = { ...state.user, nama: ownerName, no_telepon: phone628 };
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+        safeStorageSet(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
       }
       const uIdx = state.users.findIndex((u) => u.id === ownerId || String(u.role || "").toLowerCase() === "owner");
       if (uIdx >= 0) {
@@ -2465,7 +2815,7 @@ ON CONFLICT (id) DO NOTHING;
       }
 
       state.coinPhone = phone08;
-      localStorage.setItem(STORAGE_KEYS.COIN_WA, phone08);
+      safeStorageSet(STORAGE_KEYS.COIN_WA, phone08);
       await persistLocalSnapshot();
 
       if (isCloudConnected()) {
@@ -2552,6 +2902,7 @@ ON CONFLICT (id) DO NOTHING;
     function resetAndChooseRole() {
       stopCloudAutoSync();
       stopLowCoinRepeatTicker();
+      stopPromoBannerScheduler();
       stopCameraScanner();
       state.selectedRole = "";
       state.dbChoicePending = true;
@@ -2722,6 +3073,8 @@ ON CONFLICT (id) DO NOTHING;
       syncOrderApprovalSubscription();
       if (isCloud) startCloudAutoSync();
       startLowCoinRepeatTicker();
+      startPromoBannerScheduler();
+      renderHeaderNotifications();
       if (state.activeTab !== "setup-cloud") {
         checkMandatoryProfileModal();
       }
@@ -2848,9 +3201,9 @@ ON CONFLICT (id) DO NOTHING;
         state.storageMode = "CLOUD";
         state.url = url;
         state.key = anonKey;
-        localStorage.setItem(STORAGE_KEYS.MODE, "CLOUD");
-        localStorage.setItem(STORAGE_KEYS.URL, url);
-        localStorage.setItem(STORAGE_KEYS.KEY, anonKey);
+        safeStorageSet(STORAGE_KEYS.MODE, "CLOUD");
+        safeStorageSet(STORAGE_KEYS.URL, url);
+        safeStorageSet(STORAGE_KEYS.KEY, anonKey);
         if (prevMode !== "CLOUD") {
           await pushLocalDataToCloudOnConnect();
         }
@@ -2864,7 +3217,7 @@ ON CONFLICT (id) DO NOTHING;
         state.storageMode = "INTERNAL";
         state.url = "";
         state.key = "";
-        localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
+        safeStorageSet(STORAGE_KEYS.MODE, "INTERNAL");
         statusEl.textContent = "";
         showAlert("setup-alert", `Setup 1-Klik gagal: ${err.message}`, "error");
       } finally {
@@ -2909,9 +3262,9 @@ ON CONFLICT (id) DO NOTHING;
         state.storageMode = "CLOUD";
         state.url = url;
         state.key = key;
-        localStorage.setItem(STORAGE_KEYS.MODE, "CLOUD");
-        localStorage.setItem(STORAGE_KEYS.URL, url);
-        localStorage.setItem(STORAGE_KEYS.KEY, key);
+        safeStorageSet(STORAGE_KEYS.MODE, "CLOUD");
+        safeStorageSet(STORAGE_KEYS.URL, url);
+        safeStorageSet(STORAGE_KEYS.KEY, key);
         if (prevMode !== "CLOUD") {
           await pushLocalDataToCloudOnConnect();
         }
@@ -2924,7 +3277,7 @@ ON CONFLICT (id) DO NOTHING;
         state.storageMode = "INTERNAL";
         state.url = "";
         state.key = "";
-        localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
+        safeStorageSet(STORAGE_KEYS.MODE, "INTERNAL");
         showAlert("setup-alert", `Gagal terhubung ke Supabase: ${err.message}`, "error");
       } finally {
         btn.disabled = false;
@@ -2942,22 +3295,22 @@ ON CONFLICT (id) DO NOTHING;
 
     function copyHelpCenterWhatsApp() {
       const rawAdmin = state.coinStatus?.payment_info?.admin_wa || "081234567890";
-      navigator.clipboard?.writeText(rawAdmin);
+      safeCopyText(rawAdmin);
       showAlert("setup-alert", `Nomor WhatsApp Server (${rawAdmin}) disalin.`, "success");
     }
 
     function copyCloudShareSnippet() {
       const snippet = `SUPABASE_URL=${state.url}\nSUPABASE_ANON_KEY=${state.key}`;
-      navigator.clipboard?.writeText(snippet);
+      safeCopyText(snippet);
       showAlert("app-toast", "URL & Anon Key Cloud disalin.", "success");
     }
 
     function disconnectDatabase() {
       stopCloudAutoSync();
-      localStorage.removeItem(STORAGE_KEYS.URL);
-      localStorage.removeItem(STORAGE_KEYS.KEY);
+      safeStorageRemove(STORAGE_KEYS.URL);
+      safeStorageRemove(STORAGE_KEYS.KEY);
       state.storageMode = "INTERNAL";
-      localStorage.setItem(STORAGE_KEYS.MODE, "INTERNAL");
+      safeStorageSet(STORAGE_KEYS.MODE, "INTERNAL");
       state.url = "";
       state.key = "";
       if (!state.user) {
@@ -2968,7 +3321,7 @@ ON CONFLICT (id) DO NOTHING;
           role: "Owner",
           no_telepon: state.ownerBackup?.no_telepon || state.settings?.no_telepon || ""
         };
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+        safeStorageSet(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
       }
       routeViews();
     }
@@ -2978,7 +3331,7 @@ ON CONFLICT (id) DO NOTHING;
         const rows = await sbFetch("store_settings?select=nama_warung,alamat,no_telepon&limit=1");
         if (Array.isArray(rows) && rows[0]) {
           state.settings = { ...state.settings, ...rows[0] };
-          localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
+          safeStorageSet(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
           document.getElementById("login-store-title").textContent = rows[0].nama_warung || "Kasir KU";
         }
       } catch (_) {}
@@ -3002,15 +3355,15 @@ ON CONFLICT (id) DO NOTHING;
         }
         state.user = users[0];
         state.topLowCoinDismissed = false;
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+        safeStorageSet(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
         if (String(state.user.role || "").toLowerCase() === "owner") {
           state.selectedRole = "OWNER";
-          localStorage.setItem(STORAGE_KEYS.ROLE, "OWNER");
+          safeStorageSet(STORAGE_KEYS.ROLE, "OWNER");
           state.ownerBackup = { nama: state.user.nama || state.user.username, username: state.user.username };
-          localStorage.setItem(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
+          safeStorageSet(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
         } else {
           state.selectedRole = "KARYAWAN";
-          localStorage.setItem(STORAGE_KEYS.ROLE, "KARYAWAN");
+          safeStorageSet(STORAGE_KEYS.ROLE, "KARYAWAN");
         }
         state.activeTab = "dashboard";
         routeViews();
@@ -3026,9 +3379,10 @@ ON CONFLICT (id) DO NOTHING;
 
     function logout() {
       state.cart = [];
+      stopPromoBannerScheduler();
       if (state.storageMode === "CLOUD" && state.url && state.key) {
         state.user = null;
-        localStorage.removeItem(STORAGE_KEYS.SESSION);
+        safeStorageRemove(STORAGE_KEYS.SESSION);
       }
       routeViews();
     }
@@ -3061,19 +3415,20 @@ ON CONFLICT (id) DO NOTHING;
         const [settingsRes, usersRes, prodsRes, custsRes, trxRes, customRes] = await Promise.all([
           sbFetch("store_settings?select=id,nama_warung,alamat,no_telepon,catatan_struk&limit=1"),
           sbFetch("users?select=id,nama,username,password,role,email,no_telepon&order=nama.asc").catch(() => []),
-          sbFetch("products?select=id,kode_barcode,nama_produk,kategori,harga_beli,harga_jual,stok,satuan,foto_url&order=nama_produk.asc"),
-          sbFetch("customers?select=id,nama,no_telepon,alamat,total_transaksi,total_belanja,total_hutang,loyalty_points&order=nama.asc"),
-          sbFetch("transactions?select=id_transaksi,tanggal,waktu,kasir,metode_pesanan,metode_bayar,total_harga,bayar,kembalian,status,detail_item_json,customer_id&order=tanggal.desc,waktu.desc&limit=250"),
+          sbFetchAll("products?select=id,kode_barcode,nama_produk,kategori,harga_beli,harga_jual,stok,satuan,foto_url&order=nama_produk.asc"),
+          sbFetchAll("customers?select=id,nama,no_telepon,alamat,total_transaksi,total_belanja,total_hutang,loyalty_points&order=nama.asc"),
+          sbFetchAll("transactions?select=id_transaksi,tanggal,waktu,kasir,metode_pesanan,metode_bayar,total_harga,bayar,kembalian,status,detail_item_json,customer_id,updated_at_ms&order=tanggal.desc,waktu.desc"),
           sbFetch("custom_items_history?select=id,nama_produk,satuan,harga_terakhir,usage_count,last_used_at_ms&order=last_used_at_ms.desc&limit=100").catch(() => [])
         ]);
         if (Array.isArray(settingsRes) && settingsRes[0]) {
           state.settings = settingsRes[0];
-          localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
+          safeStorageSet(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
         }
         if (Array.isArray(usersRes) && usersRes.length) state.users = usersRes;
         state.products = Array.isArray(prodsRes) ? prodsRes : [];
         state.customers = Array.isArray(custsRes) ? custsRes : [];
         state.transactions = Array.isArray(trxRes) ? trxRes : [];
+        pruneOldSyncedTransactions(state.retentionDays);
         if (Array.isArray(customRes) && customRes.length) state.customItemsHistory = customRes;
         syncCoinPhoneFromStoreProfile();
         await persistLocalSnapshot();
@@ -3173,7 +3528,7 @@ ON CONFLICT (id) DO NOTHING;
 
     function toggleDashboardSaldoPrivacy() {
       state.hideDashboardSaldo = !state.hideDashboardSaldo;
-      localStorage.setItem(STORAGE_KEYS.HIDE_DASH_SALDO, state.hideDashboardSaldo ? "1" : "0");
+      safeStorageSet(STORAGE_KEYS.HIDE_DASH_SALDO, state.hideDashboardSaldo ? "1" : "0");
       renderDashboard();
     }
 
@@ -3342,6 +3697,24 @@ ON CONFLICT (id) DO NOTHING;
       state.posOrderMode = mode === "Buat Pesanan" ? "Buat Pesanan" : "Bayar Langsung";
       document.getElementById("pos-order-mode-direct").className = `btn btn-sm ${state.posOrderMode === "Bayar Langsung" ? "btn-primary" : "btn-ghost"}`;
       document.getElementById("pos-order-mode-pending").className = `btn btn-sm ${state.posOrderMode === "Buat Pesanan" ? "btn-primary" : "btn-ghost"}`;
+      const isPending = state.posOrderMode === "Buat Pesanan";
+      document.getElementById("pos-cash-box")?.classList.toggle("hidden", isPending || state.payMethod !== "Tunai");
+      document.getElementById("pos-dp-box")?.classList.toggle("hidden", !isPending);
+      renderCartSummary();
+    }
+
+    function setPosDpZero() {
+      const el = document.getElementById("pos-dp-input");
+      if (el) el.value = "";
+      renderCartSummary();
+    }
+
+    function addQuickDp(amount) {
+      const inp = document.getElementById("pos-dp-input");
+      if (!inp) return;
+      const curr = Math.max(0, Number(inp.value || 0));
+      inp.value = String(curr + Number(amount || 0));
+      renderCartSummary();
     }
 
     function togglePosCustomerSection() {
@@ -3430,8 +3803,9 @@ ON CONFLICT (id) DO NOTHING;
       state.payMethod = method;
       document.getElementById("pay-method-cash").className = `btn ${method === "Tunai" ? "btn-primary" : "btn-ghost"}`;
       document.getElementById("pay-method-noncash").className = `btn ${method === "Non-Tunai" ? "btn-primary" : "btn-ghost"}`;
-      document.getElementById("pos-cash-box").classList.toggle("hidden", method !== "Tunai");
-      if (method === "Non-Tunai") setExactCash();
+      const isPending = state.posOrderMode === "Buat Pesanan";
+      document.getElementById("pos-cash-box").classList.toggle("hidden", isPending || method !== "Tunai");
+      if (method === "Non-Tunai" && !isPending) setExactCash();
       renderCartSummary();
     }
 
@@ -3470,9 +3844,20 @@ ON CONFLICT (id) DO NOTHING;
 
     function renderCartSummary() {
       const total = cartTotal();
+      const isPending = state.posOrderMode === "Buat Pesanan";
+      document.getElementById("pos-grand-total").textContent = rupiah(total);
+      if (isPending) {
+        const dpVal = Math.max(0, Number(document.getElementById("pos-dp-input")?.value || 0));
+        const rem = Math.max(0, total - dpVal);
+        const dpRemEl = document.getElementById("pos-dp-remaining");
+        if (dpRemEl) dpRemEl.textContent = rupiah(rem);
+        const chEl = document.getElementById("pos-change-amount");
+        chEl.textContent = dpVal > total ? rupiah(dpVal - total) : rupiah(0);
+        chEl.style.color = "var(--success)";
+        return;
+      }
       const paid = state.payMethod === "Non-Tunai" ? total : Number(document.getElementById("pos-paid-input").value || 0);
       const change = paid - total;
-      document.getElementById("pos-grand-total").textContent = rupiah(total);
       const chEl = document.getElementById("pos-change-amount");
       chEl.textContent = change < 0 ? `Kurang ${rupiah(Math.abs(change))}` : rupiah(change);
       chEl.style.color = change < 0 ? "var(--danger)" : "var(--success)";
@@ -3484,7 +3869,7 @@ ON CONFLICT (id) DO NOTHING;
       return Number(c.coin_cadangan || 0) <= 0;
     }
 
-    async function submitCheckout(orderMode = "Bayar Langsung") {
+    async function submitCheckout(orderMode = "Bayar Langsung", fullDpDecision = "") {
       if (state.coinBusy) return;
       if (isCadanganDepleted(state.coinStatus?.client)) {
         showAlert("app-toast", "Koin Cadangan habis (0). Pembelian terkunci sementara — silakan isi ulang koin atau beli paket Unlimited di Pusat Coin.", "error");
@@ -3502,10 +3887,25 @@ ON CONFLICT (id) DO NOTHING;
 
       const isBuatPesanan = orderMode === "Buat Pesanan";
       const total = cartTotal();
-      const rawPaid = Number(document.getElementById("pos-paid-input").value || 0);
+      const rawCashPaid = Number(document.getElementById("pos-paid-input")?.value || 0);
+      const rawDpPaid = Math.max(0, Number(document.getElementById("pos-dp-input")?.value || 0));
+
+      if (isBuatPesanan && rawDpPaid >= total && total > 0 && !fullDpDecision) {
+        openModal(`
+          <h3 style="margin-bottom:8px;">Langsung Lunasi Pesanan?</h3>
+          <p style="font-size:13px; color:var(--muted); margin-bottom:14px;">Nominal Uang Muka / DP (<strong>${rupiah(rawDpPaid)}</strong>) sudah sama atau melebihi total tagihan (<strong>${rupiah(total)}</strong>). Apakah pesanan ini ingin langsung dilunasi sekarang?</p>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal(); submitCheckout('Buat Pesanan', 'PENDING');">Simpan Pending</button>
+            <button type="button" class="btn btn-success" style="flex:1;" onclick="closeModal(); submitCheckout('Buat Pesanan', 'SETTLE');">Lunasi Sekarang</button>
+          </div>
+        `);
+        return;
+      }
+
+      const autoSettleFullDp = isBuatPesanan && fullDpDecision === "SETTLE";
       const paid = isBuatPesanan
-        ? Math.max(0, rawPaid)
-        : (state.payMethod === "Non-Tunai" ? total : rawPaid);
+        ? rawDpPaid
+        : (state.payMethod === "Non-Tunai" ? total : rawCashPaid);
       if (!isBuatPesanan && paid < total) {
         showAlert("app-toast", "Nominal bayar kurang dari total tagihan.", "error");
         return;
@@ -3530,8 +3930,10 @@ ON CONFLICT (id) DO NOTHING;
           satuan: c.satuan
         })),
         customer_name: cust ? cust.nama : "",
-        customer_phone: cust ? cust.no_telepon : ""
+        customer_phone: cust ? cust.no_telepon : "",
+        dp_amount: isBuatPesanan ? rawDpPaid : 0
       };
+      const finalStatus = isBuatPesanan ? (autoSettleFullDp ? "Selesai" : "Pending") : "Selesai";
       const trxRecord = {
         id_transaksi: trxId,
         tanggal: todayIso(),
@@ -3541,8 +3943,8 @@ ON CONFLICT (id) DO NOTHING;
         metode_bayar: isBuatPesanan ? (paid > 0 ? state.payMethod : "-") : state.payMethod,
         total_harga: total,
         bayar: paid,
-        kembalian: Math.max(0, paid - total),
-        status: isBuatPesanan ? (paid >= total ? "Selesai" : "Pending") : "Selesai",
+        kembalian: finalStatus === "Selesai" ? Math.max(0, paid - total) : 0,
+        status: finalStatus,
         detail_item_json: JSON.stringify(detailObj),
         customer_id: customerId,
         updated_at_ms: Date.now()
@@ -3552,7 +3954,6 @@ ON CONFLICT (id) DO NOTHING;
       let dbQueuedOffline = false;
 
       try {
-        // 1. Coin consumption
         if (state.coinPhone) {
           try {
             await coinClient.consumeTransaction(state.coinPhone, trxId);
@@ -3572,7 +3973,6 @@ ON CONFLICT (id) DO NOTHING;
           }
         }
 
-        // 2. Persist immediately to local snapshot
         state.transactions = [trxRecord, ...state.transactions];
         const stockUpdates = [];
         for (const item of state.cart) {
@@ -3580,12 +3980,11 @@ ON CONFLICT (id) DO NOTHING;
           if (prod && Number(prod.stok) >= 0) {
             prod.stok = Math.max(0, Number(prod.stok) - item.qty);
             prod.updated_at_ms = Date.now();
-            stockUpdates.push({ id: prod.id, stok: prod.stok, updated_at_ms: prod.updated_at_ms });
+            stockUpdates.push({ id: prod.id, qty: item.qty, stok: prod.stok, updated_at_ms: prod.updated_at_ms });
           }
         }
         await persistLocalSnapshot();
 
-        // 3. Push to Cloud Supabase or queue to outbox on outage
         if (isCloudConnected()) {
           try {
             await sbFetch("transactions", {
@@ -3594,10 +3993,17 @@ ON CONFLICT (id) DO NOTHING;
               body: JSON.stringify(trxRecord)
             });
             for (const su of stockUpdates) {
-              await sbFetch(`products?id=eq.${encodeURIComponent(su.id)}`, {
-                method: "PATCH",
-                body: JSON.stringify({ stok: su.stok, updated_at_ms: su.updated_at_ms })
-              });
+              try {
+                await sbFetch("rpc/adjust_product_stock", {
+                  method: "POST",
+                  body: JSON.stringify({ p_product_id: su.id, p_delta_qty: -Math.abs(su.qty) })
+                });
+              } catch (_) {
+                await sbFetch(`products?id=eq.${encodeURIComponent(su.id)}`, {
+                  method: "PATCH",
+                  body: JSON.stringify({ stok: su.stok, updated_at_ms: su.updated_at_ms })
+                });
+              }
             }
           } catch (dbErr) {
             if (CoinServerConnector.isTransientOutage(dbErr)) {
@@ -3612,10 +4018,10 @@ ON CONFLICT (id) DO NOTHING;
               for (const su of stockUpdates) {
                 ResilientWebSyncEngine.enqueue({
                   kind: "SB_POST",
-                  path: `products?id=eq.${encodeURIComponent(su.id)}`,
-                  method: "PATCH",
+                  path: "rpc/adjust_product_stock",
+                  method: "POST",
                   headers: {},
-                  body: { stok: su.stok, updated_at_ms: su.updated_at_ms },
+                  body: { p_product_id: su.id, p_delta_qty: -Math.abs(su.qty) },
                   dedupeKey: `SB:STK:${trxId}:${su.id}`
                 });
               }
@@ -3628,12 +4034,15 @@ ON CONFLICT (id) DO NOTHING;
 
         const savedTrx = { ...trxRecord, items: [...state.cart], queuedOffline: (coinQueuedOffline || dbQueuedOffline) && isCloudConnected() };
         state.cart = [];
-        document.getElementById("pos-paid-input").value = "0";
+        const paidInp = document.getElementById("pos-paid-input");
+        if (paidInp) paidInp.value = "0";
+        const dpInp = document.getElementById("pos-dp-input");
+        if (dpInp) dpInp.value = "";
         renderAll();
         if (dbQueuedOffline && isCloudConnected()) {
           showAlert("app-toast", "Koneksi Cloud sedang terganggu — transaksi tetap disimpan aman ke antrean offline dan akan otomatis sinkron saat pulih.", "warn");
         } else {
-          showAlert("app-toast", isBuatPesanan ? "Pesanan berhasil dibuat." : "Transaksi berhasil disimpan.", "success");
+          showAlert("app-toast", finalStatus === "Pending" ? "Pesanan berhasil dibuat." : "Transaksi berhasil disimpan.", "success");
           refreshCoinStatus(false);
         }
         openReceiptModal(savedTrx);
@@ -3654,6 +4063,7 @@ ON CONFLICT (id) DO NOTHING;
         </div>`).join("");
       const offlineBadge = trx.queuedOffline ? `<div class="alert alert-warn" style="margin-top:8px;">Tersimpan lokal (menunggu sinkron otomatis ke Cloud).</div>` : "";
       const isUnpaid = trx.status === "Pending" || trx.status === "Hutang";
+      const remainingDue = Math.max(0, Number(trx.total_harga || 0) - Number(trx.bayar || 0));
       const settleBtn = isUnpaid
         ? `<button class="btn btn-success" style="width:100%; margin-top:10px;" onclick="openSettleOrderModal('${esc(trx.id_transaksi)}')">Selesaikan Pembayaran</button>`
         : "";
@@ -3668,8 +4078,10 @@ ON CONFLICT (id) DO NOTHING;
         <div style="display:flex; flex-direction:column; gap:4px; margin-bottom:10px;">${itemsHtml}</div>
         <hr style="border:none; border-top:1px dashed var(--border); margin:8px 0;" />
         <div style="display:flex; justify-content:space-between;"><span>Total</span><strong>${rupiah(trx.total_harga)}</strong></div>
-        <div style="display:flex; justify-content:space-between; font-size:13px;"><span>Bayar (${esc(trx.metode_bayar)})</span><span>${rupiah(trx.bayar)}</span></div>
-        <div style="display:flex; justify-content:space-between; font-size:15px;"><span>Kembalian</span><strong style="color:var(--success);">${rupiah(trx.kembalian)}</strong></div>
+        <div style="display:flex; justify-content:space-between; font-size:13px;"><span>${isUnpaid ? "DP Dibayar" : "Bayar"} (${esc(trx.metode_bayar)})</span><span>${rupiah(trx.bayar)}</span></div>
+        ${isUnpaid
+          ? `<div style="display:flex; justify-content:space-between; font-size:15px;"><span>Sisa Tagihan</span><strong style="color:var(--warn);">${rupiah(remainingDue)}</strong></div>`
+          : `<div style="display:flex; justify-content:space-between; font-size:15px;"><span>Kembalian</span><strong style="color:var(--success);">${rupiah(trx.kembalian)}</strong></div>`}
         ${offlineBadge}
         <hr style="border:none; border-top:1px dashed var(--border); margin:10px 0;" />
         <p style="text-align:center; font-size:11px; color:var(--muted);">cread by aplikasi Kasir KU</p>
@@ -3681,15 +4093,33 @@ ON CONFLICT (id) DO NOTHING;
     function openSettleOrderModal(trxId) {
       const t = state.transactions.find((x) => x.id_transaksi === trxId);
       if (!t) return;
-      const remaining = Math.max(0, Number(t.total_harga || 0) - Number(t.bayar || 0));
+      const total = Number(t.total_harga || 0);
+      const priorDp = Math.min(total, Math.max(0, Number(t.bayar || 0)));
+      const remaining = Math.max(0, total - priorDp);
       openModal(`
         <h3 style="margin-bottom:8px;">Selesaikan Pembayaran</h3>
-        <p style="font-size:13px; color:var(--muted); margin-bottom:12px;">Nota <strong>${esc(t.id_transaksi)}</strong> • Sisa tagihan: <strong>${rupiah(remaining)}</strong></p>
+        <div style="background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px; font-size:13px; margin-bottom:12px;">
+          <div>Nota: <strong>${esc(t.id_transaksi)}</strong></div>
+          <div>Total Tagihan: <strong>${rupiah(total)}</strong></div>
+          ${priorDp > 0 ? `<div style="color:var(--success);">Sudah Dibayar (DP): <strong>${rupiah(priorDp)}</strong></div>` : ""}
+          <div style="color:var(--warn); font-size:15px; margin-top:4px;">Sisa Tagihan: <strong id="settle-remaining-val">${rupiah(remaining)}</strong></div>
+        </div>
         <form onsubmit="submitSettleOrder(event, '${esc(t.id_transaksi)}')">
           <div class="field">
-            <label>Nominal Dibayar (Rp)</label>
-            <input id="settle-paid-input" class="input" type="number" min="0" value="" placeholder="0" required />
+            <label>Metode Pembayaran</label>
+            <select id="settle-pay-method" class="select" onchange="onSettleMethodChange(${remaining})">
+              <option value="Tunai">Tunai</option>
+              <option value="Non-Tunai">Non-Tunai</option>
+            </select>
           </div>
+          <div class="field">
+            <label>Nominal Dibayar (Rp)</label>
+            <div style="display:flex; gap:8px;">
+              <input id="settle-paid-input" class="input" type="number" min="0" value="" placeholder="0" oninput="updateSettlePreview(${remaining})" required />
+              <button type="button" class="btn btn-outline" onclick="document.getElementById('settle-paid-input').value='${remaining}'; updateSettlePreview(${remaining});">Pas</button>
+            </div>
+          </div>
+          <div id="settle-change-preview" class="alert alert-info" style="font-size:13px;">Masukkan nominal pelunasan.</div>
           <div style="display:flex; gap:8px; margin-top:8px;">
             <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal()">Batal</button>
             <button type="submit" class="btn btn-success" style="flex:1;">Konfirmasi Bayar</button>
@@ -3698,34 +4128,85 @@ ON CONFLICT (id) DO NOTHING;
       `);
     }
 
+    function onSettleMethodChange(remaining) {
+      const m = document.getElementById("settle-pay-method")?.value || "Tunai";
+      const inp = document.getElementById("settle-paid-input");
+      if (m === "Non-Tunai" && inp) {
+        inp.value = String(remaining);
+      }
+      updateSettlePreview(remaining);
+    }
+
+    function updateSettlePreview(remaining) {
+      const el = document.getElementById("settle-change-preview");
+      if (!el) return;
+      const m = document.getElementById("settle-pay-method")?.value || "Tunai";
+      const paid = Math.max(0, Number(document.getElementById("settle-paid-input")?.value || 0));
+      if (m === "Non-Tunai") {
+        el.className = "alert alert-success";
+        el.textContent = `Pelunasan Non-Tunai: ${rupiah(paid || remaining)} • Kembalian: Rp 0`;
+      } else if (paid < remaining) {
+        el.className = "alert alert-warn";
+        el.textContent = `Kurang bayar ${rupiah(remaining - paid)} (akan tetap tersimpan sebagai DP/Pending jika dilanjutkan).`;
+      } else {
+        el.className = "alert alert-success";
+        el.textContent = `Lunas! Kembalian: ${rupiah(paid - remaining)}`;
+      }
+    }
+
     async function submitSettleOrder(ev, trxId) {
       ev.preventDefault();
       const t = state.transactions.find((x) => x.id_transaksi === trxId);
       if (!t) return;
-      const addPay = Math.max(0, Number(document.getElementById("settle-paid-input").value || 0));
-      if (addPay <= 0) {
+      const method = document.getElementById("settle-pay-method")?.value || "Tunai";
+      const total = Number(t.total_harga || 0);
+      const priorDp = Math.min(total, Math.max(0, Number(t.bayar || 0)));
+      const remaining = Math.max(0, total - priorDp);
+      const rawAddPay = Math.max(0, Number(document.getElementById("settle-paid-input")?.value || 0));
+      const addPay = method === "Non-Tunai" && rawAddPay === 0 ? remaining : rawAddPay;
+      if (addPay <= 0 && remaining > 0) {
         alert("Masukkan nominal pembayaran yang valid.");
         return;
       }
-      const newPaid = Number(t.bayar || 0) + addPay;
-      const total = Number(t.total_harga || 0);
+      const newPaid = priorDp + addPay;
       t.bayar = newPaid;
-      t.kembalian = Math.max(0, newPaid - total);
-      t.metode_bayar = "Tunai";
-      t.status = newPaid >= total ? "Selesai" : "Pending";
+      t.kembalian = method === "Non-Tunai" ? 0 : Math.max(0, newPaid - total);
+      t.metode_bayar = method;
+      t.status = (method === "Non-Tunai" || newPaid >= total) ? "Selesai" : "Pending";
       t.updated_at_ms = Date.now();
       await persistLocalSnapshot();
       if (isCloudConnected()) {
-        await sbFetch(`transactions?id_transaksi=eq.${encodeURIComponent(t.id_transaksi)}`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            bayar: t.bayar, kembalian: t.kembalian, metode_bayar: t.metode_bayar, status: t.status, updated_at_ms: t.updated_at_ms
-          })
-        }).catch(() => {});
+        try {
+          await sbFetch(`transactions?id_transaksi=eq.${encodeURIComponent(t.id_transaksi)}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              bayar: t.bayar,
+              kembalian: t.kembalian,
+              metode_bayar: t.metode_bayar,
+              status: t.status,
+              detail_item_json: t.detail_item_json,
+              updated_at_ms: t.updated_at_ms
+            })
+          });
+        } catch (err) {
+          if (CoinServerConnector.isTransientOutage(err)) {
+            ResilientWebSyncEngine.enqueue({
+              kind: "SB_POST",
+              path: `transactions?id_transaksi=eq.${encodeURIComponent(t.id_transaksi)}`,
+              method: "PATCH",
+              headers: {},
+              body: {
+                bayar: t.bayar, kembalian: t.kembalian, metode_bayar: t.metode_bayar,
+                status: t.status, detail_item_json: t.detail_item_json, updated_at_ms: t.updated_at_ms
+              },
+              dedupeKey: `SB:STL:${t.id_transaksi}:${t.updated_at_ms}`
+            });
+          }
+        }
       }
       closeModal();
       renderAll();
-      showAlert("app-toast", `Pembayaran nota ${t.id_transaksi} diperbarui.`, "success");
+      showAlert("app-toast", `Pembayaran nota ${t.id_transaksi} diperbarui (${t.status}).`, "success");
     }
 
     function renderProductsTable() {
@@ -3733,7 +4214,12 @@ ON CONFLICT (id) DO NOTHING;
       const rows = state.products.filter((p) => !q || (p.nama_produk || "").toLowerCase().includes(q) || (p.kode_barcode || "").toLowerCase().includes(q));
       document.getElementById("prod-table-rows").innerHTML = rows.length
         ? rows.map((p) => `<tr>
-            <td><strong>${esc(p.nama_produk)}</strong><br/><span style="font-size:12px; color:var(--muted);">${esc(p.kode_barcode)}</span></td>
+            <td>
+              <div style="display:flex; align-items:center; gap:10px;">
+                ${p.foto_url ? `<img src="${esc(p.foto_url)}" alt="${esc(p.nama_produk)}" referrerpolicy="no-referrer" style="width:38px; height:38px; object-fit:cover; border-radius:8px; border:1px solid var(--border); flex-shrink:0;" onerror="this.style.display='none'" />` : ""}
+                <div><strong>${esc(p.nama_produk)}</strong><br/><span style="font-size:12px; color:var(--muted);">${esc(p.kode_barcode)}</span></div>
+              </div>
+            </td>
             <td>${esc(p.kategori)}</td>
             <td><strong>${rupiah(p.harga_jual)}</strong></td>
             <td>${Number(p.stok) < 0 ? "Tak Terbatas" : `${p.stok} ${esc(p.satuan || "pcs")}`}</td>
@@ -3744,6 +4230,7 @@ ON CONFLICT (id) DO NOTHING;
 
     function openProductModal(id = null) {
       const p = id ? state.products.find((x) => x.id === id) : null;
+      state.aiGeneratedOnce = false;
       openModal(`
         <h3 style="margin-bottom:12px;">${p ? "Edit Produk" : "Tambah Produk"}</h3>
         <form onsubmit="saveProduct(event, '${esc(id || "")}')">
@@ -3758,12 +4245,123 @@ ON CONFLICT (id) DO NOTHING;
             <div class="field"><label>Stok (-1 = Tak Terbatas)</label><input id="m-prod-stock" type="number" class="input" value="${p ? Number(p.stok || 0) : 10}" /></div>
             <div class="field"><label>Satuan</label><input id="m-prod-unit" class="input" value="${esc(p?.satuan || "pcs")}" /></div>
           </div>
+          <div class="field" style="background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:10px;">
+            <label>Foto Produk &amp; Studio Gambar Gemini AI</label>
+            <div style="display:flex; align-items:center; gap:10px; margin:6px 0;">
+              <img id="m-prod-preview" src="${esc(p?.foto_url || "")}" alt="Preview Produk" referrerpolicy="no-referrer" class="${p?.foto_url ? "" : "hidden"}" style="width:64px; height:64px; object-fit:cover; border-radius:10px; border:1px solid var(--border); background:#fff;" />
+              <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;">
+                <input id="m-prod-photo" class="input" placeholder="URL Gambar atau hasil Generate AI..." value="${esc(p?.foto_url || "")}" oninput="updateProdPreviewImg(this.value)" />
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <select id="m-prod-ai-style" class="select" style="flex:1; min-width:130px; min-height:36px; padding:4px 8px; font-size:12px;">
+                    <option value="Gaya Studio Komersial Cerah">Studio Komersial</option>
+                    <option value="Foto Katalog Minimalis Latar Putih">Latar Putih</option>
+                    <option value="Gaya Kuliner Estetik Meja Kayu">Estetik Kuliner</option>
+                  </select>
+                  <button id="btn-prod-ai-gen" type="button" class="btn btn-outline btn-sm" onclick="generateProductImageWithGemini()">Buat Foto AI</button>
+                </div>
+              </div>
+            </div>
+            <div id="m-prod-ai-status" style="font-size:11px; color:var(--muted);">Gunakan Gemini AI untuk membuat/meningkatkan foto produk otomatis (jeda 4 detik antar-permintaan).</div>
+          </div>
           <div style="display:flex; gap:8px; margin-top:8px;">
             <button type="button" class="btn btn-ghost" style="flex:1;" onclick="closeModal()">Batal</button>
             <button type="submit" class="btn btn-primary" style="flex:1;">Simpan</button>
           </div>
         </form>
       `);
+    }
+
+    function updateProdPreviewImg(url) {
+      const img = document.getElementById("m-prod-preview");
+      if (!img) return;
+      const clean = String(url || "").trim();
+      if (clean) {
+        img.src = clean;
+        img.classList.remove("hidden");
+      } else {
+        img.classList.add("hidden");
+      }
+    }
+
+    function startProductAiCooldown(seconds = 4) {
+      if (state.aiCooldownTimer) { clearInterval(state.aiCooldownTimer); state.aiCooldownTimer = null; }
+      state.aiProductCooldownSec = seconds;
+      const syncBtn = () => {
+        const btn = document.getElementById("btn-prod-ai-gen");
+        if (!btn) {
+          clearInterval(state.aiCooldownTimer);
+          state.aiCooldownTimer = null;
+          return;
+        }
+        if (state.aiProductCooldownSec > 0) {
+          btn.disabled = true;
+          btn.textContent = `Tunggu ${state.aiProductCooldownSec}d...`;
+        } else {
+          btn.disabled = false;
+          btn.textContent = state.aiGeneratedOnce ? "Coba Lagi / Generate Ulang" : "Buat Foto AI";
+        }
+      };
+      syncBtn();
+      state.aiCooldownTimer = setInterval(() => {
+        state.aiProductCooldownSec = Math.max(0, state.aiProductCooldownSec - 1);
+        syncBtn();
+        if (state.aiProductCooldownSec <= 0) {
+          clearInterval(state.aiCooldownTimer);
+          state.aiCooldownTimer = null;
+        }
+      }, 1000);
+    }
+
+    async function generateProductImageWithGemini() {
+      if (state.aiProductCooldownSec > 0) return;
+      const prodName = (document.getElementById("m-prod-name")?.value || "").trim();
+      const cat = (document.getElementById("m-prod-cat")?.value || "Umum").trim();
+      const style = (document.getElementById("m-prod-ai-style")?.value || "Gaya Studio Komersial Cerah").trim();
+      const statusEl = document.getElementById("m-prod-ai-status");
+      const btn = document.getElementById("btn-prod-ai-gen");
+      if (!prodName) {
+        if (statusEl) statusEl.textContent = "Isi Nama Produk terlebih dahulu sebelum membuat foto AI.";
+        return;
+      }
+      const apiKey = String(window.VITE_GEMINI_API_KEY || safeStorageGet(STORAGE_KEYS.GEMINI_API_KEY, "") || "").trim();
+      if (!apiKey) {
+        if (statusEl) statusEl.innerHTML = `<span style="color:var(--danger);">Gemini API Key belum diatur. Isi di Pengaturan &rarr; Konfigurasi Gemini AI atau inject <code>VITE_GEMINI_API_KEY</code>.</span>`;
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = "Membuat..."; }
+      if (statusEl) statusEl.textContent = "Menghasilkan foto produk berkualitas tinggi dengan Gemini AI...";
+      const prompt = `Professional commercial e-commerce product photography of "${prodName}" (category: ${cat}), ${style}, crisp focus, clean studio lighting, no watermark, no text overlay, square framing.`;
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-preview-image-generation:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error?.message || `HTTP ${res.status}`);
+        }
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const imgPart = parts.find((pt) => pt.inlineData && pt.inlineData.data);
+        if (!imgPart) {
+          throw new Error("Respon Gemini tidak menyertakan data gambar.");
+        }
+        const mime = imgPart.inlineData.mimeType || "image/png";
+        const dataUrl = `data:${mime};base64,${imgPart.inlineData.data}`;
+        const photoInput = document.getElementById("m-prod-photo");
+        if (photoInput) photoInput.value = dataUrl;
+        updateProdPreviewImg(dataUrl);
+        state.aiGeneratedOnce = true;
+        if (statusEl) statusEl.innerHTML = `<span style="color:var(--success);">Gambar AI berhasil dibuat! Klik Simpan untuk menyimpan ke produk.</span>`;
+        startProductAiCooldown(4);
+      } catch (err) {
+        state.aiGeneratedOnce = true;
+        if (statusEl) statusEl.innerHTML = `<span style="color:var(--danger);">Gagal generate gambar AI: ${esc(err.message)}</span>`;
+        startProductAiCooldown(4);
+      }
     }
 
     async function saveProduct(ev, existingId) {
@@ -3777,6 +4375,7 @@ ON CONFLICT (id) DO NOTHING;
         harga_jual: Number(document.getElementById("m-prod-sell").value || 0),
         stok: Number(document.getElementById("m-prod-stock").value || 0),
         satuan: document.getElementById("m-prod-unit").value.trim() || "pcs",
+        foto_url: (document.getElementById("m-prod-photo")?.value || "").trim(),
         updated_at_ms: Date.now()
       };
       const idx = state.products.findIndex((p) => p.id === body.id);
@@ -4002,15 +4601,15 @@ ON CONFLICT (id) DO NOTHING;
         catatan_struk: note || "Terima kasih telah berbelanja!",
         updated_at_ms: Date.now()
       };
-      localStorage.setItem(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
+      safeStorageSet(STORAGE_KEYS.STORE_BACKUP, JSON.stringify(state.settings));
       state.ownerBackup = { nama: ownerName, username: state.user?.username || "owner", no_telepon: phone628 };
-      localStorage.setItem(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
+      safeStorageSet(STORAGE_KEYS.OWNER_BACKUP, JSON.stringify(state.ownerBackup));
       if (state.user) {
         state.user = { ...state.user, nama: ownerName, no_telepon: phone628 };
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+        safeStorageSet(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
       }
       state.coinPhone = phone08;
-      localStorage.setItem(STORAGE_KEYS.COIN_WA, phone08);
+      safeStorageSet(STORAGE_KEYS.COIN_WA, phone08);
       await persistLocalSnapshot();
       if (isCloudConnected()) {
         await sbFetch("store_settings", {
@@ -4101,40 +4700,26 @@ ON CONFLICT (id) DO NOTHING;
     }
 
     function showOrderApprovedToast(notice) {
-      const box = document.getElementById("order-approved-toast");
-      const detailEl = document.getElementById("order-toast-detail");
-      const metaEl = document.getElementById("order-toast-meta");
-      if (!box || !detailEl || !metaEl) return;
-
+      let detail = "Saldo coin Anda telah diperbarui otomatis";
       if (notice.package_type === "UNLIMITED" || notice.package_type === "NEGO") {
-        detailEl.textContent = `Paket Unlimited ${notice.duration_months || 1} Bulan telah aktif`;
+        detail = `Paket Unlimited ${notice.duration_months || 1} Bulan telah aktif`;
       } else if (notice.coin_amount) {
-        detailEl.textContent = `+${Number(notice.coin_amount).toLocaleString("id-ID")} Coin Reguler ditambahkan`;
-      } else {
-        detailEl.textContent = "Saldo coin Anda telah diperbarui otomatis";
+        detail = `+${Number(notice.coin_amount).toLocaleString("id-ID")} Coin Reguler ditambahkan`;
       }
-
       const saldoSuffix = typeof notice.total_coins === "number"
-        ? ` · Saldo ${Number(notice.total_coins).toLocaleString("id-ID")} Coin`
+        ? ` • Saldo ${Number(notice.total_coins).toLocaleString("id-ID")} Coin`
         : "";
-      metaEl.textContent = `${notice.order_code || ""}${saldoSuffix}`;
-
-      box.classList.remove("hidden");
-      if (state.orderToastTimer) {
-        clearTimeout(state.orderToastTimer);
-        state.orderToastTimer = null;
-      }
-      state.orderToastTimer = setTimeout(() => {
-        dismissOrderApprovedToast();
-      }, 9000);
+      const codePrefix = notice.order_code ? `[${notice.order_code}] ` : "";
+      pushHeaderNotification(
+        "Pembayaran Coin Dikonfirmasi",
+        `${codePrefix}${detail}${saldoSuffix}`,
+        "success",
+        "PUSAT_COIN"
+      );
     }
 
     function dismissOrderApprovedToast() {
-      if (state.orderToastTimer) {
-        clearTimeout(state.orderToastTimer);
-        state.orderToastTimer = null;
-      }
-      document.getElementById("order-approved-toast")?.classList.add("hidden");
+      dismissHeaderStrip();
     }
 
     function syncOrderApprovalSubscription() {
@@ -4168,7 +4753,7 @@ ON CONFLICT (id) DO NOTHING;
 
     // Req 4: Auto-sync coin_packages at least 1x/day (24h) with safe fallback
     async function syncCoinPackagesDaily(force = false) {
-      const lastMs = Number(localStorage.getItem(STORAGE_KEYS.COIN_PKG_SYNC_MS) || 0);
+      const lastMs = Number(safeStorageGet(STORAGE_KEYS.COIN_PKG_SYNC_MS, "0") || 0);
       const stale = force || !lastMs || (Date.now() - lastMs) >= DAILY_SYNC_INTERVAL_MS;
       if (!stale) {
         renderCoinSection();
@@ -4179,8 +4764,8 @@ ON CONFLICT (id) DO NOTHING;
         if (Array.isArray(pkgs) && pkgs.length) {
           state.coinPackages = pkgs;
           state.coinLastPkgSyncMs = Date.now();
-          localStorage.setItem(STORAGE_KEYS.COIN_PKG_CACHE, JSON.stringify(pkgs));
-          localStorage.setItem(STORAGE_KEYS.COIN_PKG_SYNC_MS, String(state.coinLastPkgSyncMs));
+          safeStorageSet(STORAGE_KEYS.COIN_PKG_CACHE, JSON.stringify(pkgs));
+          safeStorageSet(STORAGE_KEYS.COIN_PKG_SYNC_MS, String(state.coinLastPkgSyncMs));
           if (force) showAlert("coin-center-alert", "Harga paket Coin berhasil disinkronkan dari server.", "success");
         }
       } catch (_) {
@@ -4192,7 +4777,7 @@ ON CONFLICT (id) DO NOTHING;
 
     function evaluateCoinSnapshotRules(statusRes) {
       try {
-        localStorage.setItem(STORAGE_KEYS.COIN_STATUS_CACHE, JSON.stringify(statusRes));
+        safeStorageSet(STORAGE_KEYS.COIN_STATUS_CACHE, JSON.stringify(statusRes));
       } catch (_) {}
       const c = statusRes?.client;
       if (!c) return;
@@ -4208,7 +4793,7 @@ ON CONFLICT (id) DO NOTHING;
 
       let baseline = null;
       try {
-        baseline = JSON.parse(localStorage.getItem(STORAGE_KEYS.COIN_TOPUP_BASELINE) || "null");
+        baseline = safeJsonParse(safeStorageGet(STORAGE_KEYS.COIN_TOPUP_BASELINE, "null"), null);
       } catch (_) {}
 
       let topupNotice = null;
@@ -4232,7 +4817,7 @@ ON CONFLICT (id) DO NOTHING;
       }
 
       try {
-        localStorage.setItem(STORAGE_KEYS.COIN_TOPUP_BASELINE, JSON.stringify({
+        safeStorageSet(STORAGE_KEYS.COIN_TOPUP_BASELINE, JSON.stringify({
           phone,
           totalCoins,
           isUnlimited,
@@ -4264,21 +4849,20 @@ ON CONFLICT (id) DO NOTHING;
         return;
       }
       if (!forceShow && state.topLowCoinDismissed) return;
-      const msgEl = document.getElementById("top-low-coin-msg");
-      if (msgEl) {
-        const freeCoins = Number(c.coin_free || 0);
-        const cadUsed = Number(c.cadangan_terpakai || 0);
-        msgEl.textContent = cadUsed > 0
-          ? `Pemakaian sudah memakai Koin Cadangan (terpakai ${cadUsed}). Segera isi koin atau beli paket Unlimited di Pusat Coin.`
-          : `Koin Free Anda tinggal ${freeCoins} koin. Segera isi koin atau beli paket Unlimited di Pusat Coin.`;
-      }
-      document.getElementById("top-low-coin-backdrop")?.classList.remove("hidden");
+      const freeCoins = Number(c.coin_free || 0);
+      const cadUsed = Number(c.cadangan_terpakai || 0);
+      const msg = cadUsed > 0
+        ? `Pemakaian sudah memakai Koin Cadangan (terpakai ${cadUsed}). Segera isi koin atau beli paket Unlimited di Pusat Coin.`
+        : `Koin Free Anda tinggal ${freeCoins} koin. Segera isi koin atau beli paket Unlimited di Pusat Coin.`;
       state.topLowCoinDismissed = false;
+      pushHeaderNotification("Saldo Koin Menipis", msg, "warn", "PUSAT_COIN");
     }
 
     function dismissTopLowCoinAlert() {
       state.topLowCoinDismissed = true;
-      document.getElementById("top-low-coin-backdrop")?.classList.add("hidden");
+      if (state.activeHeaderNotif?.targetAction === "PUSAT_COIN" && state.activeHeaderNotif?.severity === "warn") {
+        dismissHeaderStrip();
+      }
     }
 
     function startLowCoinRepeatTicker() {
@@ -4297,6 +4881,99 @@ ON CONFLICT (id) DO NOTHING;
         clearInterval(state.lowCoinRepeatTimer);
         state.lowCoinRepeatTimer = null;
       }
+    }
+
+    function openNotificationCenterModal() {
+      const failures = state.offlineCoinFailures || [];
+      const items = state.headerNotifications || [];
+      const failureHtml = failures.length
+        ? `<div style="margin-bottom:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <strong style="font-size:13px; color:var(--danger);">Event Koin Offline Gagal (${failures.length})</strong>
+              <button type="button" class="btn btn-outline btn-sm" onclick="dismissOfflineFailureItem('ALL')">Hapus Semua</button>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              ${failures.map((f) => `
+                <div class="alert alert-error" style="margin:0; display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                  <div style="font-size:12px;">
+                    <strong>${esc(f.actionType || "COIN_CONSUME")}</strong> (${esc(f.refCode || "-")})<br/>
+                    <span>${esc(f.errorMessage || "Gagal diproses server.")}</span>
+                  </div>
+                  <div style="display:flex; gap:4px; flex-shrink:0;">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="closeModal(); switchTab('coin');">Pusat Coin</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="dismissOfflineFailureItem('${esc(f.refCode || "")}')">&times;</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>`
+        : "";
+      const listHtml = items.length
+        ? `<div style="display:flex; flex-direction:column; gap:8px; max-height:46vh; overflow-y:auto;">
+            ${items.map((n) => {
+              const cls = n.severity === "error" ? "alert-error" : n.severity === "warn" ? "alert-warn" : n.severity === "success" ? "alert-success" : "alert-info";
+              const timeStr = new Date(n.createdAtMs || Date.now()).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+              return `<div class="alert ${cls}" style="margin:0; display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                <div style="font-size:12px; flex:1; min-width:0;">
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <strong>${esc(n.title)}</strong>
+                    <span style="font-size:10px; opacity:0.75;">${esc(timeStr)}</span>
+                    ${!n.isRead ? `<span class="badge badge-primary" style="font-size:9px; padding:1px 6px;">Baru</span>` : ""}
+                  </div>
+                  <div style="margin-top:2px;">${esc(n.message)}</div>
+                </div>
+                <div style="display:flex; gap:4px; flex-shrink:0;">
+                  ${n.targetAction === "PUSAT_COIN" ? `<button type="button" class="btn btn-outline btn-sm" onclick="closeModal(); switchTab('coin');">Coin</button>` : ""}
+                  ${n.targetAction === "SETUP_CLOUD" ? `<button type="button" class="btn btn-outline btn-sm" onclick="closeModal(); switchTab('setup-cloud');">Cloud</button>` : ""}
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="dismissNotificationItem('${esc(n.id)}')">&times;</button>
+                </div>
+              </div>`;
+            }).join("")}
+          </div>`
+        : `<div style="text-align:center; color:var(--muted); padding:20px 8px; font-size:13px;">Belum ada notifikasi baru.</div>`;
+
+      openModal(`
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px;">
+          <h3 style="font-size:18px; font-weight:800;">Pusat Notifikasi</h3>
+          <div style="display:flex; gap:6px;">
+            ${items.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="markAllNotificationsRead()">Tandai Dibaca</button>` : ""}
+            ${items.length ? `<button type="button" class="btn btn-ghost btn-sm" onclick="clearAllNotificationCenter()">Bersihkan</button>` : ""}
+          </div>
+        </div>
+        ${failureHtml}
+        ${listHtml}
+        <button type="button" class="btn btn-primary" style="width:100%; margin-top:14px;" onclick="markAllNotificationsRead(); closeModal();">Tutup</button>
+      `);
+    }
+
+    function markAllNotificationsRead() {
+      state.headerNotifications = (state.headerNotifications || []).map((n) => ({ ...n, isRead: true }));
+      renderHeaderNotifications();
+    }
+
+    function dismissNotificationItem(id) {
+      state.headerNotifications = (state.headerNotifications || []).filter((n) => n.id !== id);
+      if (state.activeHeaderNotif?.id === id) state.activeHeaderNotif = null;
+      renderHeaderNotifications();
+      openNotificationCenterModal();
+    }
+
+    function dismissOfflineFailureItem(refCode) {
+      if (refCode === "ALL") {
+        saveOfflineCoinFailures([]);
+      } else {
+        saveOfflineCoinFailures((state.offlineCoinFailures || []).filter((f) => f.refCode !== refCode));
+      }
+      if (!document.getElementById("modal-backdrop")?.classList.contains("hidden")) {
+        openNotificationCenterModal();
+      }
+    }
+
+    function clearAllNotificationCenter() {
+      state.headerNotifications = [];
+      state.activeHeaderNotif = null;
+      renderHeaderNotifications();
+      openNotificationCenterModal();
     }
 
     function openCoinTopupSuccessModal(notice) {
@@ -4538,6 +5215,25 @@ ON CONFLICT (id) DO NOTHING;
           : "";
       }
 
+      const failCard = document.getElementById("coin-offline-failures-card");
+      if (failCard) {
+        const failures = state.offlineCoinFailures || [];
+        failCard.innerHTML = failures.length
+          ? `<div class="card" style="margin-bottom:14px; border-left:4px solid var(--danger); background:#fef2f2;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                <strong style="font-size:14px; color:var(--danger);">Event Koin Offline Gagal (${failures.length})</strong>
+                <button type="button" class="btn btn-outline btn-sm" onclick="dismissOfflineFailureItem('ALL')">Bersihkan Daftar</button>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:6px;">
+                ${failures.map((f) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; background:#fff; padding:8px 10px; border-radius:8px; border:1px solid #fecaca;">
+                  <div><strong>${esc(f.actionType || "COIN_CONSUME")}</strong> (${esc(f.refCode || "-")}) — ${esc(f.errorMessage || "Gagal")}</div>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="dismissOfflineFailureItem('${esc(f.refCode || "")}')">&times;</button>
+                </div>`).join("")}
+              </div>
+            </div>`
+          : "";
+      }
+
       const syncedPhoneBadge = document.getElementById("coin-synced-phone-badge");
       if (syncedPhoneBadge) {
         syncedPhoneBadge.textContent = state.coinPhone ? `Tersinkron: ${state.coinPhone}` : "Lengkapi No. HP di Profil Toko";
@@ -4546,17 +5242,29 @@ ON CONFLICT (id) DO NOTHING;
 
       const pkgGrid = document.getElementById("coin-packages-grid");
       if (pkgGrid) {
-        const allPkgs = state.coinPackages || FALLBACK_COIN_PACKAGES;
+        const allPkgs = (state.coinPackages || FALLBACK_COIN_PACKAGES).filter((p) => p?.is_active !== false);
         const topUpPkgs = allPkgs.filter((p) => p.package_type === "COIN");
         const unlimitedPkgs = allPkgs.filter((p) => p.package_type !== "COIN");
         const renderCard = (pkg) => {
           const isNego = pkg.package_type === "NEGO" || pkg.id === "pkg-unl-1y";
+          const pricing = computeDynamicPackagePrice(pkg);
           const badge = pkg.package_type === "UNLIMITED" ? "UNLIMITED" : isNego ? "NEGO ADMIN" : `${pkg.coin_amount} COIN`;
-          const priceLabel = isNego ? "Nego via WA Admin (Lebih Terjangkau)" : rupiah(pkg.price_idr);
+          const priceHtml = pricing.isNego
+            ? `<div style="font-weight:800; font-size:16px; color:var(--danger); margin-bottom:10px;">Nego via WA Admin (Lebih Terjangkau)</div>`
+            : `<div style="margin-bottom:10px;">
+                ${pricing.hasAdjustments ? `<div style="font-size:12px; color:var(--muted); text-decoration:line-through;">${rupiah(pricing.basePrice)}</div>` : ""}
+                <div style="font-weight:800; font-size:17px; color:${isNego ? "var(--danger)" : "var(--primary)"};">${rupiah(pricing.finalPrice)}</div>
+                ${pricing.hasAdjustments ? `<div style="font-size:11px; color:var(--muted); margin-top:2px;">${[
+                  pricing.discountAmount > 0 ? `Diskon -${rupiah(pricing.discountAmount)}` : "",
+                  pricing.serviceFeeAmount > 0 ? `Layanan +${rupiah(pricing.serviceFeeAmount)}` : "",
+                  pricing.taxAmount > 0 ? `Pajak +${rupiah(pricing.taxAmount)}` : ""
+                ].filter(Boolean).join(" • ")}</div>` : ""}
+              </div>`;
           const btnHtml = isNego
-            ? `<button type="button" class="btn btn-danger" style="width:100%;" onclick='openAdminWaForOrder("", ${JSON.stringify(pkg.name)}, 0)'>Chat Admin WA</button>`
-            : `<button type="button" class="btn btn-primary" style="width:100%;" ${state.coinBusy ? "disabled" : ""} onclick='createCoinOrder(${JSON.stringify(pkg.id)})'>${state.coinBusy ? "Memproses..." : "Buat Order"}</button>`;
-          return `<div class="coin-pkg-card ${isNego ? "featured" : ""}">
+            ? `<button type="button" class="btn btn-danger" style="width:100%;" data-pkg-order-btn="${esc(pkg.id)}" onclick='openAdminWaForOrder("", ${JSON.stringify(pkg.name)}, 0)'>Chat Admin WA</button>`
+            : `<button type="button" class="btn btn-primary" style="width:100%;" data-pkg-order-btn="${esc(pkg.id)}" ${state.coinBusy ? "disabled" : ""} onclick='createCoinOrder(${JSON.stringify(pkg.id)})'>${state.coinBusy ? "Memproses..." : "Buat Order"}</button>`;
+          const highlighted = state.promoHighlightPackageId && state.promoHighlightPackageId === pkg.id ? "promo-highlight" : "";
+          return `<div id="coin-pkg-${esc(pkg.id)}" class="coin-pkg-card ${isNego ? "featured" : ""} ${highlighted}">
             <div>
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <span class="badge ${isNego ? "badge-danger" : "badge-primary"}">${esc(badge)}</span>
@@ -4566,7 +5274,7 @@ ON CONFLICT (id) DO NOTHING;
               <p style="font-size:12px; color:var(--muted); margin-top:6px;">${esc(pkg.description || "")}</p>
             </div>
             <div>
-              <div style="font-weight:800; font-size:17px; color:${isNego ? "var(--danger)" : "var(--primary)"}; margin-bottom:10px;">${esc(priceLabel)}</div>
+              ${priceHtml}
               ${btnHtml}
             </div>
           </div>`;
@@ -4592,7 +5300,7 @@ ON CONFLICT (id) DO NOTHING;
           const canLoadImg = /^https?:\/\/|^data:image\//i.test(qrSrc);
           const fallbackSvg = renderQrSvgMarkup(qrPayload);
           const qrVisual = canLoadImg
-            ? `<div id="qr-wrap-${esc(ord.order_code)}"><img src="${esc(qrSrc)}" alt="QR Pembayaran" style="width:150px; height:150px; object-fit:contain; border-radius:10px; border:1px solid var(--border); background:#fff;" onerror="this.parentElement.innerHTML=renderQrSvgMarkup(${esc(JSON.stringify(qrPayload))})" /></div>`
+            ? `<div id="qr-wrap-${esc(ord.order_code)}"><img src="${esc(qrSrc)}" alt="QR Pembayaran" referrerpolicy="no-referrer" style="width:150px; height:150px; object-fit:contain; border-radius:10px; border:1px solid var(--border); background:#fff;" onerror="this.parentElement.innerHTML=renderQrSvgMarkup(${esc(JSON.stringify(qrPayload))})" /></div>`
             : fallbackSvg;
           activeCard.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
@@ -4630,22 +5338,266 @@ ON CONFLICT (id) DO NOTHING;
             </tr>`).join("")
           : `<tr><td colspan="4" style="color:var(--muted);">Belum ada riwayat order Coin.</td></tr>`;
       }
+      evaluateClientPromoBanner();
+    }
+
+    function isContinuousPromo(pkg) {
+      return Number(pkg?.promo_interval_minutes || 0) <= 0;
+    }
+
+    function getEligiblePromoPackages() {
+      return (state.coinPackages || FALLBACK_COIN_PACKAGES).filter(isPromoBannerEligible);
+    }
+
+    function renderPromoBannerEl(pkg, showClose) {
+      const bar = document.getElementById("client-promo-banner");
+      if (!bar || !pkg) return;
+      const poster = String(pkg.promo_poster_url || "").trim();
+      bar.innerHTML = `
+        <div class="promo-marquee-track" onclick="onPromoBannerClick('${esc(pkg.id)}')">
+          <img src="${esc(poster)}" alt="${esc(pkg.name || "Promo Paket")}" referrerpolicy="no-referrer" style="height:64px; max-width:92vw; object-fit:contain; border-radius:8px; margin:0 24px;" onerror="this.closest('#client-promo-banner')?.classList.add('hidden')" />
+        </div>
+        ${showClose ? `<button type="button" class="promo-banner-close" aria-label="Tutup Promo" onclick="dismissScheduledPromoBanner(event)">&times;</button>` : ""}
+      `;
+      bar.classList.remove("hidden");
+    }
+
+    function evaluateClientPromoBanner() {
+      const bar = document.getElementById("client-promo-banner");
+      if (!bar) return;
+      if (!state.user) {
+        bar.classList.add("hidden");
+        bar.innerHTML = "";
+        return;
+      }
+      const eligible = getEligiblePromoPackages();
+      if (!eligible.length) {
+        bar.classList.add("hidden");
+        bar.innerHTML = "";
+        return;
+      }
+      const continuous = eligible.find(isContinuousPromo);
+      if (continuous) {
+        renderPromoBannerEl(continuous, false);
+        return;
+      }
+      const activeSched = state.promoActiveScheduledPkg
+        ? eligible.find((p) => p.id === state.promoActiveScheduledPkg.id)
+        : null;
+      if (activeSched) {
+        renderPromoBannerEl(activeSched, true);
+      } else {
+        bar.classList.add("hidden");
+        bar.innerHTML = "";
+      }
+    }
+
+    function startPromoBannerScheduler() {
+      stopPromoBannerScheduler();
+      const tick = () => {
+        if (!state.user || document.visibilityState === "hidden") return;
+        const eligible = getEligiblePromoPackages();
+        if (!eligible.length) {
+          evaluateClientPromoBanner();
+          return;
+        }
+        if (eligible.some(isContinuousPromo)) {
+          evaluateClientPromoBanner();
+          return;
+        }
+        if (state.promoActiveScheduledPkg) return;
+        const now = Date.now();
+        for (const pkg of eligible) {
+          const intervalMs = Math.max(1, Number(pkg.promo_interval_minutes || 1)) * 60000;
+          const key = `mahika_promo_last_shown_${pkg.id}`;
+          const lastMs = Number(safeStorageGet(key, "0") || 0);
+          if (!lastMs || (now - lastMs) >= intervalMs) {
+            safeStorageSet(key, String(now));
+            state.promoActiveScheduledPkg = pkg;
+            evaluateClientPromoBanner();
+            if (state.promoHideTimeout) clearTimeout(state.promoHideTimeout);
+            state.promoHideTimeout = setTimeout(() => {
+              state.promoActiveScheduledPkg = null;
+              evaluateClientPromoBanner();
+            }, 30000);
+            break;
+          }
+        }
+      };
+      tick();
+      state.promoSchedulerTimer = setInterval(tick, 5000);
+    }
+
+    function stopPromoBannerScheduler() {
+      if (state.promoSchedulerTimer) {
+        clearInterval(state.promoSchedulerTimer);
+        state.promoSchedulerTimer = null;
+      }
+      if (state.promoHideTimeout) {
+        clearTimeout(state.promoHideTimeout);
+        state.promoHideTimeout = null;
+      }
+    }
+
+    function dismissScheduledPromoBanner(ev) {
+      if (ev) ev.stopPropagation();
+      if (state.promoHideTimeout) {
+        clearTimeout(state.promoHideTimeout);
+        state.promoHideTimeout = null;
+      }
+      state.promoActiveScheduledPkg = null;
+      evaluateClientPromoBanner();
+    }
+
+    function onPromoBannerClick(pkgId) {
+      state.promoHighlightPackageId = pkgId || "";
+      switchTab("coin");
+      const orders = state.coinStatus?.recent_orders || [];
+      const pendingOrd = orders.find((o) =>
+        String(o.package_id || "") === pkgId &&
+        String(o.status || "PENDING").toUpperCase() === "PENDING"
+      );
+      if (pendingOrd) {
+        state.coinActiveOrder = pendingOrd;
+        renderCoinSection();
+        setTimeout(() => {
+          document.getElementById("coin-active-order-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 120);
+      } else {
+        renderCoinSection();
+        setTimeout(() => {
+          const card = document.getElementById(`coin-pkg-${pkgId}`);
+          card?.scrollIntoView({ behavior: "smooth", block: "center" });
+          const btn = card?.querySelector(`[data-pkg-order-btn="${pkgId}"]`);
+          btn?.focus();
+        }, 120);
+      }
+    }
+
+    function isValidPublicWebUrl(url) {
+      const u = String(url || "").trim();
+      if (!u.startsWith("https://") || isBrokenPreviewWebUrl(u)) return false;
+      try {
+        const parsed = new URL(u);
+        const host = parsed.hostname.toLowerCase();
+        return host.includes(".") && host !== "localhost" && host !== "127.0.0.1";
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function buildCleanStandaloneHtmlSnapshot() {
+      const clone = document.documentElement.cloneNode(true);
+      ["view-role-select", "view-database-select", "view-karyawan-connect", "view-login", "view-app", "mobile-nav", "mandatory-profile-backdrop", "modal-backdrop"].forEach((id) => {
+        clone.querySelector(`#${id}`)?.classList.add("hidden");
+      });
+      ["header-active-notif-strip", "client-promo-banner", "modal-content"].forEach((id) => {
+        const el = clone.querySelector(`#${id}`);
+        if (el) el.innerHTML = "";
+      });
+      clone.querySelector("#client-promo-banner")?.classList.add("hidden");
+      return "<!DOCTYPE html>\n" + clone.outerHTML;
     }
 
     // Req 6: Google Sites Embed HTML & Panduan Lengkap
     function buildGoogleSitesEmbedHtml(url) {
-      const target = (url || DEFAULT_WEB_APP_URL).trim() || DEFAULT_WEB_APP_URL;
+      const target = String(url || "").trim();
+      if (!isValidPublicWebUrl(target)) {
+        return "<!-- Masukkan URL Link Web HTTPS publik terlebih dahulu, atau gunakan tombol 'Salin HTML Langsung (Tanpa Hosting)' untuk Google Sites. -->";
+      }
       return `<div style="position:relative;width:100%;height:100vh;min-height:680px;overflow:hidden;border-radius:12px;">\n  <iframe src="${target}" title="Kasir KU Web" style="width:100%;height:100%;border:none;" allow="camera; microphone; clipboard-read; clipboard-write" allowfullscreen></iframe>\n</div>`;
     }
 
     function renderSettingsEmbedCode() {
       const urlInput = document.getElementById("settings-web-url");
       const codeEl = document.getElementById("settings-embed-code");
-      if (!codeEl) return;
-      const url = (urlInput?.value || state.webEmbedUrl || DEFAULT_WEB_APP_URL).trim() || DEFAULT_WEB_APP_URL;
-      state.webEmbedUrl = url;
-      localStorage.setItem(STORAGE_KEYS.WEB_EMBED_URL, url);
-      codeEl.textContent = buildGoogleSitesEmbedHtml(url);
+      const warnEl = document.getElementById("settings-web-url-warning");
+      const rawUrl = (urlInput ? urlInput.value : (state.webEmbedUrl || DEFAULT_WEB_APP_URL)).trim();
+      const valid = isValidPublicWebUrl(rawUrl);
+      if (valid) {
+        state.webEmbedUrl = rawUrl;
+        safeStorageSet(STORAGE_KEYS.WEB_EMBED_URL, rawUrl);
+      } else if (!rawUrl) {
+        state.webEmbedUrl = "";
+      }
+      if (warnEl) {
+        if (!rawUrl) {
+          warnEl.classList.remove("hidden");
+          warnEl.textContent = "URL Web belum diisi. Unduh file index.html untuk di-hosting (GitHub Pages / Netlify / Vercel), atau klik 'Salin HTML Langsung (Tanpa Hosting)' untuk langsung ditempel ke Google Sites.";
+        } else if (!valid) {
+          warnEl.classList.remove("hidden");
+          warnEl.textContent = "URL bukan domain HTTPS publik yang valid (tautan preview internal tidak bisa diakses publik/Google Sites). Gunakan URL HTTPS hosting publik atau 'Salin HTML Langsung (Tanpa Hosting)'.";
+        } else {
+          warnEl.classList.add("hidden");
+          warnEl.textContent = "";
+        }
+      }
+      if (codeEl) {
+        codeEl.textContent = buildGoogleSitesEmbedHtml(rawUrl);
+      }
+    }
+
+    function openWebAppLink() {
+      const rawUrl = (document.getElementById("settings-web-url")?.value || state.webEmbedUrl || "").trim();
+      if (!isValidPublicWebUrl(rawUrl)) {
+        showAlert("app-toast", "Masukkan URL HTTPS publik yang valid terlebih dahulu (atau unduh index.html).", "warn");
+        return;
+      }
+      window.open(rawUrl, "_blank", "noopener");
+    }
+
+    async function copyWebAppLink() {
+      const rawUrl = (document.getElementById("settings-web-url")?.value || state.webEmbedUrl || "").trim();
+      if (!isValidPublicWebUrl(rawUrl)) {
+        showAlert("app-toast", "URL Web HTTPS belum valid untuk disalin.", "warn");
+        return;
+      }
+      await safeCopyText(rawUrl);
+      showAlert("app-toast", "Link Versi Web berhasil disalin.", "success");
+    }
+
+    function downloadStandaloneWebHtml() {
+      const html = buildCleanStandaloneHtmlSnapshot();
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "index.html";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      showAlert("app-toast", "File index.html standalone berhasil diunduh.", "success");
+    }
+
+    async function copySelfContainedGoogleSitesHtml() {
+      const html = buildCleanStandaloneHtmlSnapshot();
+      const ok = await safeCopyText(html);
+      showAlert("app-toast", ok
+        ? "Kode HTML mandiri (tanpa hosting) berhasil disalin! Tempelkan di Google Sites > Sematkan Kode."
+        : "Gagal menyalin otomatis. Gunakan tombol Unduh File index.html.",
+        ok ? "success" : "warn"
+      );
+    }
+
+    function saveGeminiWebKeySetting() {
+      const keyVal = (document.getElementById("set-gemini-api-key")?.value || "").trim();
+      if (keyVal) {
+        safeStorageSet(STORAGE_KEYS.GEMINI_API_KEY, keyVal);
+      } else {
+        safeStorageRemove(STORAGE_KEYS.GEMINI_API_KEY);
+      }
+      const retEl = document.getElementById("set-retention-days");
+      if (retEl) saveRetentionDaysSetting(retEl.value);
+      showAlert("app-toast", "Konfigurasi Gemini AI & retensi riwayat lokal tersimpan.", "success");
+    }
+
+    function saveRetentionDaysSetting(val) {
+      const clamped = clampRetentionDays(val);
+      state.retentionDays = clamped;
+      safeStorageSet(STORAGE_KEYS.RETENTION_DAYS, String(clamped));
+      const removed = pruneOldSyncedTransactions(clamped);
+      if (removed > 0) {
+        void persistLocalSnapshot();
+        renderHistory();
+      }
     }
 
     function onTopbarCloudClick() {
@@ -4688,10 +5640,10 @@ ON CONFLICT (id) DO NOTHING;
       if (subEl) subEl.textContent = code;
     }
 
-    function copyQrCodeText() {
+    async function copyQrCodeText() {
       const code = (document.getElementById("qr-gen-code")?.value || "").trim();
       if (!code) return;
-      navigator.clipboard?.writeText(code);
+      await safeCopyText(code);
       showAlert("app-toast", `Kode QR '${code}' disalin.`, "success");
     }
 
@@ -4780,7 +5732,7 @@ ON CONFLICT (id) DO NOTHING;
         enabledAtMs: enabled ? (state.loyaltyConfig.enabledAtMs || Date.now()) : 0
       };
       try {
-        localStorage.setItem(STORAGE_KEYS.LOYALTY_CONFIG, JSON.stringify(state.loyaltyConfig));
+        safeStorageSet(STORAGE_KEYS.LOYALTY_CONFIG, JSON.stringify(state.loyaltyConfig));
       } catch (_) {}
       const lbl = document.getElementById("set-loyalty-status-label");
       if (lbl) lbl.textContent = state.loyaltyConfig.enabled ? "Aktif (ON)" : "Nonaktif (OFF)";
@@ -4840,11 +5792,15 @@ ON CONFLICT (id) DO NOTHING;
       const phoneEl = document.getElementById("set-store-phone");
       const addrEl = document.getElementById("set-store-address");
       const noteEl = document.getElementById("set-receipt-note");
+      const geminiEl = document.getElementById("set-gemini-api-key");
+      const retentionEl = document.getElementById("set-retention-days");
       if (ownerEl) ownerEl.value = state.ownerBackup?.nama || state.user?.nama || "";
       if (storeEl) storeEl.value = state.settings?.nama_warung || "Kasir KU";
       if (phoneEl) phoneEl.value = normalizePhone08Safe(state.settings?.no_telepon || state.coinPhone || "") || state.settings?.no_telepon || "";
       if (addrEl) addrEl.value = state.settings?.alamat || "";
       if (noteEl) noteEl.value = state.settings?.catatan_struk || "Terima kasih telah berbelanja!";
+      if (geminiEl) geminiEl.value = safeStorageGet(STORAGE_KEYS.GEMINI_API_KEY, "") || "";
+      if (retentionEl) retentionEl.value = String(clampRetentionDays(state.retentionDays));
 
       const usersBody = document.getElementById("settings-users-rows");
       if (usersBody) {
@@ -4861,9 +5817,13 @@ ON CONFLICT (id) DO NOTHING;
       }
     }
 
-    function copyGoogleSitesHtml() {
+    async function copyGoogleSitesHtml() {
       const code = buildGoogleSitesEmbedHtml(state.webEmbedUrl);
-      navigator.clipboard?.writeText(code);
+      if (!isValidPublicWebUrl(state.webEmbedUrl)) {
+        await copySelfContainedGoogleSitesHtml();
+        return;
+      }
+      await safeCopyText(code);
       showAlert("app-toast", "Kode HTML Embed Google Sites berhasil disalin.", "success");
     }
 
@@ -4875,11 +5835,12 @@ ON CONFLICT (id) DO NOTHING;
           <li>Buka project <strong>Google Sites</strong> Anda di browser.</li>
           <li>Pilih tab <strong>Sisipkan (Insert)</strong> di panel sebelah kanan, lalu klik <strong>Sematkan (Embed)</strong>.</li>
           <li>Pilih tab <strong>Sematkan Kode (Embed Code)</strong>, bukan tab "Berdasarkan URL".</li>
-          <li>Klik tombol <strong>Salin Kode HTML</strong> di Pengaturan Kasir KU, lalu tempelkan ke kotak kode dan klik <strong>Berikutnya &rarr; Sisipkan</strong>.</li>
-          <li>Tarik sudut kotak hingga memenuhi lebar halaman, lalu klik <strong>Publikasikan</strong>.</li>
+          <li>Jika belum punya hosting HTTPS, klik <strong>Salin HTML Langsung (Tanpa Hosting)</strong>. Jika sudah hosting HTTPS, klik <strong>Salin Kode Iframe</strong>.</li>
+          <li>Tempelkan ke kotak kode, klik <strong>Berikutnya &rarr; Sisipkan</strong>, tarik hingga memenuhi lebar halaman, lalu klik <strong>Publikasikan</strong>.</li>
         </ol>
-        <div style="display:flex; gap:8px;">
-          <button type="button" class="btn btn-outline" style="flex:1;" onclick="copyGoogleSitesHtml()">Salin Kode HTML</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-success" style="flex:1;" onclick="copySelfContainedGoogleSitesHtml()">Salin HTML Langsung</button>
+          <button type="button" class="btn btn-outline" style="flex:1;" onclick="copyGoogleSitesHtml()">Salin Kode Iframe</button>
           <button type="button" class="btn btn-primary" style="flex:1;" onclick="closeModal()">Mengerti</button>
         </div>
       `);

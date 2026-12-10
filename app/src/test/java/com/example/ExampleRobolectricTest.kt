@@ -742,6 +742,9 @@ class ExampleRobolectricTest {
             assertEquals(com.example.data.remote.StartupDestination.MODE_SELECT, repo.resolveStartupDestination())
 
             prefs.setSelectedUserRole("OWNER")
+            assertEquals(com.example.data.remote.StartupDestination.DATABASE_SELECT, repo.resolveStartupDestination())
+
+            repo.startLocalLimitedDatabase().getOrThrow()
             assertEquals(com.example.data.remote.StartupDestination.OWNER_MAIN, repo.resolveStartupDestination())
             assertEquals("Kasir KU", prefs.sessionFlow.first().connectionLabel)
 
@@ -753,7 +756,7 @@ class ExampleRobolectricTest {
             assertEquals(com.example.data.remote.StartupDestination.LOGIN, repo.resolveStartupDestination())
 
             repo.disconnectDatabase()
-            assertEquals(com.example.data.remote.StartupDestination.OWNER_MAIN, repo.resolveStartupDestination())
+            assertEquals(com.example.data.remote.StartupDestination.DATABASE_SELECT, repo.resolveStartupDestination())
         } finally {
             prefs.setSelectedUserRole("")
             repo.disconnectDatabase()
@@ -845,7 +848,7 @@ class ExampleRobolectricTest {
         )
         try {
             prefs.setSelectedUserRole("KARYAWAN")
-            assertEquals(com.example.data.remote.StartupDestination.KARYAWAN_CONNECT, repo.resolveStartupDestination())
+            assertEquals(com.example.data.remote.StartupDestination.DATABASE_SELECT, repo.resolveStartupDestination())
 
             prefs.setSelectedUserRole("OWNER")
             prefs.saveDatabaseConnection(
@@ -854,7 +857,7 @@ class ExampleRobolectricTest {
                 storageBucket = "",
                 databaseId = "DEMO_MODE_DB"
             )
-            assertEquals(com.example.data.remote.StartupDestination.OWNER_MAIN, repo.resolveStartupDestination())
+            assertEquals(com.example.data.remote.StartupDestination.DATABASE_SELECT, repo.resolveStartupDestination())
 
             repo.disconnectDatabase()
 
@@ -2211,4 +2214,195 @@ class ExampleRobolectricTest {
         assertTrue(pages.contains(com.example.ui.screens.TambahanSubPage.SCANNER))
         assertTrue(pages.indexOf(com.example.ui.screens.TambahanSubPage.QR_CODE) != pages.indexOf(com.example.ui.screens.TambahanSubPage.SCANNER))
     }
+
+    @Test
+    fun `offlineCoinFailureCodecRoundTripsCleanly under Robolectric`() {
+        val records = listOf(
+            com.example.domain.model.OfflineCoinFailureRecord(
+                id = "FAIL-1",
+                refCode = "TRX-9001",
+                actionType = "TRANSAKSI",
+                phone08 = "081234567890",
+                errorMessage = "Saldo koin tidak mencukupi.",
+                failedAtMs = 1_765_159_200_000L
+            ),
+            com.example.domain.model.OfflineCoinFailureRecord(
+                id = "FAIL-2",
+                refCode = "EXP-9002",
+                actionType = "EKSPOR",
+                phone08 = "081234567890",
+                errorMessage = "Akun client diblokir.",
+                failedAtMs = 1_765_159_260_000L
+            )
+        )
+        val encoded = com.example.domain.model.CoinCacheCodec.encodeOfflineCoinFailures(records)
+        val decoded = com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("TRX-9001", decoded[0].refCode)
+        assertEquals("TRANSAKSI", decoded[0].actionType)
+        assertEquals("Saldo koin tidak mencukupi.", decoded[0].errorMessage)
+        assertEquals("EXP-9002", decoded[1].refCode)
+        assertTrue(com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures("").isEmpty())
+    }
+
+    @Test
+    fun `buat pesanan supports partial dp, full dp settle confirmation, and preserves metadata on settlement`() = kotlinx.coroutines.runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val db = com.example.data.local.KasirDatabase.getInstance(app)
+        val dao = db.kasirDao()
+        val prefs = com.example.data.local.SessionPreferences(app)
+        val repo = KasirRepository(
+            context = app,
+            dao = dao,
+            sessionPrefs = prefs
+        )
+        try {
+            repo.startLocalLimitedDatabase().getOrThrow()
+            prefs.saveCoinWaPhone("081234567890")
+            dao.upsertProduct(
+                com.example.data.local.ProductEntity(
+                    id = "PRD-DP-1",
+                    kodeBarcode = "899111",
+                    namaProduk = "Kue Tart",
+                    kategori = "Bakery",
+                    hargaBeli = 50_000L,
+                    hargaJual = 100_000L,
+                    stok = 10,
+                    satuan = "box",
+                    fotoUrl = "",
+                    pendingSync = false
+                )
+            )
+            val viewModel = KasirViewModel(app)
+            val cartLine = CartItem("PRD-DP-1", "899111", "Kue Tart", 100_000L, 1, "box")
+
+            // 1. Partial DP (40.000 of 100.000) keeps Pending and preserves metadata
+            var partialOrder: TransactionRecord? = null
+            viewModel.checkoutOrder(
+                mode = com.example.domain.model.PaymentOrderMode.BUAT_PESANAN,
+                paymentMethod = "Tunai",
+                paidAmount = 0L,
+                customerName = "Rina",
+                customerPhone = "081234567890",
+                customerNote = "Pakai lilin 5",
+                mergeOrderIds = emptySet(),
+                customCartItems = listOf(cartLine),
+                dpAmount = 40_000L,
+                autoSettleFullDp = false
+            ) { partialOrder = it }
+            repeat(50) {
+                if (partialOrder != null) return@repeat
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(50)
+            }
+
+            val savedPartial = dao.getTransactionsOnce().firstOrNull { it.idTransaksi == partialOrder?.idTransaksi }?.toDomain()
+            assertNotNull(savedPartial)
+            assertEquals("Pending", savedPartial?.status)
+            assertEquals(40_000L, savedPartial?.bayar)
+            assertEquals(0L, savedPartial?.kembalian)
+            assertEquals("Pakai lilin 5", savedPartial?.parseCustomerNote())
+
+            // 2. Settle pending order computes remainingDue = 60.000, adds 70.000 -> change 10.000, bayar 110.000, and keeps note
+            var settledOrder: TransactionRecord? = null
+            viewModel.settlePendingOrder(
+                order = savedPartial!!,
+                paymentMethod = "Tunai",
+                paidAmount = 70_000L
+            ) { settledOrder = it }
+            repeat(50) {
+                if (settledOrder != null) return@repeat
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(50)
+            }
+
+            val savedSettled = dao.getTransactionsOnce().firstOrNull { it.idTransaksi == settledOrder?.idTransaksi }?.toDomain()
+            assertEquals("Selesai", savedSettled?.status)
+            assertEquals(110_000L, savedSettled?.bayar)
+            assertEquals(10_000L, savedSettled?.kembalian)
+            assertEquals("Pakai lilin 5", savedSettled?.parseCustomerNote())
+            assertEquals("Rina", savedSettled?.parseCustomerName())
+
+            // 3. Buat Pesanan with DP >= Total and autoSettleFullDp = true settles directly to Selesai
+            var fullDpSettled: TransactionRecord? = null
+            viewModel.checkoutOrder(
+                mode = com.example.domain.model.PaymentOrderMode.BUAT_PESANAN,
+                paymentMethod = "Tunai",
+                paidAmount = 0L,
+                customerName = "Doni",
+                mergeOrderIds = emptySet(),
+                customCartItems = listOf(cartLine),
+                dpAmount = 120_000L,
+                autoSettleFullDp = true
+            ) { fullDpSettled = it }
+            repeat(50) {
+                if (fullDpSettled != null) return@repeat
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(50)
+            }
+
+            val savedFull = dao.getTransactionsOnce().firstOrNull { it.idTransaksi == fullDpSettled?.idTransaksi }?.toDomain()
+            assertEquals("Selesai", savedFull?.status)
+            assertEquals(120_000L, savedFull?.bayar)
+            assertEquals(20_000L, savedFull?.kembalian)
+        } finally {
+            prefs.saveCoinWaPhone("")
+            prefs.savePendingCoinEventsJson("")
+            repo.disconnectDatabase()
+        }
+    }
+
+    @Test
+    fun `room retention prunes old settled transactions while preserving pending and hutang`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.KasirDatabase::class.java
+        ).addMigrations(
+            com.example.data.local.KasirDatabase.MIGRATION_1_2,
+            com.example.data.local.KasirDatabase.MIGRATION_2_3,
+            com.example.data.local.KasirDatabase.MIGRATION_3_4,
+            com.example.data.local.KasirDatabase.MIGRATION_4_5,
+            com.example.data.local.KasirDatabase.MIGRATION_5_6,
+            com.example.data.local.KasirDatabase.MIGRATION_6_7,
+            com.example.data.local.KasirDatabase.MIGRATION_7_8,
+            com.example.data.local.KasirDatabase.MIGRATION_8_9
+        ).allowMainThreadQueries().build()
+        try {
+            val dao = db.kasirDao()
+            val oldSettled = com.example.data.local.TransactionEntity(
+                idTransaksi = "TRX-OLD-DONE",
+                tanggal = "2024-01-01",
+                waktu = "10:00",
+                kasir = "Owner",
+                metodePesanan = "Bayar Langsung",
+                metodeBayar = "Tunai",
+                totalHarga = 50_000L,
+                bayar = 50_000L,
+                kembalian = 0L,
+                status = "Selesai",
+                detailItemJson = "[]",
+                pendingSync = false
+            )
+            val oldPending = oldSettled.copy(idTransaksi = "TRX-OLD-PEND", status = "Pending")
+            val oldHutang = oldSettled.copy(idTransaksi = "TRX-OLD-HUT", status = "Hutang")
+            val recentSettled = oldSettled.copy(
+                idTransaksi = "TRX-NEW-DONE",
+                tanggal = com.example.util.Formatters.todayDate()
+            )
+            dao.insertTransactions(listOf(oldSettled, oldPending, oldHutang, recentSettled))
+
+            val deletedCount = dao.pruneOldSyncedTransactions("2025-01-01")
+            assertEquals(1, deletedCount)
+
+            val remainingIds = dao.getTransactionsOnce().map { it.idTransaksi }.toSet()
+            assertFalse(remainingIds.contains("TRX-OLD-DONE"))
+            assertTrue(remainingIds.contains("TRX-OLD-PEND"))
+            assertTrue(remainingIds.contains("TRX-OLD-HUT"))
+            assertTrue(remainingIds.contains("TRX-NEW-DONE"))
+        } finally {
+            db.close()
+        }
+    }
 }
+

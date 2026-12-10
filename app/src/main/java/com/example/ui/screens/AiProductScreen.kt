@@ -489,10 +489,12 @@ fun AiProductScreen(
                     }
                 }
 
+                val aiImageCooldownSec by viewModel.aiImageCooldownSec.collectAsStateWithLifecycle()
                 items.forEachIndexed { index, item ->
                     AiDraftItemCard(
                         index = index,
                         item = item,
+                        cooldownSec = aiImageCooldownSec,
                         existingCategories = existingCategories,
                         onUpdate = { transform -> viewModel.updateAiProductItem(item.id, transform) },
                         onRegeneratePhoto = { customPrompt ->
@@ -571,6 +573,7 @@ fun AiProductScreen(
 private fun AiDraftItemCard(
     index: Int,
     item: AiProductDraftItemUi,
+    cooldownSec: Int,
     existingCategories: List<String>,
     onUpdate: ((AiProductDraftItemUi) -> AiProductDraftItemUi) -> Unit,
     onRegeneratePhoto: (String) -> Unit,
@@ -726,13 +729,16 @@ private fun AiDraftItemCard(
             ) {
                 OutlinedButton(
                     onClick = { onRegeneratePhoto(imagePromptText) },
-                    enabled = !item.isGeneratingImage,
+                    enabled = !item.isGeneratingImage && cooldownSec == 0,
                     modifier = Modifier.weight(1f).height(46.dp).testTag("ai_regenerate_image_button_$index"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Buat Ulang Foto", maxLines = 1)
+                    Text(
+                        text = if (cooldownSec > 0) "Tunggu ${cooldownSec}d" else "Coba Lagi / Generate Ulang",
+                        maxLines = 1
+                    )
                 }
                 if (item.localImageUri.isNotBlank()) {
                     OutlinedButton(

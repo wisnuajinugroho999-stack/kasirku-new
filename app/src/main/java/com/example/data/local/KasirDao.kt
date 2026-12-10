@@ -231,6 +231,11 @@ interface KasirDao {
     @Query("DELETE FROM transactions WHERE idTransaksi IN (:ids)")
     suspend fun deleteTransactionsByIds(ids: List<String>)
 
+    @Query(
+        "DELETE FROM transactions WHERE pendingSync = 0 AND status NOT IN ('Pending', 'Hutang') AND tanggal != '' AND tanggal < :cutoffDate"
+    )
+    suspend fun pruneOldSyncedTransactions(cutoffDate: String): Int
+
     @Query("DELETE FROM transactions")
     suspend fun clearTransactions()
 

@@ -74,13 +74,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.DashboardQuickMenu
+import com.example.domain.model.NotificationSeverity
+import com.example.ui.components.ClientPromoBanner
 import com.example.ui.components.CoinLetterBadge
 import com.example.ui.components.CoinTopupSuccessDialog
 import com.example.ui.components.HeaderCoinSummaryChip
+import com.example.ui.components.HeaderNotificationBellButton
+import com.example.ui.components.HeaderNotificationCenterDialog
+import com.example.ui.components.HeaderNotificationStrip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
-import com.example.ui.components.TopLowCoinNotificationOverlay
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
@@ -129,11 +133,15 @@ fun OwnerMainScreen(
     val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
     val topupSuccessNotice by viewModel.coinTopupSuccessNotice.collectAsStateWithLifecycle()
     val shouldAutoOpenSetupCloud by viewModel.shouldAutoOpenSetupCloud.collectAsStateWithLifecycle()
-    val showTopLowCoinBanner by viewModel.showTopLowCoinBanner.collectAsStateWithLifecycle()
+    val headerNotifications by viewModel.headerNotifications.collectAsStateWithLifecycle()
+    val activeHeaderBanner by viewModel.activeHeaderBanner.collectAsStateWithLifecycle()
+    val offlineCoinFailures by viewModel.offlineCoinFailures.collectAsStateWithLifecycle()
+    val unreadHeaderCount by viewModel.unreadHeaderNotificationCount.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var currentPage by remember { mutableStateOf(OwnerPage.DASHBOARD) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(shouldAutoOpenSetupCloud) {
         if (shouldAutoOpenSetupCloud) {
@@ -332,9 +340,19 @@ fun OwnerMainScreen(
                             HeaderCoinSummaryChip(
                                 coinState = coinState,
                                 onClick = { currentPage = OwnerPage.PUSAT_COIN },
-                                modifier = Modifier.padding(end = 6.dp)
+                                modifier = Modifier.padding(end = 2.dp)
                             )
                         }
+                        HeaderNotificationBellButton(
+                            unreadCount = unreadHeaderCount,
+                            hasError = offlineCoinFailures.isNotEmpty() || headerNotifications.any {
+                                !it.isRead && it.severity == NotificationSeverity.ERROR
+                            },
+                            onClick = {
+                                viewModel.markAllHeaderNotificationsRead()
+                                showNotificationsDialog = true
+                            }
+                        )
                         SyncStatusPill(
                             syncStatus = syncStatus,
                             pendingCount = pendingSyncCount,
@@ -357,11 +375,29 @@ fun OwnerMainScreen(
                     .padding(top = innerPadding.calculateTopPadding())
             ) {
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.65f))
+                HeaderNotificationStrip(
+                    notification = activeHeaderBanner,
+                    onActionClick = { targetAction ->
+                        when (targetAction) {
+                            "PUSAT_COIN" -> currentPage = OwnerPage.PUSAT_COIN
+                            "SETUP_CLOUD" -> currentPage = OwnerPage.SETUP_CLOUD
+                        }
+                    },
+                    onDismiss = { viewModel.dismissActiveHeaderBanner() }
+                )
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
                     isLocalLimitedMode = session.isLocalLimitedMode,
                     localDailyUsed = localDailyUsed
+                )
+                ClientPromoBanner(
+                    packages = coinState.packages,
+                    viewModel = viewModel,
+                    onPromoClicked = { pkg ->
+                        viewModel.selectPromoPackage(pkg.id)
+                        currentPage = OwnerPage.PUSAT_COIN
+                    }
                 )
                 AnimatedContent(
                     targetState = currentPage,
@@ -491,16 +527,25 @@ fun OwnerMainScreen(
         }
     }
 
-    TopLowCoinNotificationOverlay(
-        visible = showTopLowCoinBanner,
-        coinState = coinState,
-        onOpenPusatCoin = {
-            viewModel.dismissTopLowCoinBanner()
-            currentPage = OwnerPage.PUSAT_COIN
-        },
-        onDismiss = { viewModel.dismissTopLowCoinBanner() }
-    )
     } // end root Box
+
+    if (showNotificationsDialog) {
+        HeaderNotificationCenterDialog(
+            notifications = headerNotifications,
+            offlineCoinFailures = offlineCoinFailures,
+            onDismissFailure = { viewModel.dismissOfflineCoinFailure(it) },
+            onClearAllFailures = { viewModel.clearOfflineCoinFailures() },
+            onDismissNotification = { viewModel.dismissHeaderNotification(it) },
+            onClearAllNotifications = { viewModel.clearAllHeaderNotifications() },
+            onNavigateTarget = { target ->
+                when (target) {
+                    "PUSAT_COIN" -> currentPage = OwnerPage.PUSAT_COIN
+                    "SETUP_CLOUD" -> currentPage = OwnerPage.SETUP_CLOUD
+                }
+            },
+            onDismiss = { showNotificationsDialog = false }
+        )
+    }
 
     topupSuccessNotice?.let { notice ->
         CoinTopupSuccessDialog(

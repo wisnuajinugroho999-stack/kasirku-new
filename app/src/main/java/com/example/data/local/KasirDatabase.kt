@@ -36,21 +36,351 @@ abstract class KasirDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: KasirDatabase? = null
 
+        private fun ensureTableColumns(
+            db: SupportSQLiteDatabase,
+            tableName: String,
+            columns: List<Pair<String, String>>
+        ) {
+            val existing = HashSet<String>()
+            db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0) existing.add(cursor.getString(nameIdx))
+                }
+            }
+            columns.forEach { (colName, colDef) ->
+                if (colName !in existing) {
+                    db.execSQL("ALTER TABLE `$tableName` ADD COLUMN `$colName` $colDef")
+                }
+            }
+        }
+
+        private fun ensureCoreAndExtendedTablesV5(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `users` (
+                    `id` TEXT NOT NULL,
+                    `nama` TEXT NOT NULL,
+                    `username` TEXT NOT NULL,
+                    `password` TEXT NOT NULL,
+                    `role` TEXT NOT NULL,
+                    `email` TEXT NOT NULL,
+                    `fotoUrl` TEXT NOT NULL,
+                    `noTelepon` TEXT NOT NULL DEFAULT '',
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `customers` (
+                    `id` TEXT NOT NULL,
+                    `nama` TEXT NOT NULL,
+                    `noTelepon` TEXT NOT NULL DEFAULT '',
+                    `alamat` TEXT NOT NULL DEFAULT '',
+                    `catatan` TEXT NOT NULL DEFAULT '',
+                    `totalTransaksi` INTEGER NOT NULL DEFAULT 0,
+                    `totalBelanja` INTEGER NOT NULL DEFAULT 0,
+                    `totalHutang` INTEGER NOT NULL DEFAULT 0,
+                    `loyaltyPoints` INTEGER NOT NULL DEFAULT 0,
+                    `creditBalance` INTEGER NOT NULL DEFAULT 0,
+                    `tierOverride` TEXT NOT NULL DEFAULT '',
+                    `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_nama` ON `customers` (`nama`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_noTelepon` ON `customers` (`noTelepon`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `products` (
+                    `id` TEXT NOT NULL,
+                    `kodeBarcode` TEXT NOT NULL,
+                    `namaProduk` TEXT NOT NULL,
+                    `kategori` TEXT NOT NULL,
+                    `hargaBeli` INTEGER NOT NULL,
+                    `hargaJual` INTEGER NOT NULL,
+                    `stok` INTEGER NOT NULL,
+                    `satuan` TEXT NOT NULL,
+                    `fotoUrl` TEXT NOT NULL,
+                    `expiredDate` TEXT NOT NULL DEFAULT '',
+                    `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_products_kodeBarcode` ON `products` (`kodeBarcode`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_products_kategori` ON `products` (`kategori`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `transactions` (
+                    `idTransaksi` TEXT NOT NULL,
+                    `tanggal` TEXT NOT NULL,
+                    `waktu` TEXT NOT NULL,
+                    `kasir` TEXT NOT NULL,
+                    `metodePesanan` TEXT NOT NULL,
+                    `metodeBayar` TEXT NOT NULL,
+                    `totalHarga` INTEGER NOT NULL,
+                    `bayar` INTEGER NOT NULL,
+                    `kembalian` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `detailItemJson` TEXT NOT NULL,
+                    `customerId` TEXT,
+                    `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`idTransaksi`),
+                    FOREIGN KEY(`customerId`) REFERENCES `customers`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_tanggal` ON `transactions` (`tanggal`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_status` ON `transactions` (`status`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_customerId` ON `transactions` (`customerId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `transaction_items` (
+                    `itemId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `transactionId` TEXT NOT NULL,
+                    `productId` TEXT NOT NULL,
+                    `kodeBarcode` TEXT NOT NULL,
+                    `namaProduk` TEXT NOT NULL,
+                    `hargaJual` INTEGER NOT NULL,
+                    `qty` INTEGER NOT NULL,
+                    `satuan` TEXT NOT NULL,
+                    `subtotal` INTEGER NOT NULL,
+                    FOREIGN KEY(`transactionId`) REFERENCES `transactions`(`idTransaksi`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_items_transactionId` ON `transaction_items` (`transactionId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_items_productId` ON `transaction_items` (`productId`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `cash_flows` (
+                    `idKas` TEXT NOT NULL,
+                    `tanggal` TEXT NOT NULL,
+                    `waktu` TEXT NOT NULL,
+                    `jenisTransaksi` TEXT NOT NULL,
+                    `metode` TEXT NOT NULL,
+                    `nominal` INTEGER NOT NULL,
+                    `keterangan` TEXT NOT NULL,
+                    `inputOleh` TEXT NOT NULL,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`idKas`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `store_settings` (
+                    `id` INTEGER NOT NULL,
+                    `namaWarung` TEXT NOT NULL,
+                    `alamat` TEXT NOT NULL,
+                    `noTelepon` TEXT NOT NULL,
+                    `catatanStruk` TEXT NOT NULL,
+                    `logoUrl` TEXT NOT NULL,
+                    `printerModul` TEXT NOT NULL,
+                    `printerTipe` TEXT NOT NULL,
+                    `kertasUkuran` TEXT NOT NULL,
+                    `tampilAlamat` INTEGER NOT NULL,
+                    `tampilTelp` INTEGER NOT NULL,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `suppliers` (
+                    `id` TEXT NOT NULL,
+                    `nama` TEXT NOT NULL,
+                    `kontak` TEXT NOT NULL DEFAULT '',
+                    `noTelepon` TEXT NOT NULL DEFAULT '',
+                    `alamat` TEXT NOT NULL DEFAULT '',
+                    `kategoriPasokan` TEXT NOT NULL DEFAULT '',
+                    `catatan` TEXT NOT NULL DEFAULT '',
+                    `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_suppliers_nama` ON `suppliers` (`nama`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `stock_movements` (
+                    `id` TEXT NOT NULL,
+                    `productId` TEXT NOT NULL,
+                    `namaProduk` TEXT NOT NULL,
+                    `jenis` TEXT NOT NULL,
+                    `qtyPerubahan` INTEGER NOT NULL,
+                    `stokSebelum` INTEGER NOT NULL,
+                    `stokSesudah` INTEGER NOT NULL,
+                    `hargaSatuan` INTEGER NOT NULL DEFAULT 0,
+                    `supplierId` TEXT NOT NULL DEFAULT '',
+                    `supplierNama` TEXT NOT NULL DEFAULT '',
+                    `noReferensi` TEXT NOT NULL DEFAULT '',
+                    `catatan` TEXT NOT NULL DEFAULT '',
+                    `tanggal` TEXT NOT NULL,
+                    `waktu` TEXT NOT NULL,
+                    `petugas` TEXT NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_movements_productId` ON `stock_movements` (`productId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_movements_tanggal` ON `stock_movements` (`tanggal`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_movements_jenis` ON `stock_movements` (`jenis`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `stock_opname` (
+                    `id` TEXT NOT NULL,
+                    `tanggal` TEXT NOT NULL,
+                    `waktu` TEXT NOT NULL,
+                    `productId` TEXT NOT NULL,
+                    `namaProduk` TEXT NOT NULL,
+                    `stokSistem` INTEGER NOT NULL,
+                    `stokFisik` INTEGER NOT NULL,
+                    `selisih` INTEGER NOT NULL,
+                    `nilaiSelisih` INTEGER NOT NULL,
+                    `catatan` TEXT NOT NULL DEFAULT '',
+                    `petugas` TEXT NOT NULL DEFAULT '',
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_opname_productId` ON `stock_opname` (`productId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_opname_tanggal` ON `stock_opname` (`tanggal`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `product_discounts` (
+                    `productId` TEXT NOT NULL,
+                    `productName` TEXT NOT NULL,
+                    `discountType` TEXT NOT NULL DEFAULT 'PERCENT',
+                    `discountValue` INTEGER NOT NULL DEFAULT 0,
+                    `active` INTEGER NOT NULL DEFAULT 1,
+                    `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`productId`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `activity_logs` (
+                    `id` TEXT NOT NULL,
+                    `userId` TEXT NOT NULL,
+                    `userName` TEXT NOT NULL,
+                    `userRole` TEXT NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `actionTitle` TEXT NOT NULL,
+                    `description` TEXT NOT NULL,
+                    `tanggal` TEXT NOT NULL,
+                    `waktu` TEXT NOT NULL,
+                    `createdAtMs` INTEGER NOT NULL DEFAULT 0,
+                    `pendingSync` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_activity_logs_tanggal` ON `activity_logs` (`tanggal`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_activity_logs_userRole` ON `activity_logs` (`userRole`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_activity_logs_category` ON `activity_logs` (`category`)")
+        }
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCoreAndExtendedTablesV5(db)
+                ensureTableColumns(
+                    db,
+                    "products",
+                    listOf("updatedAtMs" to "INTEGER NOT NULL DEFAULT 0", "pendingSync" to "INTEGER NOT NULL DEFAULT 0")
+                )
+                ensureTableColumns(
+                    db,
+                    "transactions",
+                    listOf(
+                        "customerId" to "TEXT",
+                        "updatedAtMs" to "INTEGER NOT NULL DEFAULT 0",
+                        "pendingSync" to "INTEGER NOT NULL DEFAULT 0"
+                    )
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCoreAndExtendedTablesV5(db)
+                ensureTableColumns(
+                    db,
+                    "customers",
+                    listOf("updatedAtMs" to "INTEGER NOT NULL DEFAULT 0", "pendingSync" to "INTEGER NOT NULL DEFAULT 0")
+                )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCoreAndExtendedTablesV5(db)
+                ensureTableColumns(
+                    db,
+                    "suppliers",
+                    listOf("updatedAtMs" to "INTEGER NOT NULL DEFAULT 0", "pendingSync" to "INTEGER NOT NULL DEFAULT 0")
+                )
+                ensureTableColumns(
+                    db,
+                    "stock_movements",
+                    listOf("updatedAtMs" to "INTEGER NOT NULL DEFAULT 0", "pendingSync" to "INTEGER NOT NULL DEFAULT 0")
+                )
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensureCoreAndExtendedTablesV5(db)
+                ensureTableColumns(
+                    db,
+                    "product_discounts",
+                    listOf("updatedAtMs" to "INTEGER NOT NULL DEFAULT 0", "pendingSync" to "INTEGER NOT NULL DEFAULT 0")
+                )
+            }
+        }
+
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE store_settings ADD COLUMN serviceFeeEnabled INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE store_settings ADD COLUMN serviceFeeName TEXT NOT NULL DEFAULT 'Biaya Layanan'")
-                db.execSQL("ALTER TABLE store_settings ADD COLUMN serviceFeeType TEXT NOT NULL DEFAULT 'NOMINAL'")
-                db.execSQL("ALTER TABLE store_settings ADD COLUMN serviceFeeValue INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE store_settings ADD COLUMN taxEnabled INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE store_settings ADD COLUMN taxName TEXT NOT NULL DEFAULT 'Pajak'")
-                db.execSQL("ALTER TABLE store_settings ADD COLUMN taxPercent REAL NOT NULL DEFAULT 0.0")
+                ensureTableColumns(
+                    db,
+                    "store_settings",
+                    listOf(
+                        "serviceFeeEnabled" to "INTEGER NOT NULL DEFAULT 0",
+                        "serviceFeeName" to "TEXT NOT NULL DEFAULT 'Biaya Layanan'",
+                        "serviceFeeType" to "TEXT NOT NULL DEFAULT 'NOMINAL'",
+                        "serviceFeeValue" to "INTEGER NOT NULL DEFAULT 0",
+                        "taxEnabled" to "INTEGER NOT NULL DEFAULT 0",
+                        "taxName" to "TEXT NOT NULL DEFAULT 'Pajak'",
+                        "taxPercent" to "REAL NOT NULL DEFAULT 0.0"
+                    )
+                )
             }
         }
 
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE products ADD COLUMN expiredDate TEXT NOT NULL DEFAULT ''")
+                ensureTableColumns(db, "products", listOf("expiredDate" to "TEXT NOT NULL DEFAULT ''"))
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `tutup_kasir` (
@@ -80,9 +410,15 @@ abstract class KasirDatabase : RoomDatabase() {
 
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE customers ADD COLUMN loyaltyPoints INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE customers ADD COLUMN creditBalance INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE customers ADD COLUMN tierOverride TEXT NOT NULL DEFAULT ''")
+                ensureTableColumns(
+                    db,
+                    "customers",
+                    listOf(
+                        "loyaltyPoints" to "INTEGER NOT NULL DEFAULT 0",
+                        "creditBalance" to "INTEGER NOT NULL DEFAULT 0",
+                        "tierOverride" to "TEXT NOT NULL DEFAULT ''"
+                    )
+                )
 
                 db.execSQL(
                     """
@@ -142,7 +478,7 @@ abstract class KasirDatabase : RoomDatabase() {
 
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE users ADD COLUMN noTelepon TEXT NOT NULL DEFAULT ''")
+                ensureTableColumns(db, "users", listOf("noTelepon" to "TEXT NOT NULL DEFAULT ''"))
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `custom_items_history` (
@@ -167,10 +503,16 @@ abstract class KasirDatabase : RoomDatabase() {
                     context.applicationContext,
                     KasirDatabase::class.java,
                     "kasir_ku_cache.db"
-                ).addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
-                    .fallbackToDestructiveMigration(true)
-                    .build()
-                    .also { INSTANCE = it }
+                ).addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                    MIGRATION_7_8,
+                    MIGRATION_8_9
+                ).build().also { INSTANCE = it }
             }
         }
     }

@@ -16,8 +16,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -45,6 +48,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,6 +76,8 @@ import com.example.domain.model.CoinOrderSummary
 import com.example.domain.model.CoinPackage
 import com.example.domain.model.CoinPaymentInfo
 import com.example.domain.model.CoinServerConfig
+import com.example.domain.model.OfflineCoinFailureRecord
+import com.example.domain.model.computeDynamicPackagePrice
 import com.example.ui.components.CoinLetterBadge
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DangerRedContainer
@@ -100,6 +107,8 @@ fun PusatCoinScreen(
     val context = LocalContext.current
     val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
+    val promoHighlightPackageId by viewModel.promoHighlightPackageId.collectAsStateWithLifecycle()
+    val offlineCoinFailures by viewModel.offlineCoinFailures.collectAsStateWithLifecycle()
     val syncedPhone = coinState.phone08.ifBlank { storeSettings.noTelepon }
 
     val snapshot = coinState.statusSnapshot
@@ -107,7 +116,46 @@ fun PusatCoinScreen(
     val paymentInfo = snapshot?.paymentInfo ?: CoinPaymentInfo()
     val activeOrder = coinState.activeOrder
 
+    val topUpPackages = remember(coinState.packages) {
+        coinState.packages.filter { it.packageType.equals("COIN", ignoreCase = true) }
+    }
+    val unlimitedPackages = remember(coinState.packages) {
+        coinState.packages.filter { !it.packageType.equals("COIN", ignoreCase = true) }
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(promoHighlightPackageId, topUpPackages, unlimitedPackages) {
+        val targetId = promoHighlightPackageId ?: return@LaunchedEffect
+        var baseOffset = 1 // header card
+        if (!coinState.lastError.isNullOrBlank()) baseOffset++
+        if (coinState.pendingOfflineCoinCount > 0) baseOffset++
+        if (offlineCoinFailures.isNotEmpty()) baseOffset++
+        if (client != null) {
+            if (client.isExhaustedOrBlocked || client.isLowWarning) baseOffset++
+            baseOffset++ // breakdown panel
+        }
+        if (activeOrder != null) baseOffset++
+        baseOffset++ // packages header
+        val topIdx = topUpPackages.indexOfFirst { it.id == targetId }
+        if (topIdx >= 0) {
+            val targetIdx = baseOffset + 1 + topIdx // +1 for "Paket Top Up Koin" header
+            listState.animateScrollToItem(targetIdx)
+        } else {
+            val unlIdx = unlimitedPackages.indexOfFirst { it.id == targetId }
+            if (unlIdx >= 0) {
+                var offsetBeforeUnl = baseOffset
+                if (topUpPackages.isNotEmpty()) {
+                    offsetBeforeUnl += 1 + topUpPackages.size
+                    if (unlimitedPackages.isNotEmpty()) offsetBeforeUnl += 1 // divider
+                }
+                val targetIdx = offsetBeforeUnl + 1 + unlIdx // +1 for "Paket Unlimited" header
+                listState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(SlateBackground),
@@ -241,6 +289,16 @@ fun PusatCoinScreen(
             }
         }
 
+        if (offlineCoinFailures.isNotEmpty()) {
+            item {
+                OfflineCoinFailuresCard(
+                    failures = offlineCoinFailures,
+                    onDismissFailure = { viewModel.dismissOfflineCoinFailure(it) },
+                    onClearAll = { viewModel.clearOfflineCoinFailures() }
+                )
+            }
+        }
+
         if (client != null) {
             if (client.isExhaustedOrBlocked) {
                 item {
@@ -333,9 +391,6 @@ fun PusatCoinScreen(
             }
         }
 
-        val topUpPackages = coinState.packages.filter { it.packageType.equals("COIN", ignoreCase = true) }
-        val unlimitedPackages = coinState.packages.filter { !it.packageType.equals("COIN", ignoreCase = true) }
-
         if (topUpPackages.isNotEmpty()) {
             item {
                 Text(
@@ -346,11 +401,23 @@ fun PusatCoinScreen(
                 )
             }
             items(topUpPackages, key = { it.id }) { pkg ->
+                val pendingOrderForPkg = snapshot?.recentOrders.orEmpty().firstOrNull {
+                    it.packageId == pkg.id && it.status.equals("PENDING", ignoreCase = true)
+                }
                 CoinPackageCard(
                     pkg = pkg,
+                    isHighlighted = pkg.id == promoHighlightPackageId,
+                    hasPendingOrder = pendingOrderForPkg != null,
                     isCreatingOrder = coinState.isCreatingOrder,
                     isPhoneConfirmed = coinState.isPhoneConfirmed,
-                    onCreateOrder = { viewModel.createCoinOrder(pkg.id) },
+                    onCreateOrder = {
+                        viewModel.clearPromoHighlight()
+                        if (pendingOrderForPkg != null) {
+                            viewModel.selectCoinOrder(pendingOrderForPkg)
+                        } else {
+                            viewModel.createCoinOrder(pkg.id)
+                        }
+                    },
                     onNegoWa = {}
                 )
             }
@@ -387,12 +454,25 @@ fun PusatCoinScreen(
                 )
             }
             items(unlimitedPackages, key = { it.id }) { pkg ->
+                val pendingOrderForPkg = snapshot?.recentOrders.orEmpty().firstOrNull {
+                    it.packageId == pkg.id && it.status.equals("PENDING", ignoreCase = true)
+                }
                 CoinPackageCard(
                     pkg = pkg,
+                    isHighlighted = pkg.id == promoHighlightPackageId,
+                    hasPendingOrder = pendingOrderForPkg != null,
                     isCreatingOrder = coinState.isCreatingOrder,
                     isPhoneConfirmed = coinState.isPhoneConfirmed,
-                    onCreateOrder = { viewModel.createCoinOrder(pkg.id) },
+                    onCreateOrder = {
+                        viewModel.clearPromoHighlight()
+                        if (pendingOrderForPkg != null) {
+                            viewModel.selectCoinOrder(pendingOrderForPkg)
+                        } else {
+                            viewModel.createCoinOrder(pkg.id)
+                        }
+                    },
                     onNegoWa = {
+                        viewModel.clearPromoHighlight()
                         val waTarget = paymentInfo.adminWa.ifBlank { "081234567890" }
                         val msg = buildString {
                             appendLine("Halo Admin Coin Server,")
@@ -775,8 +855,9 @@ private fun ActiveCoinOrderCard(
                 )
             }
 
-            var qrImageFailed by remember(order.orderCode, order.qrCodeUrl) { mutableStateOf(false) }
-            val trimmedQrUrl = order.qrCodeUrl.trim()
+            val resolvedQrUrl = order.qrCodeUrl.ifBlank { fallbackPayment.qrCodeUrl }
+            var qrImageFailed by remember(order.orderCode, resolvedQrUrl) { mutableStateOf(false) }
+            val trimmedQrUrl = resolvedQrUrl.trim()
             val canLoadRemoteQr = trimmedQrUrl.startsWith("http://", ignoreCase = true) ||
                 trimmedQrUrl.startsWith("https://", ignoreCase = true) ||
                 trimmedQrUrl.startsWith("data:image", ignoreCase = true)
@@ -893,25 +974,113 @@ private fun ActiveCoinOrderCard(
 }
 
 @Composable
+private fun OfflineCoinFailuresCard(
+    failures: List<OfflineCoinFailureRecord>,
+    onDismissFailure: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = DangerRedContainer),
+        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("coin_offline_failures_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = DangerRed, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Sinkron Koin Offline Gagal (${failures.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = DangerRed
+                    )
+                }
+                TextButton(
+                    onClick = onClearAll,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("Bersihkan Semua", style = MaterialTheme.typography.labelSmall, color = DangerRed, fontWeight = FontWeight.Bold)
+                }
+            }
+            failures.forEach { failure ->
+                Surface(
+                    color = PureWhite,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${failure.actionType} • ${failure.refCode}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SlateTextPrimary
+                            )
+                            Text(
+                                text = failure.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DangerRed
+                            )
+                        }
+                        IconButton(onClick = { onDismissFailure(failure.id) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Hapus Peringatan", tint = SlateTextMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun CoinPackageCard(
     pkg: CoinPackage,
+    isHighlighted: Boolean = false,
+    hasPendingOrder: Boolean = false,
     isCreatingOrder: Boolean,
     isPhoneConfirmed: Boolean,
     onCreateOrder: () -> Unit,
     onNegoWa: () -> Unit
 ) {
     val isNego = pkg.isNego
+    val dynPrice = remember(pkg) { computeDynamicPackagePrice(pkg) }
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isNego) PrimaryBlueContainer.copy(alpha = 0.45f) else PureWhite
+            containerColor = when {
+                isHighlighted -> PrimaryBlueContainer.copy(alpha = 0.6f)
+                isNego -> PrimaryBlueContainer.copy(alpha = 0.45f)
+                else -> PureWhite
+            }
         ),
         border = BorderStroke(
-            width = if (isNego) 1.8.dp else 1.dp,
-            color = if (isNego) PrimaryBlue else SlateBorder
+            width = if (isHighlighted || isNego) 2.dp else 1.dp,
+            color = when {
+                isHighlighted -> PrimaryBlue
+                isNego -> PrimaryBlue
+                else -> SlateBorder
+            }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isNego) 4.dp else 2.dp),
-        modifier = Modifier.fillMaxWidth()
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isHighlighted || isNego) 5.dp else 2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("coin_package_card_${pkg.id}")
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -920,22 +1089,34 @@ private fun CoinPackageCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    if (isNego) {
-                        Surface(
-                            color = DangerRed,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = "PALING HEMAT • NEGO WA ADMIN",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = PureWhite,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isHighlighted) {
+                            Surface(color = SuccessGreen, shape = RoundedCornerShape(6.dp)) {
+                                Text(
+                                    text = "PROMO DIPILIH",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PureWhite,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                         }
+                        if (isNego) {
+                            Surface(color = DangerRed, shape = RoundedCornerShape(6.dp)) {
+                                Text(
+                                    text = "PALING HEMAT • NEGO WA ADMIN",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PureWhite,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (isHighlighted || isNego) {
                         Spacer(Modifier.height(6.dp))
                     }
                     Row(
@@ -952,12 +1133,72 @@ private fun CoinPackageCard(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (isNego) "Nego WA" else Formatters.rupiah(pkg.priceIdr),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (isNego) DangerRed else PrimaryBlue
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    if (dynPrice.isNego) {
+                        Text(
+                            text = "Nego WA",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = DangerRed
+                        )
+                    } else {
+                        if (dynPrice.hasAdjustments && dynPrice.basePrice != dynPrice.finalPrice) {
+                            Text(
+                                text = Formatters.rupiah(dynPrice.basePrice),
+                                style = MaterialTheme.typography.labelSmall,
+                                textDecoration = TextDecoration.LineThrough,
+                                color = SlateTextMuted
+                            )
+                        }
+                        Text(
+                            text = Formatters.rupiah(dynPrice.finalPrice),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PrimaryBlue
+                        )
+                    }
+                }
+            }
+
+            if (!dynPrice.isNego && dynPrice.hasAdjustments) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (pkg.discountPercent > 0.0) {
+                        Surface(color = SuccessGreenContainer, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = "Diskon ${formatPercentLabel(pkg.discountPercent)}% (-${Formatters.rupiah(dynPrice.discountAmount)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SuccessGreen,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (pkg.serviceFeePercent > 0.0) {
+                        Surface(color = PrimaryBlueContainer.copy(alpha = 0.6f), shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = "Biaya Layanan ${formatPercentLabel(pkg.serviceFeePercent)}% (+${Formatters.rupiah(dynPrice.serviceFeeAmount)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = PrimaryBlueDark,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (pkg.taxPercent > 0.0) {
+                        Surface(color = WarningAmberContainer, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = "Pajak ${formatPercentLabel(pkg.taxPercent)}% (+${Formatters.rupiah(dynPrice.taxAmount)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = WarningAmber,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (pkg.description.isNotBlank()) {
@@ -987,7 +1228,10 @@ private fun CoinPackageCard(
                     onClick = onCreateOrder,
                     enabled = !isCreatingOrder && isPhoneConfirmed,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue, contentColor = PureWhite),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isHighlighted) SuccessGreen else PrimaryBlue,
+                        contentColor = PureWhite
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -1003,7 +1247,12 @@ private fun CoinPackageCard(
                         Text("Membuat Order...", fontWeight = FontWeight.Bold)
                     } else {
                         Text(
-                            text = if (isPhoneConfirmed) "Buat Order" else "Konfirmasi No. WA Dulu",
+                            text = when {
+                                !isPhoneConfirmed -> "Konfirmasi No. WA Dulu"
+                                hasPendingOrder -> "Lihat Order Pending"
+                                isHighlighted -> "Buat Order Sekarang"
+                                else -> "Buat Order"
+                            },
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -1011,4 +1260,8 @@ private fun CoinPackageCard(
             }
         }
     }
+}
+
+private fun formatPercentLabel(value: Double): String {
+    return if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()
 }

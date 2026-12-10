@@ -239,8 +239,34 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 3. Products (Delta-capable via updated_at_ms)
+            // 3 & 8. Stock Movements Atomic RPC + Products (sequential for stock accuracy, parallel with other tables)
             async(Dispatchers.IO) {
+                val rpcAdjustedStocks = HashMap<String, Int>()
+                val stockMovementsMissing = runCatching {
+                    val localMovements = dao.getStockMovementsOnce()
+                    val pendingMovements = localMovements.filter { it.pendingSync }
+                    pendingMovements
+                        .filter { it.qtyPerubahan != 0 && !it.jenis.equals("STOK_AWAL", ignoreCase = true) }
+                        .groupBy { it.productId }
+                        .forEach { (productId, movs) ->
+                            val deltaSum = movs.sumOf { it.qtyPerubahan }
+                            if (deltaSum != 0) {
+                                val updatedRemote = SupabaseSyncClient.adjustProductStockRpc(
+                                    url, anonKey, productId, deltaSum
+                                )
+                                if (updatedRemote != null) {
+                                    rpcAdjustedStocks[productId] = updatedRemote
+                                }
+                            }
+                        }
+                    false
+                }.getOrElse { err ->
+                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                    missingOptionalTables.add("stock_movements")
+                    true
+                }
+
+                // 3. Products (Delta-capable via updated_at_ms)
                 val deletedProducts = sessionPrefs.getPendingDeletedProducts()
                 val localProducts = dao.getProductsOnce()
                 val pendingProducts = localProducts.filter { it.pendingSync }
@@ -258,10 +284,18 @@ object SupabaseSyncBridge {
                     localProducts.filterNot { it.id in deletedProducts }.forEach { mergedProductsMap[it.id] = it }
                 }
                 remoteProducts.filterNot { it.id in deletedProducts }.forEach { mergedProductsMap[it.id] = it }
-                pendingProducts.forEach { mergedProductsMap[it.id] = it.copy(pendingSync = false) }
-                if (pendingProducts.isNotEmpty()) {
-                    SupabaseSyncClient.upsertRows(url, anonKey, "products", productsToJson(pendingProducts), "id")
-                    syncedChanges.addAndGet(pendingProducts.size)
+                val adjustedPendingProducts = pendingProducts.map { localProd ->
+                    val rpcStock = rpcAdjustedStocks[localProd.id]
+                    if (rpcStock != null) {
+                        localProd.copy(stok = rpcStock, pendingSync = false)
+                    } else {
+                        localProd.copy(pendingSync = false)
+                    }
+                }
+                adjustedPendingProducts.forEach { mergedProductsMap[it.id] = it }
+                if (adjustedPendingProducts.isNotEmpty()) {
+                    SupabaseSyncClient.upsertRows(url, anonKey, "products", productsToJson(adjustedPendingProducts), "id")
+                    syncedChanges.addAndGet(adjustedPendingProducts.size)
                 }
                 if (deletedProducts.isNotEmpty()) {
                     SupabaseSyncClient.deleteByIds(url, anonKey, "products", "id", deletedProducts)
@@ -276,13 +310,57 @@ object SupabaseSyncBridge {
                 }.forEach { mergedProductsMap[it.id] = it }
                 val finalProducts = mergedProductsMap.values.toList()
                 if (useDelta) {
-                    val toUpsert = (remoteProducts.filterNot { it.id in deletedProducts } + pendingProducts)
+                    val toUpsert = (remoteProducts.filterNot { it.id in deletedProducts } + adjustedPendingProducts)
                         .mapNotNull { mergedProductsMap[it.id] }
                         .distinctBy { it.id }
                     if (toUpsert.isNotEmpty()) dao.insertProducts(toUpsert)
                     if (deletedProducts.isNotEmpty()) dao.deleteProductsByIds(deletedProducts.toList())
                 } else if (finalProducts != localProducts) {
                     dao.replaceAllProducts(finalProducts)
+                }
+
+                // 8. Stock Movements history push/pull
+                if (!stockMovementsMissing) {
+                    runCatching {
+                        val localMovements = dao.getStockMovementsOnce()
+                        val pendingMovements = localMovements.filter { it.pendingSync }
+                        val pushedMovementIds = pendingMovements.mapTo(HashSet()) { it.id }
+                        val remoteMovements = parseStockMovements(
+                            SupabaseSyncClient.fetchTable(
+                                url, anonKey, "stock_movements",
+                                columns = COLS_STOCK_MOVEMENTS,
+                                deltaColumn = if (useDelta) "updated_at_ms" else null,
+                                sinceMs = deltaSinceMs
+                            )
+                        )
+                        val mergedMovementsMap = linkedMapOf<String, StockMovementEntity>()
+                        if (useDelta) {
+                            localMovements.forEach { mergedMovementsMap[it.id] = it }
+                        }
+                        remoteMovements.forEach { mergedMovementsMap[it.id] = it }
+                        pendingMovements.forEach { mergedMovementsMap[it.id] = it.copy(pendingSync = false) }
+                        if (pendingMovements.isNotEmpty()) {
+                            SupabaseSyncClient.upsertRows(
+                                url, anonKey, "stock_movements", stockMovementsToJson(pendingMovements), "id"
+                            )
+                            syncedChanges.addAndGet(pendingMovements.size)
+                        }
+                        dao.getStockMovementsOnce().filter {
+                            it.pendingSync && (it.id !in pushedMovementIds || it.updatedAtMs > syncStartedAtMs)
+                        }.forEach { mergedMovementsMap[it.id] = it }
+                        val finalMovements = mergedMovementsMap.values.toList()
+                        if (useDelta) {
+                            val toUpsert = (remoteMovements + pendingMovements)
+                                .mapNotNull { mergedMovementsMap[it.id] }
+                                .distinctBy { it.id }
+                            if (toUpsert.isNotEmpty()) dao.insertStockMovements(toUpsert)
+                        } else if (finalMovements != localMovements) {
+                            dao.replaceAllStockMovements(finalMovements)
+                        }
+                    }.onFailure { err ->
+                        if (!SupabaseSyncClient.isMissingTableError(err)) throw err
+                        missingOptionalTables.add("stock_movements")
+                    }
                 }
             },
 
@@ -478,49 +556,7 @@ object SupabaseSyncBridge {
                 }
             },
 
-            // 8. Stock Movements (opsional, Delta-capable via updated_at_ms)
-            async(Dispatchers.IO) {
-                runCatching {
-                    val localMovements = dao.getStockMovementsOnce()
-                    val pendingMovements = localMovements.filter { it.pendingSync }
-                    val pushedMovementIds = pendingMovements.mapTo(HashSet()) { it.id }
-                    val remoteMovements = parseStockMovements(
-                        SupabaseSyncClient.fetchTable(
-                            url, anonKey, "stock_movements",
-                            columns = COLS_STOCK_MOVEMENTS,
-                            deltaColumn = if (useDelta) "updated_at_ms" else null,
-                            sinceMs = deltaSinceMs
-                        )
-                    )
-                    val mergedMovementsMap = linkedMapOf<String, StockMovementEntity>()
-                    if (useDelta) {
-                        localMovements.forEach { mergedMovementsMap[it.id] = it }
-                    }
-                    remoteMovements.forEach { mergedMovementsMap[it.id] = it }
-                    pendingMovements.forEach { mergedMovementsMap[it.id] = it.copy(pendingSync = false) }
-                    if (pendingMovements.isNotEmpty()) {
-                        SupabaseSyncClient.upsertRows(
-                            url, anonKey, "stock_movements", stockMovementsToJson(pendingMovements), "id"
-                        )
-                        syncedChanges.addAndGet(pendingMovements.size)
-                    }
-                    dao.getStockMovementsOnce().filter {
-                        it.pendingSync && (it.id !in pushedMovementIds || it.updatedAtMs > syncStartedAtMs)
-                    }.forEach { mergedMovementsMap[it.id] = it }
-                    val finalMovements = mergedMovementsMap.values.toList()
-                    if (useDelta) {
-                        val toUpsert = (remoteMovements + pendingMovements)
-                            .mapNotNull { mergedMovementsMap[it.id] }
-                            .distinctBy { it.id }
-                        if (toUpsert.isNotEmpty()) dao.insertStockMovements(toUpsert)
-                    } else if (finalMovements != localMovements) {
-                        dao.replaceAllStockMovements(finalMovements)
-                    }
-                }.onFailure { err ->
-                    if (!SupabaseSyncClient.isMissingTableError(err)) throw err
-                    missingOptionalTables.add("stock_movements")
-                }
-            },
+            // Stock Movements handled sequentially together with Products above
 
             // 9. Stock Opname (opsional)
             async(Dispatchers.IO) {

@@ -90,14 +90,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.DashboardQuickMenu
+import com.example.domain.model.NotificationSeverity
 import com.example.ui.components.CashFlowBottomSheet
+import com.example.ui.components.ClientPromoBanner
 import com.example.ui.components.CoinLetterBadge
 import com.example.ui.components.CoinTopupSuccessDialog
 import com.example.ui.components.HeaderCoinSummaryChip
+import com.example.ui.components.HeaderNotificationBellButton
+import com.example.ui.components.HeaderNotificationCenterDialog
+import com.example.ui.components.HeaderNotificationStrip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
 import com.example.ui.components.SyncStatusPill
-import com.example.ui.components.TopLowCoinNotificationOverlay
 import com.example.ui.components.UserAvatar
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
@@ -150,13 +154,17 @@ fun KasirMainScreen(
     val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
     val topupSuccessNotice by viewModel.coinTopupSuccessNotice.collectAsStateWithLifecycle()
     val shouldAutoOpenSetupCloud by viewModel.shouldAutoOpenSetupCloud.collectAsStateWithLifecycle()
-    val showTopLowCoinBanner by viewModel.showTopLowCoinBanner.collectAsStateWithLifecycle()
+    val headerNotifications by viewModel.headerNotifications.collectAsStateWithLifecycle()
+    val activeHeaderBanner by viewModel.activeHeaderBanner.collectAsStateWithLifecycle()
+    val offlineCoinFailures by viewModel.offlineCoinFailures.collectAsStateWithLifecycle()
+    val unreadHeaderCount by viewModel.unreadHeaderNotificationCount.collectAsStateWithLifecycle()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var selectedPage by remember { mutableStateOf(KasirPage.DASHBOARD) }
     var isCheckoutOpen by remember { mutableStateOf(false) }
     var showTutupKasirDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(shouldAutoOpenSetupCloud) {
         if (shouldAutoOpenSetupCloud) {
@@ -342,9 +350,19 @@ fun KasirMainScreen(
                             HeaderCoinSummaryChip(
                                 coinState = coinState,
                                 onClick = { selectedPage = KasirPage.PUSAT_COIN },
-                                modifier = Modifier.padding(end = 4.dp)
+                                modifier = Modifier.padding(end = 2.dp)
                             )
                         }
+                        HeaderNotificationBellButton(
+                            unreadCount = unreadHeaderCount,
+                            hasError = offlineCoinFailures.isNotEmpty() || headerNotifications.any {
+                                !it.isRead && it.severity == NotificationSeverity.ERROR
+                            },
+                            onClick = {
+                                viewModel.markAllHeaderNotificationsRead()
+                                showNotificationsDialog = true
+                            }
+                        )
                         SyncStatusPill(
                             syncStatus = syncStatus,
                             pendingCount = pendingSyncCount,
@@ -407,11 +425,36 @@ fun KasirMainScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                HeaderNotificationStrip(
+                    notification = activeHeaderBanner,
+                    onActionClick = { targetAction ->
+                        when (targetAction) {
+                            "PUSAT_COIN" -> {
+                                isCheckoutOpen = false
+                                selectedPage = KasirPage.PUSAT_COIN
+                            }
+                            "SETUP_CLOUD" -> {
+                                isCheckoutOpen = false
+                                selectedPage = KasirPage.SETUP_CLOUD
+                            }
+                        }
+                    },
+                    onDismiss = { viewModel.dismissActiveHeaderBanner() }
+                )
                 OfflineModeBanner(
                     isOnline = isOnline,
                     pendingCount = pendingSyncCount,
                     isLocalLimitedMode = session.isLocalLimitedMode,
                     localDailyUsed = localDailyUsed
+                )
+                ClientPromoBanner(
+                    packages = coinState.packages,
+                    viewModel = viewModel,
+                    onPromoClicked = { pkg ->
+                        viewModel.selectPromoPackage(pkg.id)
+                        isCheckoutOpen = false
+                        selectedPage = KasirPage.PUSAT_COIN
+                    }
                 )
                 HorizontalDivider(color = SlateBorder.copy(alpha = 0.65f))
                 AnimatedContent(
@@ -490,17 +533,31 @@ fun KasirMainScreen(
         }
     }
 
-    TopLowCoinNotificationOverlay(
-        visible = showTopLowCoinBanner,
-        coinState = coinState,
-        onOpenPusatCoin = {
-            viewModel.dismissTopLowCoinBanner()
-            isCheckoutOpen = false
-            selectedPage = KasirPage.PUSAT_COIN
-        },
-        onDismiss = { viewModel.dismissTopLowCoinBanner() }
-    )
     } // end root Box
+
+    if (showNotificationsDialog) {
+        HeaderNotificationCenterDialog(
+            notifications = headerNotifications,
+            offlineCoinFailures = offlineCoinFailures,
+            onDismissFailure = { viewModel.dismissOfflineCoinFailure(it) },
+            onClearAllFailures = { viewModel.clearOfflineCoinFailures() },
+            onDismissNotification = { viewModel.dismissHeaderNotification(it) },
+            onClearAllNotifications = { viewModel.clearAllHeaderNotifications() },
+            onNavigateTarget = { target ->
+                when (target) {
+                    "PUSAT_COIN" -> {
+                        isCheckoutOpen = false
+                        selectedPage = KasirPage.PUSAT_COIN
+                    }
+                    "SETUP_CLOUD" -> {
+                        isCheckoutOpen = false
+                        selectedPage = KasirPage.SETUP_CLOUD
+                    }
+                }
+            },
+            onDismiss = { showNotificationsDialog = false }
+        )
+    }
 
     topupSuccessNotice?.let { notice ->
         CoinTopupSuccessDialog(

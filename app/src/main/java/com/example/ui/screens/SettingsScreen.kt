@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
@@ -54,8 +56,12 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.BuildConfig
+import com.example.data.local.SessionPreferences
 import com.example.data.remote.KasirRepository
 import com.example.util.WhatsAppManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,9 +126,11 @@ fun SettingsScreen(
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val savedWebAppUrl by viewModel.webAppUrl.collectAsStateWithLifecycle()
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
+    val retentionDays by viewModel.transactionRetentionDays.collectAsStateWithLifecycle()
     var showGoogleSitesGuideDialog by remember { mutableStateOf(false) }
     var showResetSaldoDialog by remember { mutableStateOf(false) }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
@@ -129,6 +138,29 @@ fun SettingsScreen(
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
     var webUrlDraft by remember(savedWebAppUrl) { mutableStateOf(savedWebAppUrl) }
+
+    val exportWebHtmlLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html")
+    ) { destUri ->
+        if (destUri != null) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.assets.open("web/index.html").use { input ->
+                            context.contentResolver.openOutputStream(destUri)?.use { output ->
+                                input.copyTo(output)
+                            } ?: error("Tidak dapat membuka file tujuan.")
+                        }
+                    }
+                }
+                result.onSuccess {
+                    viewModel.emitMessage("File web standalone (.html) berhasil disimpan!")
+                }.onFailure { err ->
+                    viewModel.emitMessage("Gagal menyimpan file web (.html): ${err.message}")
+                }
+            }
+        }
+    }
 
     // Owner Profile State (never forces "Owner" default)
     var ownerName by remember(currentUser, savedOwnerProfile) {
@@ -694,6 +726,8 @@ fun SettingsScreen(
         // 4D. Versi Web Kasir KU & Kode Semat HTML Google Sites
         item {
             val activeWebUrl = webUrlDraft.trim().ifBlank { savedWebAppUrl }
+            val isUrlValid = SessionPreferences.isValidPublicWebUrl(activeWebUrl) &&
+                !activeWebUrl.contains("ais-pre-", ignoreCase = true)
             val googleSitesEmbedHtml = remember(activeWebUrl) { buildGoogleSitesEmbedHtml(activeWebUrl) }
             SettingsCard(title = "Versi Web & Embed Google Sites", icon = Icons.Default.Language) {
                 Text(
@@ -701,6 +735,22 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateTextSecondary
                 )
+                if (!isUrlValid) {
+                    Surface(
+                        color = com.example.ui.theme.WarningAmberContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, com.example.ui.theme.WarningAmber),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_web_url_warning")
+                    ) {
+                        Text(
+                            text = "Link versi web saat ini tidak valid atau masih memakai domain preview internal. Masukkan URL hosting publik (misal Cloudflare Pages/Vercel/Netlify) atau unduh file web standalone (.html) di bawah untuk dibuka langsung di browser.",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = com.example.ui.theme.WarningAmber,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = webUrlDraft,
                     onValueChange = { webUrlDraft = it },
@@ -719,6 +769,10 @@ fun SettingsScreen(
                         onClick = {
                             val targetUrl = webUrlDraft.trim().ifBlank { savedWebAppUrl }
                             val normalized = if (targetUrl.startsWith("http")) targetUrl else "https://$targetUrl"
+                            if (!SessionPreferences.isValidPublicWebUrl(normalized)) {
+                                viewModel.emitMessage("URL web tidak valid atau memakai link preview internal. Gunakan URL hosting publik.")
+                                return@Button
+                            }
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
                             }.onFailure {
@@ -816,6 +870,47 @@ fun SettingsScreen(
                         Icon(Icons.Default.MenuBook, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Panduan Lengkap", color = PrimaryBlue, fontWeight = FontWeight.Bold)
+                    }
+                }
+                OutlinedButton(
+                    onClick = { exportWebHtmlLauncher.launch("kasirku-web-standalone.html") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_download_web_html_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, PrimaryBlue)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Unduh Web (.html)", color = PrimaryBlue, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // 4E. Retensi Riwayat Lokal (90-180 Hari)
+        item {
+            SettingsCard(title = "Retensi Riwayat Lokal (90–180 Hari)", icon = Icons.Default.History) {
+                Text(
+                    text = "Transaksi yang sudah tersinkron ke cloud lebih lama dari batas hari pilihan akan otomatis dibersihkan dari penyimpanan lokal untuk menjaga performa aplikasi. Pesanan Pending/Hutang tetap dipertahankan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SlateTextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(90, 120, 150, 180).forEach { days ->
+                        FilterChip(
+                            selected = retentionDays == days,
+                            onClick = { viewModel.saveTransactionRetentionDays(days) },
+                            label = { Text("$days Hari") },
+                            modifier = Modifier.testTag("settings_retention_${days}"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PrimaryBlueContainer,
+                                selectedLabelColor = PrimaryBlue
+                            )
+                        )
                     }
                 }
             }

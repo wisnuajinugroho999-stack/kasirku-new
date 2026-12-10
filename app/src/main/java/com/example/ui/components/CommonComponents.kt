@@ -1860,7 +1860,15 @@ fun EditTransactionDialog(
                         splitTaxPercent = splitMeta.taxPercent,
                         splitServiceLabel = splitMeta.serviceLabel,
                         splitTaxLabel = splitMeta.taxLabel,
-                        customerNote = customerNote
+                        customerNote = customerNote,
+                        voucherCode = transaction.parseVoucherCode(),
+                        voucherDiscount = transaction.parseVoucherDiscount(),
+                        memberTierName = transaction.parseMemberTierName(),
+                        memberTierDiscount = transaction.parseMemberTierDiscount(),
+                        pointsEarned = transaction.parsePointsEarned(),
+                        pointsRedeemed = transaction.parsePointsRedeemed(),
+                        pointsDiscount = transaction.parsePointsDiscount(),
+                        creditUsed = transaction.parseCreditUsed()
                     )
                     onSave(
                         transaction.copy(

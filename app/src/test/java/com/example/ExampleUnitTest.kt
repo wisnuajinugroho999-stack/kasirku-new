@@ -642,6 +642,61 @@ class ExampleUnitTest {
         val emptyUnitCartItem = CartItem("CUSTOM-1", "", "Jasa", 10_000L, 2, "")
         assertEquals("", emptyUnitCartItem.satuan)
     }
+
+    @Test
+    fun dynamicPackagePriceAndPromoBannerEligibilityWorkAccurately() {
+        val pkgWithAdjustments = com.example.domain.model.CoinPackage(
+            id = "pkg-promo",
+            name = "Paket 600 Coin Promo",
+            packageType = "COIN",
+            coinAmount = 600,
+            priceIdr = 100_000L,
+            serviceFeePercent = 2.0,
+            taxPercent = 11.0,
+            discountPercent = 10.0,
+            promoActive = true,
+            promoPosterUrl = "https://cdn.example.com/poster.png",
+            promoIntervalMinutes = 15,
+            isActive = true
+        )
+        val priced = com.example.domain.model.computeDynamicPackagePrice(pkgWithAdjustments)
+        assertFalse(priced.isNego)
+        assertTrue(priced.hasAdjustments)
+        assertEquals(100_000L, priced.basePrice)
+        assertEquals(10_000L, priced.discountAmount)
+        assertEquals(2_000L, priced.serviceFeeAmount)
+        assertEquals(11_000L, priced.taxAmount)
+        // 100_000 - 10_000 + 2_000 + 11_000 = 103_000
+        assertEquals(103_000L, priced.finalPrice)
+        assertTrue(com.example.domain.model.isPromoBannerEligible(pkgWithAdjustments))
+
+        val negoPkg = pkgWithAdjustments.copy(packageType = "NEGO", priceIdr = 0L)
+        val negoPriced = com.example.domain.model.computeDynamicPackagePrice(negoPkg)
+        assertTrue(negoPriced.isNego)
+        assertFalse(negoPriced.hasAdjustments)
+        assertEquals(0L, negoPriced.finalPrice)
+
+        assertFalse(com.example.domain.model.isPromoBannerEligible(pkgWithAdjustments.copy(isActive = false)))
+        assertFalse(com.example.domain.model.isPromoBannerEligible(pkgWithAdjustments.copy(promoActive = false)))
+        assertFalse(com.example.domain.model.isPromoBannerEligible(pkgWithAdjustments.copy(promoPosterUrl = "  ")))
+    }
+
+    @Test
+    fun validPublicWebUrlRejectsPreviewUrlsAndRequiresHttps() {
+        assertTrue(com.example.data.local.SessionPreferences.isValidPublicWebUrl("https://kasirku.example.com/app"))
+        assertFalse(com.example.data.local.SessionPreferences.isValidPublicWebUrl(""))
+        assertFalse(com.example.data.local.SessionPreferences.isValidPublicWebUrl("http://kasirku.example.com"))
+        assertFalse(com.example.data.local.SessionPreferences.isValidPublicWebUrl("https://ais-pre-12345.run.app"))
+        assertFalse(com.example.data.local.SessionPreferences.isValidPublicWebUrl("https://ais-dev-xyz.example.com"))
+        assertFalse(com.example.data.local.SessionPreferences.isValidPublicWebUrl("https://demo.googleusercontent.com"))
+        assertFalse(com.example.data.local.SessionPreferences.isValidPublicWebUrl("https://localhost:8080"))
+    }
+
+    @Test
+    fun supabaseSchemaSqlIncludesAdjustProductStockRpc() {
+        assertTrue(SupabaseSyncClient.SUPABASE_SCHEMA_SQL.contains("CREATE OR REPLACE FUNCTION public.adjust_product_stock"))
+    }
 }
+
 
 

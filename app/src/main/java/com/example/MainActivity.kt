@@ -20,19 +20,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -102,7 +96,6 @@ class MainActivity : ComponentActivity() {
 fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
     val context = LocalContext.current
     val navController = rememberNavController()
-    val snackbarHostState = remember { SnackbarHostState() }
 
     val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
     val currentBackStackEntry by navController.currentBackStackEntryAsState()
@@ -126,22 +119,14 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.events.collect { message ->
-            snackbarHostState.showSnackbar(message)
-        }
-    }
-
     val lifecycleOwner = LocalLifecycleOwner.current
-    val coinState by viewModel.coinUiState.collectAsStateWithLifecycle()
 
-    DisposableEffect(lifecycleOwner, sessionState.isDatabaseConnected, coinState.isPhoneConfirmed) {
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME &&
-                sessionState.isDatabaseConnected &&
-                coinState.isPhoneConfirmed
-            ) {
-                viewModel.refreshCoinStatus(silent = true)
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppForeground()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackground()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -369,14 +354,6 @@ fun KasirKuApp(viewModel: KasirViewModel = viewModel()) {
                 )
             }
         }
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 12.dp)
-        )
 
         BusyOverlayDialog(isBusy = isBusy, message = busyMessage)
     }

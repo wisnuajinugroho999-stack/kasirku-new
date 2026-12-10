@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -127,6 +128,8 @@ fun CheckoutScreen(
     var selectedMergeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var completedReceipt by remember { mutableStateOf<TransactionRecord?>(null) }
     var showCustomerAndPromo by remember { mutableStateOf(false) }
+    var orderDpText by remember { mutableStateOf("") }
+    var showFullDpConfirmDialog by remember { mutableStateOf(false) }
 
     // Promo Voucher, Member Loyalty & Store Credit state
     var voucherInput by remember { mutableStateOf("") }
@@ -1142,11 +1145,100 @@ fun CheckoutScreen(
                             }
 
                             PaymentOrderMode.BUAT_PESANAN -> {
+                                val dpVal = orderDpText.toLongOrNull() ?: 0L
+                                val remainingDue = (effectiveTotal - dpVal).coerceAtLeast(0L)
                                 Text(
-                                    text = "Pesanan akan disimpan ke Daftar Pesanan (Open Bill) hingga dilunasi.",
+                                    text = "Pesanan akan disimpan ke Daftar Pesanan (Open Bill). Anda dapat memasukkan Uang Muka (DP) opsional di bawah ini:",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateTextSecondary
                                 )
+                                Text("Metode Bayar DP", style = MaterialTheme.typography.titleSmall)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf("Tunai", "Non-Tunai").forEach { methodKey ->
+                                        FilterChip(
+                                            selected = paymentMethod == methodKey,
+                                            onClick = { paymentMethod = methodKey },
+                                            label = { Text(methodKey) },
+                                            modifier = Modifier.testTag(
+                                                "checkout_dp_payment_${methodKey.lowercase().replace("-", "_")}"
+                                            ),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = PrimaryBlueContainer,
+                                                selectedLabelColor = PrimaryBlue
+                                            )
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = orderDpText,
+                                    onValueChange = { orderDpText = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("Nominal Uang Muka / DP (Rp, Opsional)") },
+                                    prefix = { Text("Rp ") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_dp_input"),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { orderDpText = "" },
+                                        modifier = Modifier.testTag("checkout_dp_zero_button")
+                                    ) {
+                                        Text("0 / Tanpa DP")
+                                    }
+                                    QUICK_CASH_NOMINALS.forEach { nominal ->
+                                        OutlinedButton(
+                                            onClick = { orderDpText = addQuickCashNominal(orderDpText, nominal) },
+                                            modifier = Modifier.testTag("checkout_dp_nominal_$nominal")
+                                        ) {
+                                            Text("+${Formatters.rupiah(nominal)}")
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    color = if (dpVal >= effectiveTotal && effectiveTotal > 0L) SuccessGreenContainer else PrimaryBlueContainer.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, if (dpVal >= effectiveTotal && effectiveTotal > 0L) SuccessGreen else PrimaryBlue.copy(alpha = 0.4f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_dp_summary_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Total Tagihan", style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
+                                            Text(Formatters.rupiah(effectiveTotal), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Uang Muka (DP)", style = MaterialTheme.typography.bodySmall, color = SlateTextSecondary)
+                                            Text(Formatters.rupiah(dpVal), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = PrimaryBlue)
+                                        }
+                                        HorizontalDivider(color = SlateBorder)
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Sisa Tagihan", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                Formatters.rupiah(remainingDue),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (remainingDue == 0L) SuccessGreen else DangerRed
+                                            )
+                                        }
+                                        if (dpVal >= effectiveTotal && effectiveTotal > 0L) {
+                                            Text(
+                                                text = "DP sudah mencukupi total tagihan. Saat disimpan, Anda dapat memilih langsung lunas.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SuccessGreen,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             PaymentOrderMode.GABUNGKAN_PESANAN -> {
@@ -1214,7 +1306,7 @@ fun CheckoutScreen(
             border = BorderStroke(1.dp, SlateBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
-            val submitCheckout: (PaymentOrderMode, String) -> Unit = { targetMode, settlementStatus ->
+            val submitCheckout: (PaymentOrderMode, String, Long, Boolean) -> Unit = { targetMode, settlementStatus, dpOverride, settleFullDp ->
                 viewModel.checkoutOrder(
                     mode = targetMode,
                     paymentMethod = paymentMethod,
@@ -1237,10 +1329,13 @@ fun CheckoutScreen(
                     voucherCode = if (appliedVoucherValidation.valid) appliedVoucherCode else "",
                     useMemberTierDiscount = useMemberTierDiscount,
                     pointsToRedeem = actualPointsRedeemed,
-                    useCreditBalance = useCreditBalance
+                    useCreditBalance = useCreditBalance,
+                    dpAmount = dpOverride,
+                    autoSettleFullDp = settleFullDp
                 ) { savedTrx ->
                     val isDirectPaid = targetMode == PaymentOrderMode.BAYAR_LANGSUNG ||
-                        (targetMode == PaymentOrderMode.HARGA_KHUSUS && settlementStatus == "Selesai")
+                        (targetMode == PaymentOrderMode.HARGA_KHUSUS && settlementStatus == "Selesai") ||
+                        (targetMode == PaymentOrderMode.BUAT_PESANAN && settleFullDp)
                     if (autoPrintReceipt && isDirectPaid) {
                         viewModel.printTransactionReceipt(savedTrx)
                     }
@@ -1280,14 +1375,21 @@ fun CheckoutScreen(
                     }
                     Button(
                         onClick = {
-                            val settlement = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
-                                specialSettlementStatus
-                            } else if (selectedMode == PaymentOrderMode.BUAT_PESANAN) {
-                                "Pending"
+                            if (selectedMode == PaymentOrderMode.BUAT_PESANAN) {
+                                val dpVal = orderDpText.toLongOrNull() ?: 0L
+                                if (dpVal >= effectiveTotal && effectiveTotal > 0L) {
+                                    showFullDpConfirmDialog = true
+                                } else {
+                                    submitCheckout(PaymentOrderMode.BUAT_PESANAN, "Pending", dpVal, false)
+                                }
                             } else {
-                                "Selesai"
+                                val settlement = if (selectedMode == PaymentOrderMode.HARGA_KHUSUS) {
+                                    specialSettlementStatus
+                                } else {
+                                    "Selesai"
+                                }
+                                submitCheckout(selectedMode, settlement, 0L, false)
                             }
-                            submitCheckout(selectedMode, settlement)
                         },
                         enabled = !isCadanganDepleted,
                         modifier = Modifier
@@ -1312,6 +1414,84 @@ fun CheckoutScreen(
                 }
             }
         }
+    }
+
+    if (showFullDpConfirmDialog) {
+        val dpVal = orderDpText.toLongOrNull() ?: 0L
+        AlertDialog(
+            onDismissRequest = { showFullDpConfirmDialog = false },
+            title = { Text("Langsung Lunasi Pesanan?") },
+            text = {
+                Text(
+                    "Nominal DP (${Formatters.rupiah(dpVal)}) sudah memenuhi atau melebihi total tagihan (${Formatters.rupiah(effectiveTotal)}). Apakah pesanan ini ingin langsung dilunasi sekarang?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showFullDpConfirmDialog = false
+                        val settlement = "Selesai"
+                        viewModel.checkoutOrder(
+                            mode = PaymentOrderMode.BUAT_PESANAN,
+                            paymentMethod = paymentMethod,
+                            paidAmount = dpVal,
+                            customerName = customerName,
+                            customerPhone = customerPhone,
+                            customerNote = customerNote,
+                            saveNewCustomer = saveNewCustomer,
+                            mergeOrderIds = selectedMergeIds,
+                            splitPayments = emptyList(),
+                            specialPriceLabel = "",
+                            customCartItems = null,
+                            specialSettlementStatus = settlement,
+                            voucherCode = if (appliedVoucherValidation.valid) appliedVoucherCode else "",
+                            useMemberTierDiscount = useMemberTierDiscount,
+                            pointsToRedeem = actualPointsRedeemed,
+                            useCreditBalance = useCreditBalance,
+                            dpAmount = dpVal,
+                            autoSettleFullDp = true
+                        ) { savedTrx ->
+                            if (autoPrintReceipt) {
+                                viewModel.printTransactionReceipt(savedTrx)
+                            }
+                            completedReceipt = savedTrx
+                        }
+                    },
+                    modifier = Modifier.testTag("checkout_full_dp_settle_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                ) { Text("Lunasi Sekarang") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showFullDpConfirmDialog = false
+                        viewModel.checkoutOrder(
+                            mode = PaymentOrderMode.BUAT_PESANAN,
+                            paymentMethod = paymentMethod,
+                            paidAmount = paidAmount,
+                            customerName = customerName,
+                            customerPhone = customerPhone,
+                            customerNote = customerNote,
+                            saveNewCustomer = saveNewCustomer,
+                            mergeOrderIds = selectedMergeIds,
+                            splitPayments = emptyList(),
+                            specialPriceLabel = "",
+                            customCartItems = null,
+                            specialSettlementStatus = "Pending",
+                            voucherCode = if (appliedVoucherValidation.valid) appliedVoucherCode else "",
+                            useMemberTierDiscount = useMemberTierDiscount,
+                            pointsToRedeem = actualPointsRedeemed,
+                            useCreditBalance = useCreditBalance,
+                            dpAmount = dpVal,
+                            autoSettleFullDp = false
+                        ) { savedTrx ->
+                            completedReceipt = savedTrx
+                        }
+                    },
+                    modifier = Modifier.testTag("checkout_full_dp_pending_button")
+                ) { Text("Simpan Pending") }
+            }
+        )
     }
 
     if (completedReceipt != null) {

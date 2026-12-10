@@ -100,10 +100,21 @@ class SessionPreferences(private val context: Context) {
         val LAST_CELEBRATED_COIN_ORDER = stringPreferencesKey("last_celebrated_coin_order")
         val CLOUD_REGISTERED_PHONES = stringSetPreferencesKey("cloud_registered_phones")
         val SELECTED_USER_ROLE = stringPreferencesKey("selected_user_role")
+        val TRANSACTION_RETENTION_DAYS = intPreferencesKey("transaction_retention_days")
+        val OFFLINE_COIN_FAILURES_JSON = stringPreferencesKey("offline_coin_failures_json")
     }
 
     companion object {
-        const val DEFAULT_WEB_APP_URL = "https://ais-pre-6cq4lv4lfaeyrjoabj3oke-94195315362.asia-northeast1.run.app"
+        const val DEFAULT_WEB_APP_URL = "https://kasirku-web.pages.dev"
+        const val DEFAULT_RETENTION_DAYS = 90
+
+        fun isValidPublicWebUrl(url: String): Boolean {
+            val trimmed = url.trim().lowercase()
+            if (!trimmed.startsWith("https://")) return false
+            if ("ais-pre-" in trimmed || "ais-dev-" in trimmed || "googleusercontent.com" in trimmed) return false
+            val host = runCatching { java.net.URI(trimmed).host.orEmpty().lowercase() }.getOrDefault("")
+            return host.contains(".") && host != "localhost" && host != "127.0.0.1"
+        }
     }
 
     val sessionFlow: Flow<SessionState> = context.kasirDataStore.data.map { prefs ->
@@ -160,8 +171,20 @@ class SessionPreferences(private val context: Context) {
     }.distinctUntilChanged()
 
     val webAppUrlFlow: Flow<String> = context.kasirDataStore.data.map { prefs ->
-        (prefs[Keys.WEB_APP_URL] ?: "").ifBlank { DEFAULT_WEB_APP_URL }
+        val raw = (prefs[Keys.WEB_APP_URL] ?: "").trim()
+        if (isValidPublicWebUrl(raw)) raw else DEFAULT_WEB_APP_URL
     }.distinctUntilChanged()
+
+    val transactionRetentionDaysFlow: Flow<Int> = context.kasirDataStore.data.map { prefs ->
+        (prefs[Keys.TRANSACTION_RETENTION_DAYS] ?: DEFAULT_RETENTION_DAYS).coerceIn(90, 180)
+    }.distinctUntilChanged()
+
+    val offlineCoinFailuresFlow: Flow<List<com.example.domain.model.OfflineCoinFailureRecord>> =
+        context.kasirDataStore.data.map { prefs ->
+            com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures(
+                prefs[Keys.OFFLINE_COIN_FAILURES_JSON] ?: ""
+            )
+        }.distinctUntilChanged()
 
     val quickAccessMenusFlow: Flow<List<String>> = context.kasirDataStore.data.map { prefs ->
         val raw = prefs[Keys.QUICK_ACCESS_MENU_IDS].orEmpty()
@@ -571,13 +594,26 @@ class SessionPreferences(private val context: Context) {
     }
 
     suspend fun saveWebAppUrl(url: String) {
+        val cleaned = url.trim()
         context.kasirDataStore.edit { prefs ->
-            prefs[Keys.WEB_APP_URL] = url.trim().ifBlank { DEFAULT_WEB_APP_URL }
+            prefs[Keys.WEB_APP_URL] = if (isValidPublicWebUrl(cleaned)) cleaned else DEFAULT_WEB_APP_URL
         }
     }
 
-    suspend fun getWebAppUrl(): String =
-        (context.kasirDataStore.data.first()[Keys.WEB_APP_URL] ?: "").ifBlank { DEFAULT_WEB_APP_URL }
+    suspend fun getWebAppUrl(): String {
+        val raw = (context.kasirDataStore.data.first()[Keys.WEB_APP_URL] ?: "").trim()
+        return if (isValidPublicWebUrl(raw)) raw else DEFAULT_WEB_APP_URL
+    }
+
+    suspend fun getTransactionRetentionDays(): Int =
+        (context.kasirDataStore.data.first()[Keys.TRANSACTION_RETENTION_DAYS] ?: DEFAULT_RETENTION_DAYS)
+            .coerceIn(90, 180)
+
+    suspend fun saveTransactionRetentionDays(days: Int) {
+        context.kasirDataStore.edit { prefs ->
+            prefs[Keys.TRANSACTION_RETENTION_DAYS] = days.coerceIn(90, 180)
+        }
+    }
 
     suspend fun addPendingDeletedDiscount(productId: String) {
         context.kasirDataStore.edit { prefs ->
@@ -895,6 +931,51 @@ class SessionPreferences(private val context: Context) {
     suspend fun setSelectedUserRole(role: String) {
         context.kasirDataStore.edit { prefs ->
             prefs[Keys.SELECTED_USER_ROLE] = role.trim().uppercase()
+        }
+    }
+
+    suspend fun appendOfflineCoinFailure(record: com.example.domain.model.OfflineCoinFailureRecord) {
+        context.kasirDataStore.edit { prefs ->
+            val current = com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures(
+                prefs[Keys.OFFLINE_COIN_FAILURES_JSON] ?: ""
+            )
+            if (current.any { it.refCode == record.refCode && it.actionType == record.actionType }) return@edit
+            val updated = (current + record).takeLast(50)
+            prefs[Keys.OFFLINE_COIN_FAILURES_JSON] =
+                com.example.domain.model.CoinCacheCodec.encodeOfflineCoinFailures(updated)
+        }
+    }
+
+    suspend fun dismissOfflineCoinFailure(id: String) {
+        context.kasirDataStore.edit { prefs ->
+            val current = com.example.domain.model.CoinCacheCodec.decodeOfflineCoinFailures(
+                prefs[Keys.OFFLINE_COIN_FAILURES_JSON] ?: ""
+            )
+            val remaining = current.filterNot { it.id == id }
+            if (remaining.isEmpty()) {
+                prefs.remove(Keys.OFFLINE_COIN_FAILURES_JSON)
+            } else {
+                prefs[Keys.OFFLINE_COIN_FAILURES_JSON] =
+                    com.example.domain.model.CoinCacheCodec.encodeOfflineCoinFailures(remaining)
+            }
+        }
+    }
+
+    suspend fun clearOfflineCoinFailures() {
+        context.kasirDataStore.edit { prefs ->
+            prefs.remove(Keys.OFFLINE_COIN_FAILURES_JSON)
+        }
+    }
+
+    suspend fun getPromoLastShownMs(packageId: String): Long {
+        val key = longPreferencesKey("mahika_promo_last_shown_${packageId.trim()}")
+        return context.kasirDataStore.data.first()[key] ?: 0L
+    }
+
+    suspend fun setPromoLastShownMs(packageId: String, timestampMs: Long) {
+        val key = longPreferencesKey("mahika_promo_last_shown_${packageId.trim()}")
+        context.kasirDataStore.edit { prefs ->
+            prefs[key] = timestampMs
         }
     }
 }

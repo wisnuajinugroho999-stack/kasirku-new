@@ -366,6 +366,15 @@ fun PendingOrdersScreen(viewModel: KasirViewModel) {
                                         fontWeight = FontWeight.Bold,
                                         color = PrimaryBlue
                                     )
+                                    if (order.bayar > 0L) {
+                                        val rem = (order.totalHarga - order.bayar).coerceAtLeast(0L)
+                                        Text(
+                                            text = "DP: ${Formatters.rupiah(order.bayar)} • Sisa: ${Formatters.rupiah(rem)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (rem == 0L) SuccessGreen else WarningAmber
+                                        )
+                                    }
                                 }
                                 if (!isMergeMode) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -492,8 +501,10 @@ private fun SettleOrderDialog(
 ) {
     var paymentMethod by remember { mutableStateOf("Tunai") }
     var paidText by remember(order.idTransaksi) { mutableStateOf("") }
+    val priorDp = order.bayar.coerceIn(0L, order.totalHarga)
+    val remainingDue = (order.totalHarga - priorDp).coerceAtLeast(0L)
     val paidAmount = paidText.toLongOrNull() ?: 0L
-    val change = if (paymentMethod == "Non-Tunai") 0L else (paidAmount - order.totalHarga).coerceAtLeast(0L)
+    val change = if (paymentMethod == "Non-Tunai") 0L else (paidAmount - remainingDue).coerceAtLeast(0L)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -511,6 +522,20 @@ private fun SettleOrderDialog(
                     fontWeight = FontWeight.Bold,
                     color = PrimaryBlue
                 )
+                if (priorDp > 0L) {
+                    Text(
+                        "Sudah Dibayar (DP): ${Formatters.rupiah(priorDp)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SuccessGreen
+                    )
+                    Text(
+                        "Sisa Tagihan: ${Formatters.rupiah(remainingDue)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = WarningAmber
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -520,7 +545,7 @@ private fun SettleOrderDialog(
                             selected = paymentMethod == methodKey,
                             onClick = {
                                 paymentMethod = methodKey
-                                if (methodKey == "Non-Tunai") paidText = order.totalHarga.toString()
+                                if (methodKey == "Non-Tunai") paidText = remainingDue.toString()
                             },
                             label = { Text(methodKey) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -545,7 +570,7 @@ private fun SettleOrderDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        OutlinedButton(onClick = { paidText = order.totalHarga.toString() }) {
+                        OutlinedButton(onClick = { paidText = remainingDue.toString() }) {
                             Text("Uang Pas")
                         }
                         QUICK_CASH_NOMINALS.forEach { nominal ->
@@ -557,7 +582,7 @@ private fun SettleOrderDialog(
                         }
                     }
                 }
-                val isShort = paymentMethod == "Tunai" && paidAmount < order.totalHarga
+                val isShort = paymentMethod == "Tunai" && paidAmount < remainingDue
                 val boxColor = if (isShort) DangerRedContainer else SuccessGreenContainer
                 val fgColor = if (isShort) DangerRed else SuccessGreen
                 Surface(
@@ -580,7 +605,7 @@ private fun SettleOrderDialog(
                             color = fgColor
                         )
                         Text(
-                            text = Formatters.rupiah(if (isShort) (order.totalHarga - paidAmount) else change),
+                            text = Formatters.rupiah(if (isShort) (remainingDue - paidAmount) else change),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = fgColor

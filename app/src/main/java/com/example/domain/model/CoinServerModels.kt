@@ -102,12 +102,64 @@ data class CoinPackage(
     val coinAmount: Int = 0,
     val durationMonths: Int = 0,
     val priceIdr: Long = 0L,
+    val serviceFeePercent: Double = 0.0,
+    val taxPercent: Double = 0.0,
+    val discountPercent: Double = 0.0,
+    val promoActive: Boolean = false,
+    val promoPosterUrl: String = "",
+    val promoIntervalMinutes: Int = 0,
     val description: String = "",
+    val qrCodeUrl: String = "",
+    val isActive: Boolean = true,
     val sortOrder: Int = 0
 ) {
     val isNego: Boolean
         get() = packageType.equals("NEGO", ignoreCase = true) || priceIdr <= 0L
 }
+
+data class DynamicPackagePrice(
+    val basePrice: Long,
+    val discountAmount: Long,
+    val serviceFeeAmount: Long,
+    val taxAmount: Long,
+    val finalPrice: Long,
+    val isNego: Boolean
+) {
+    val hasAdjustments: Boolean
+        get() = !isNego && (discountAmount > 0L || serviceFeeAmount > 0L || taxAmount > 0L)
+}
+
+fun computeDynamicPackagePrice(pkg: CoinPackage): DynamicPackagePrice {
+    if (pkg.packageType.equals("NEGO", ignoreCase = true) || pkg.priceIdr <= 0L) {
+        return DynamicPackagePrice(
+            basePrice = 0L,
+            discountAmount = 0L,
+            serviceFeeAmount = 0L,
+            taxAmount = 0L,
+            finalPrice = 0L,
+            isNego = true
+        )
+    }
+    val base = pkg.priceIdr.coerceAtLeast(0L)
+    val discPct = pkg.discountPercent.coerceIn(0.0, 100.0)
+    val feePct = pkg.serviceFeePercent.coerceIn(0.0, 100.0)
+    val taxPct = pkg.taxPercent.coerceIn(0.0, 100.0)
+    val discAmt = kotlin.math.round(base * (discPct / 100.0)).toLong().coerceAtLeast(0L)
+    val feeAmt = kotlin.math.round(base * (feePct / 100.0)).toLong().coerceAtLeast(0L)
+    val taxAmt = kotlin.math.round(base * (taxPct / 100.0)).toLong().coerceAtLeast(0L)
+    val finalAmt = (base - discAmt + feeAmt + taxAmt).coerceAtLeast(0L)
+    return DynamicPackagePrice(
+        basePrice = base,
+        discountAmount = discAmt,
+        serviceFeeAmount = feeAmt,
+        taxAmount = taxAmt,
+        finalPrice = finalAmt,
+        isNego = false
+    )
+}
+
+fun isPromoBannerEligible(pkg: CoinPackage): Boolean =
+    pkg.isActive && pkg.promoActive && pkg.promoPosterUrl.isNotBlank()
 
 data class CoinStatusSnapshot(
     val client: CoinClientStatus = CoinClientStatus(),
@@ -176,6 +228,32 @@ data class PendingCoinTransactionEvent(
     val phone08: String,
     val actionType: String = "TRANSAKSI",
     val createdAtMs: Long = System.currentTimeMillis()
+)
+
+data class OfflineCoinFailureRecord(
+    val id: String,
+    val refCode: String,
+    val actionType: String,
+    val phone08: String,
+    val errorMessage: String,
+    val failedAtMs: Long = System.currentTimeMillis()
+)
+
+enum class NotificationSeverity {
+    INFO,
+    SUCCESS,
+    WARNING,
+    ERROR
+}
+
+data class AppHeaderNotification(
+    val id: String,
+    val title: String,
+    val message: String,
+    val severity: NotificationSeverity = NotificationSeverity.INFO,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val isRead: Boolean = false,
+    val targetAction: String = "NONE" // "NONE", "PUSAT_COIN", "SETUP_CLOUD"
 )
 
 object CoinRuleHelper {
@@ -406,7 +484,15 @@ object CoinCacheCodec {
                     put("coinAmount", p.coinAmount)
                     put("durationMonths", p.durationMonths)
                     put("priceIdr", p.priceIdr)
+                    put("serviceFeePercent", p.serviceFeePercent)
+                    put("taxPercent", p.taxPercent)
+                    put("discountPercent", p.discountPercent)
+                    put("promoActive", p.promoActive)
+                    put("promoPosterUrl", p.promoPosterUrl)
+                    put("promoIntervalMinutes", p.promoIntervalMinutes)
                     put("description", p.description)
+                    put("qrCodeUrl", p.qrCodeUrl)
+                    put("isActive", p.isActive)
                     put("sortOrder", p.sortOrder)
                 }
             )
@@ -429,10 +515,18 @@ object CoinCacheCodec {
                     coinAmount = obj.optInt("coinAmount", 0),
                     durationMonths = obj.optInt("durationMonths", 0),
                     priceIdr = obj.optLong("priceIdr", 0L),
-                    description = obj.optString("description", ""),
+                    serviceFeePercent = obj.optDouble("serviceFeePercent", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    taxPercent = obj.optDouble("taxPercent", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    discountPercent = obj.optDouble("discountPercent", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    promoActive = obj.optBoolean("promoActive", false),
+                    promoPosterUrl = obj.optString("promoPosterUrl", "").takeIf { it != "null" }.orEmpty(),
+                    promoIntervalMinutes = obj.optInt("promoIntervalMinutes", 0).coerceAtLeast(0),
+                    description = obj.optString("description", "").takeIf { it != "null" }.orEmpty(),
+                    qrCodeUrl = obj.optString("qrCodeUrl", "").takeIf { it != "null" }.orEmpty(),
+                    isActive = obj.optBoolean("isActive", true),
                     sortOrder = obj.optInt("sortOrder", i + 1)
                 )
-            }.sortedBy { it.sortOrder }
+            }.filter { it.isActive }.sortedBy { it.sortOrder }
         }.getOrDefault(emptyList())
     }
 
@@ -465,6 +559,44 @@ object CoinCacheCodec {
                     phone08 = phone,
                     actionType = obj.optString("actionType", "TRANSAKSI"),
                     createdAtMs = obj.optLong("createdAtMs", 0L)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodeOfflineCoinFailures(failures: List<OfflineCoinFailureRecord>): String {
+        val arr = org.json.JSONArray()
+        failures.takeLast(50).forEach { f ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("id", f.id)
+                    put("refCode", f.refCode)
+                    put("actionType", f.actionType)
+                    put("phone08", f.phone08)
+                    put("errorMessage", f.errorMessage)
+                    put("failedAtMs", f.failedAtMs)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeOfflineCoinFailures(rawJson: String): List<OfflineCoinFailureRecord> {
+        if (rawJson.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(rawJson)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = obj.optString("id").trim()
+                val msg = obj.optString("errorMessage").trim()
+                if (id.isBlank() || msg.isBlank()) return@mapNotNull null
+                OfflineCoinFailureRecord(
+                    id = id,
+                    refCode = obj.optString("refCode", ""),
+                    actionType = obj.optString("actionType", "TRANSAKSI"),
+                    phone08 = obj.optString("phone08", ""),
+                    errorMessage = msg,
+                    failedAtMs = obj.optLong("failedAtMs", 0L)
                 )
             }
         }.getOrDefault(emptyList())

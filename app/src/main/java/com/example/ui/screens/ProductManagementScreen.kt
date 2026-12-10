@@ -792,6 +792,7 @@ private fun ManualProductDialog(
     var showBarcodeCameraScanner by remember { mutableStateOf(false) }
 
     val aiPhotoState by viewModel.manualAiPhotoState.collectAsStateWithLifecycle()
+    val aiImageCooldownSec by viewModel.aiImageCooldownSec.collectAsStateWithLifecycle()
     val scannerSettings by viewModel.scannerSettings.collectAsStateWithLifecycle()
 
     LaunchedEffect(initial?.id) {
@@ -929,7 +930,7 @@ private fun ManualProductDialog(
                                         showAiPhotoPromptDialog = true
                                     }
                                 },
-                                enabled = !isAiLoading,
+                                enabled = !isAiLoading && aiImageCooldownSec == 0,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -944,10 +945,18 @@ private fun ManualProductDialog(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text("AI Membuat Foto...", color = PrimaryBlue, maxLines = 1)
+                                } else if (aiImageCooldownSec > 0) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = SlateTextMuted, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Tunggu ${aiImageCooldownSec}d", color = SlateTextMuted, maxLines = 1)
                                 } else {
                                     Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Foto Produk AI", color = PrimaryBlue, maxLines = 1)
+                                    Text(
+                                        text = if (fotoUrl.isNotBlank()) "Generate Ulang Foto AI" else "Foto Produk AI",
+                                        color = PrimaryBlue,
+                                        maxLines = 1
+                                    )
                                 }
                             }
 
@@ -991,6 +1000,7 @@ private fun ManualProductDialog(
                                         )
                                     }
                                     TextButton(
+                                        enabled = aiImageCooldownSec == 0,
                                         onClick = {
                                             if (nama.isNotBlank()) {
                                                 viewModel.generateManualProductPhoto(nama, kategori) { generatedUrl ->
@@ -1002,7 +1012,15 @@ private fun ManualProductDialog(
                                         },
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                                     ) {
-                                        Text("Coba Lagi Foto AI", color = DangerRed, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = if (aiImageCooldownSec > 0) {
+                                                "Coba Lagi / Generate Ulang (${aiImageCooldownSec}d)"
+                                            } else {
+                                                "Coba Lagi / Generate Ulang"
+                                            },
+                                            color = if (aiImageCooldownSec > 0) SlateTextMuted else DangerRed,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
                             }

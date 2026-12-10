@@ -11,16 +11,25 @@ import com.example.domain.model.CoinServerConfig
 import com.example.domain.model.CoinServerException
 import com.example.domain.model.CoinStatusSnapshot
 import com.example.domain.model.FALLBACK_COIN_PACKAGES
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class CoinServerClient(
     private val config: CoinServerConfig = CoinServerConfig()
@@ -49,7 +58,8 @@ class CoinServerClient(
 
     suspend fun getPackages(): Result<List<CoinPackage>> = withContext(Dispatchers.IO) {
         runCatching {
-            val endpoint = "${config.supabaseUrl}/rest/v1/coin_packages?select=*&is_active=eq.true&order=sort_order.asc"
+            val selectCols = "id,name,package_type,coin_amount,duration_months,price_idr,service_fee_percent,tax_percent,discount_percent,promo_active,promo_poster_url,promo_interval_minutes,description,qr_code_url,is_active,sort_order"
+            val endpoint = "${config.supabaseUrl}/rest/v1/coin_packages?select=$selectCols&is_active=eq.true&order=sort_order.asc"
             val req = Request.Builder()
                 .url(endpoint)
                 .get()
@@ -335,6 +345,8 @@ class CoinServerClient(
             return buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
+                    val active = if (o.has("is_active")) o.optBoolean("is_active", true) else true
+                    if (!active) continue
                     add(
                         CoinPackage(
                             id = o.optString("id", ""),
@@ -343,7 +355,15 @@ class CoinServerClient(
                             coinAmount = o.optInt("coin_amount", 0),
                             durationMonths = o.optInt("duration_months", 0),
                             priceIdr = o.optLong("price_idr", 0L),
-                            description = o.optString("description", ""),
+                            serviceFeePercent = o.optDouble("service_fee_percent", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                            taxPercent = o.optDouble("tax_percent", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                            discountPercent = o.optDouble("discount_percent", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                            promoActive = o.optBoolean("promo_active", false),
+                            promoPosterUrl = o.optString("promo_poster_url", "").takeIf { it.isNotBlank() && it != "null" } ?: "",
+                            promoIntervalMinutes = o.optInt("promo_interval_minutes", 0).coerceAtLeast(0),
+                            description = o.optString("description", "").takeIf { it.isNotBlank() && it != "null" } ?: "",
+                            qrCodeUrl = o.optString("qr_code_url", "").takeIf { it.isNotBlank() && it != "null" } ?: "",
+                            isActive = true,
                             sortOrder = o.optInt("sort_order", i + 1)
                         )
                     )
@@ -476,6 +496,196 @@ class CoinServerClient(
                     CoinServerException(CoinErrorType.SERVER_ERROR, "Coin Server sedang gangguan ($statusCode): $rawMessage")
                 else ->
                     CoinServerException(CoinErrorType.SERVER_ERROR, rawMessage)
+            }
+        }
+    }
+}
+
+/**
+ * Lifecycle-aware OkHttp WebSocket listener for Supabase Realtime:
+ * - postgres_changes on `public.coin_packages`
+ * - broadcast `sync` on `mahika-client-sync` (`CONFIG_UPDATED` & `ORDER_APPROVED`)
+ */
+class CoinRealtimeClient(
+    private val config: CoinServerConfig = CoinServerConfig(),
+    private val scope: CoroutineScope,
+    private val onPackagesOrConfigUpdated: () -> Unit,
+    private val onOrderApproved: (orderCode: String, noWa: String) -> Unit = { _, _ -> }
+) {
+    private val wsHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val refSeq = AtomicInteger(1)
+    @Volatile
+    private var webSocket: WebSocket? = null
+    private var heartbeatJob: Job? = null
+    private var reconnectJob: Job? = null
+    @Volatile
+    private var shouldStayConnected = false
+
+    fun connect() {
+        shouldStayConnected = true
+        if (webSocket != null) return
+        openSocket()
+    }
+
+    fun disconnect() {
+        shouldStayConnected = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        webSocket?.close(1000, "background")
+        webSocket = null
+    }
+
+    private fun openSocket() {
+        val baseWs = config.supabaseUrl
+            .trim()
+            .trimEnd('/')
+            .replaceFirst("https://", "wss://")
+            .replaceFirst("http://", "ws://")
+        val wsUrl = "$baseWs/realtime/v1/websocket?apikey=${config.supabaseAnonKey}&vsn=1.0.0"
+        val req = Request.Builder().url(wsUrl).build()
+        webSocket = wsHttpClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                joinPostgresCoinPackages(ws)
+                joinBroadcastSyncChannel(ws)
+                startHeartbeat(ws)
+            }
+
+            override fun onMessage(ws: WebSocket, text: String) {
+                handleIncomingMessage(text)
+            }
+
+            override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                ws.close(1000, null)
+            }
+
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (webSocket === ws) webSocket = null
+                heartbeatJob?.cancel()
+                scheduleReconnectIfNeeded()
+            }
+
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket === ws) webSocket = null
+                heartbeatJob?.cancel()
+                scheduleReconnectIfNeeded()
+            }
+        })
+    }
+
+    private fun joinPostgresCoinPackages(ws: WebSocket) {
+        val joinMsg = JSONObject().apply {
+            put("topic", "realtime:public:coin_packages")
+            put("event", "phx_join")
+            put("ref", refSeq.getAndIncrement().toString())
+            put(
+                "payload",
+                JSONObject().apply {
+                    put(
+                        "config",
+                        JSONObject().apply {
+                            put(
+                                "postgres_changes",
+                                JSONArray().apply {
+                                    put(
+                                        JSONObject().apply {
+                                            put("event", "*")
+                                            put("schema", "public")
+                                            put("table", "coin_packages")
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+        }
+        ws.send(joinMsg.toString())
+    }
+
+    private fun joinBroadcastSyncChannel(ws: WebSocket) {
+        val joinMsg = JSONObject().apply {
+            put("topic", "realtime:mahika-client-sync")
+            put("event", "phx_join")
+            put("ref", refSeq.getAndIncrement().toString())
+            put(
+                "payload",
+                JSONObject().apply {
+                    put(
+                        "config",
+                        JSONObject().apply {
+                            put(
+                                "broadcast",
+                                JSONObject().apply {
+                                    put("self", false)
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+        }
+        ws.send(joinMsg.toString())
+    }
+
+    private fun startHeartbeat(ws: WebSocket) {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch(Dispatchers.IO) {
+            while (isActive && shouldStayConnected && webSocket === ws) {
+                delay(25_000L)
+                val hb = JSONObject().apply {
+                    put("topic", "phoenix")
+                    put("event", "heartbeat")
+                    put("payload", JSONObject())
+                    put("ref", refSeq.getAndIncrement().toString())
+                }
+                if (!ws.send(hb.toString())) break
+            }
+        }
+    }
+
+    private fun scheduleReconnectIfNeeded() {
+        if (!shouldStayConnected) return
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch(Dispatchers.IO) {
+            delay(5_000L)
+            if (shouldStayConnected && webSocket == null) {
+                openSocket()
+            }
+        }
+    }
+
+    private fun handleIncomingMessage(raw: String) {
+        runCatching {
+            val msg = JSONObject(raw)
+            val topic = msg.optString("topic", "")
+            val event = msg.optString("event", "")
+            val payload = msg.optJSONObject("payload") ?: return
+            when {
+                topic == "realtime:public:coin_packages" && event == "postgres_changes" -> {
+                    onPackagesOrConfigUpdated()
+                }
+                event == "broadcast" -> {
+                    val bcastEvent = payload.optString("event", "")
+                    val inner = payload.optJSONObject("payload") ?: payload
+                    val action = inner.optString("type", inner.optString("action", "")).uppercase()
+                    if (bcastEvent == "sync" || action == "CONFIG_UPDATED" || action == "ORDER_APPROVED") {
+                        val orderCode = inner.optString("order_code", inner.optString("orderCode", ""))
+                        val noWa = inner.optString("no_wa", inner.optString("noWa", ""))
+                        if (action == "ORDER_APPROVED") {
+                            onOrderApproved(orderCode, noWa)
+                        }
+                        onPackagesOrConfigUpdated()
+                    }
+                }
             }
         }
     }

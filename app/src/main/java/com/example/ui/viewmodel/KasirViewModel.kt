@@ -12,12 +12,14 @@ import com.example.data.local.SessionPreferences
 import com.example.data.local.StoreProfileBackup
 import com.example.data.remote.AiGeneratedProductDraft
 import com.example.data.remote.AiProductGenerator
+import com.example.data.remote.CoinRealtimeClient
 import com.example.data.remote.CoinServerClient
 import com.example.data.remote.KasirRepository
 import com.example.data.remote.OpnameDraftEntry
 import com.example.data.remote.StartupDestination
 import com.example.data.remote.SupabaseSyncClient
 import com.example.domain.model.ActivityLog
+import com.example.domain.model.AppHeaderNotification
 import com.example.domain.model.CartItem
 import com.example.domain.model.CashFlowRecord
 import com.example.domain.model.CoinCacheCodec
@@ -27,6 +29,8 @@ import com.example.domain.model.CoinServerException
 import com.example.domain.model.CoinStatusSnapshot
 import com.example.domain.model.CoinTopupSuccessNotice
 import com.example.domain.model.CoinUiState
+import com.example.domain.model.NotificationSeverity
+import com.example.domain.model.OfflineCoinFailureRecord
 import com.example.domain.model.CustomItemHistory
 import com.example.domain.model.Customer
 import com.example.domain.model.DashboardQuickMenu
@@ -140,6 +144,14 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val networkMonitor = NetworkConnectivityMonitor(context)
     private val aiProductGenerator by lazy { AiProductGenerator(context) }
     private val coinClient by lazy { CoinServerClient() }
+    private var realtimeDebounceJob: Job? = null
+    private val coinRealtimeClient by lazy {
+        CoinRealtimeClient(
+            scope = viewModelScope,
+            onPackagesOrConfigUpdated = { triggerRealtimeCoinRefreshDebounced() },
+            onOrderApproved = { orderCode, noWa -> handleRealtimeOrderApproved(orderCode, noWa) }
+        )
+    }
     val repository = KasirRepository(
         context = context,
         dao = db.kasirDao(),
@@ -297,13 +309,43 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val _showTopLowCoinBanner = MutableStateFlow(false)
     val showTopLowCoinBanner: StateFlow<Boolean> = _showTopLowCoinBanner.asStateFlow()
 
+    private val _headerNotifications = MutableStateFlow<List<AppHeaderNotification>>(emptyList())
+    val headerNotifications: StateFlow<List<AppHeaderNotification>> = _headerNotifications.asStateFlow()
+
+    private val _activeHeaderBanner = MutableStateFlow<AppHeaderNotification?>(null)
+    val activeHeaderBanner: StateFlow<AppHeaderNotification?> = _activeHeaderBanner.asStateFlow()
+
+    val offlineCoinFailures: StateFlow<List<OfflineCoinFailureRecord>> = sessionPrefs.offlineCoinFailuresFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val unreadHeaderNotificationCount: StateFlow<Int> = combine(
+        _headerNotifications,
+        offlineCoinFailures
+    ) { list, failures ->
+        list.count { !it.isRead } + failures.size
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    private val _promoHighlightPackageId = MutableStateFlow<String?>(null)
+    val promoHighlightPackageId: StateFlow<String?> = _promoHighlightPackageId.asStateFlow()
+
+    private val _aiImageCooldownSec = MutableStateFlow(0)
+    val aiImageCooldownSec: StateFlow<Int> = _aiImageCooldownSec.asStateFlow()
+
+    val transactionRetentionDays: StateFlow<Int> = sessionPrefs.transactionRetentionDaysFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SessionPreferences.DEFAULT_RETENTION_DAYS)
+
     val selectedUserRole: StateFlow<String> = sessionPrefs.selectedUserRoleFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     private var hasAutoOpenedSetupForLowCoin: Boolean = false
     private var hasShownLowFreeCoinBannerOnce: Boolean = false
     private var previousOnlineState: Boolean? = null
+    private var previousOfflineCoinFailureCount: Int = 0
+    private var isAppInForeground: Boolean = true
     private var coinPendingPollingJob: Job? = null
+    private var activeBannerAutoDismissJob: Job? = null
+    private var lastAiImageRequestMs: Long = 0L
+    private var aiImageCooldownJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -386,8 +428,25 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                             break
                         }
                         _showTopLowCoinBanner.value = true
+                        pushLowCoinHeaderNotification(latestClient, showBanner = true)
                     }
                 }
+            }
+        }
+        viewModelScope.launch {
+            offlineCoinFailures.collect { failures ->
+                val count = failures.size
+                if (count > previousOfflineCoinFailureCount && failures.isNotEmpty()) {
+                    val latest = failures.last()
+                    pushHeaderNotificationEntry(
+                        title = "Sinkron Koin Offline Gagal (${count})",
+                        message = "${latest.actionType}: ${latest.errorMessage}",
+                        severity = NotificationSeverity.ERROR,
+                        targetAction = "PUSAT_COIN",
+                        showStrip = true
+                    )
+                }
+                previousOfflineCoinFailureCount = count
             }
         }
         viewModelScope.launch {
@@ -415,21 +474,259 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     syncCoinPackagesDaily(force = false)
                 }
+                if (online && isAppInForeground) {
+                    coinRealtimeClient.connect()
+                } else if (!online) {
+                    coinRealtimeClient.disconnect()
+                }
             }
         }
     }
 
     override fun onCleared() {
+        realtimeDebounceJob?.cancel()
+        aiImageCooldownJob?.cancel()
+        activeBannerAutoDismissJob?.cancel()
+        coinRealtimeClient.disconnect()
         networkMonitor.unregister()
         super.onCleared()
     }
 
+    fun onAppForeground() {
+        isAppInForeground = true
+        if (networkMonitor.isCurrentlyOnline()) {
+            coinRealtimeClient.connect()
+            if (sessionState.value.isDatabaseConnected && _coinUiState.value.phone08.isNotBlank()) {
+                refreshCoinStatus(silent = true)
+            } else {
+                syncCoinPackagesDaily(force = false)
+            }
+        }
+    }
+
+    fun onAppBackground() {
+        isAppInForeground = false
+        coinRealtimeClient.disconnect()
+    }
+
+    private fun triggerRealtimeCoinRefreshDebounced() {
+        realtimeDebounceJob?.cancel()
+        realtimeDebounceJob = viewModelScope.launch {
+            delay(2_500L)
+            syncCoinPackagesDaily(force = false)
+            if (_coinUiState.value.phone08.isNotBlank() && !_coinUiState.value.isLoadingStatus) {
+                refreshCoinStatus(silent = true)
+            }
+        }
+    }
+
+    private fun handleRealtimeOrderApproved(orderCode: String, noWa: String) {
+        val currentPhone08 = _coinUiState.value.phone08
+        val normCurrent628 = PhoneNormalizer.normalize628(currentPhone08)
+        val normEvent628 = PhoneNormalizer.normalize628(noWa)
+        val matchesCurrent = noWa.isBlank() ||
+            (normCurrent628.isNotBlank() && normEvent628 == normCurrent628) ||
+            (currentPhone08.isNotBlank() && PhoneNormalizer.normalize08OrNull(noWa) == currentPhone08)
+        if (!matchesCurrent) return
+
+        pushHeaderNotificationEntry(
+            title = "Order Koin Disetujui!",
+            message = if (orderCode.isNotBlank()) {
+                "Order $orderCode telah diverifikasi admin Coin Server."
+            } else {
+                "Pembelian koin Anda telah disetujui admin Coin Server."
+            },
+            severity = NotificationSeverity.SUCCESS,
+            targetAction = "PUSAT_COIN",
+            showStrip = true
+        )
+        viewModelScope.launch {
+            delay(400L)
+            if (_coinUiState.value.phone08.isNotBlank()) {
+                refreshCoinStatus(silent = true)
+            }
+        }
+    }
+
     fun emitMessage(msg: String) {
-        _events.tryEmit(msg)
+        val clean = msg.trim()
+        if (clean.isBlank()) return
+        _events.tryEmit(clean)
+
+        val lower = clean.lowercase()
+        val severity = when {
+            "gagal" in lower || "habis" in lower || "ditahan" in lower || "diblokir" in lower ||
+                "tidak valid" in lower || "tidak cukup" in lower || "kurang" in lower || "error" in lower ->
+                NotificationSeverity.ERROR
+            "terganggu" in lower || "menipis" in lower || "antrean" in lower || "offline" in lower ||
+                "tunggu " in lower || "terbatas" in lower || "peringatan" in lower ->
+                NotificationSeverity.WARNING
+            "berhasil" in lower || "tersimpan" in lower || "lunas" in lower || "aktif" in lower ||
+                "terhubung" in lower || "dipulihkan" in lower || "diperbarui" in lower ||
+                "dibuat" in lower || "siap" in lower || "disetujui" in lower ->
+                NotificationSeverity.SUCCESS
+            else -> NotificationSeverity.INFO
+        }
+        val targetAction = when {
+            "pusat coin" in lower || "koin" in lower || "coin" in lower || "paket unlimited" in lower -> "PUSAT_COIN"
+            "supabase" in lower || "install database" in lower || "setup cloud" in lower -> "SETUP_CLOUD"
+            else -> "NONE"
+        }
+        val title = when (severity) {
+            NotificationSeverity.ERROR -> "Perhatian"
+            NotificationSeverity.WARNING -> "Peringatan"
+            NotificationSeverity.SUCCESS -> "Berhasil"
+            NotificationSeverity.INFO -> "Info Sistem"
+        }
+        pushHeaderNotificationEntry(
+            title = title,
+            message = clean,
+            severity = severity,
+            targetAction = targetAction,
+            showStrip = true
+        )
+    }
+
+    private fun pushHeaderNotificationEntry(
+        title: String,
+        message: String,
+        severity: NotificationSeverity,
+        targetAction: String = "NONE",
+        fixedId: String? = null,
+        showStrip: Boolean = true
+    ) {
+        val now = System.currentTimeMillis()
+        val currentList = _headerNotifications.value
+        val existingDup = currentList.firstOrNull {
+            (fixedId != null && it.id == fixedId) ||
+                (!it.isRead && it.message == message && (now - it.createdAtMs) < 3_000L)
+        }
+        val entry = AppHeaderNotification(
+            id = fixedId ?: "NTF-${now}-${kotlin.random.Random.nextInt(100, 999)}",
+            title = title,
+            message = message,
+            severity = severity,
+            createdAtMs = now,
+            isRead = false,
+            targetAction = targetAction
+        )
+        val nextList = if (fixedId != null) {
+            listOf(entry) + currentList.filterNot { it.id == fixedId }
+        } else if (existingDup != null) {
+            listOf(entry.copy(id = existingDup.id)) + currentList.filterNot { it.id == existingDup.id }
+        } else {
+            listOf(entry) + currentList
+        }.take(40)
+        _headerNotifications.value = nextList
+
+        if (showStrip) {
+            _activeHeaderBanner.value = entry
+            activeBannerAutoDismissJob?.cancel()
+            val delayMs = when (severity) {
+                NotificationSeverity.ERROR -> 8_000L
+                NotificationSeverity.WARNING -> 6_500L
+                NotificationSeverity.SUCCESS, NotificationSeverity.INFO -> 4_200L
+            }
+            if (fixedId != "LOW_COIN_ALERT") {
+                activeBannerAutoDismissJob = viewModelScope.launch {
+                    delay(delayMs)
+                    if (_activeHeaderBanner.value?.id == entry.id) {
+                        _activeHeaderBanner.value = null
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pushLowCoinHeaderNotification(client: com.example.domain.model.CoinClientStatus?, showBanner: Boolean) {
+        if (client == null || !CoinRuleHelper.shouldShowTopLowCoinBanner(client)) {
+            _headerNotifications.value = _headerNotifications.value.filterNot { it.id == "LOW_COIN_ALERT" }
+            if (_activeHeaderBanner.value?.id == "LOW_COIN_ALERT") {
+                _activeHeaderBanner.value = null
+            }
+            return
+        }
+        val depleted = CoinRuleHelper.isCadanganDepleted(client)
+        val msg = when {
+            depleted -> "Koin Cadangan habis (0). Isi ulang koin atau beli Paket Unlimited di Pusat Coin agar dapat bertransaksi."
+            client.cadanganTerpakai > 0 -> "Koin Free habis & sedang menggunakan Koin Cadangan (${client.coinCadangan} tersisa). Segera isi koin atau beli Paket Unlimited."
+            else -> "Koin Free tersisa ${client.coinFree}. Segera isi ulang koin atau beli Paket Unlimited di Pusat Coin."
+        }
+        pushHeaderNotificationEntry(
+            title = if (depleted) "Koin Habis — Transaksi Terkunci" else "Saldo Koin Free Menipis",
+            message = msg,
+            severity = if (depleted) NotificationSeverity.ERROR else NotificationSeverity.WARNING,
+            targetAction = "PUSAT_COIN",
+            fixedId = "LOW_COIN_ALERT",
+            showStrip = showBanner
+        )
+    }
+
+    fun dismissActiveHeaderBanner() {
+        activeBannerAutoDismissJob?.cancel()
+        if (_activeHeaderBanner.value?.id == "LOW_COIN_ALERT") {
+            _showTopLowCoinBanner.value = false
+        }
+        _activeHeaderBanner.value = null
+    }
+
+    fun markAllHeaderNotificationsRead() {
+        _headerNotifications.value = _headerNotifications.value.map { it.copy(isRead = true) }
+    }
+
+    fun dismissHeaderNotification(id: String) {
+        _headerNotifications.value = _headerNotifications.value.filterNot { it.id == id }
+        if (_activeHeaderBanner.value?.id == id) {
+            _activeHeaderBanner.value = null
+        }
+    }
+
+    fun clearAllHeaderNotifications() {
+        _headerNotifications.value = emptyList()
+        _activeHeaderBanner.value = null
+    }
+
+    fun dismissOfflineCoinFailure(id: String) {
+        viewModelScope.launch {
+            sessionPrefs.dismissOfflineCoinFailure(id)
+        }
+    }
+
+    fun clearOfflineCoinFailures() {
+        viewModelScope.launch {
+            sessionPrefs.clearOfflineCoinFailures()
+        }
+    }
+
+    fun selectPromoPackage(packageId: String) {
+        _promoHighlightPackageId.value = packageId.ifBlank { null }
+    }
+
+    fun clearPromoHighlight() {
+        _promoHighlightPackageId.value = null
+    }
+
+    suspend fun getPromoLastShownMs(packageId: String): Long =
+        sessionPrefs.getPromoLastShownMs(packageId)
+
+    suspend fun markPromoShownNow(packageId: String) {
+        sessionPrefs.setPromoLastShownMs(packageId, System.currentTimeMillis())
+    }
+
+    fun saveTransactionRetentionDays(days: Int) {
+        val clamped = days.coerceIn(90, 180)
+        viewModelScope.launch {
+            sessionPrefs.saveTransactionRetentionDays(clamped)
+            emitMessage("Retensi riwayat transaksi lokal disetel ke $clamped hari.")
+        }
     }
 
     fun saveWebAppUrl(url: String) {
         viewModelScope.launch {
+            if (!SessionPreferences.isValidPublicWebUrl(url)) {
+                emitMessage("URL Web tidak valid atau memakai preview sementara. Masukkan URL hosting permanen (https://...).")
+                return@launch
+            }
             sessionPrefs.saveWebAppUrl(url)
             emitMessage("Link Versi Web tersimpan!")
         }
@@ -1181,9 +1478,6 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun resolveStartupDestination(): StartupDestination =
         repository.resolveStartupDestination()
 
-    val selectedUserRole: StateFlow<String> = sessionPrefs.selectedUserRoleFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
-
     fun selectOwnerRole(onReady: () -> Unit = {}) {
         viewModelScope.launch {
             sessionPrefs.setSelectedUserRole("OWNER")
@@ -1857,6 +2151,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         useMemberTierDiscount: Boolean = true,
         pointsToRedeem: Int = 0,
         useCreditBalance: Boolean = false,
+        dpAmount: Long = 0L,
+        autoSettleFullDp: Boolean = false,
         onSuccess: (TransactionRecord) -> Unit
     ) {
         val items = (customCartItems ?: _cart.value)
@@ -2053,7 +2349,17 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 PaymentOrderMode.HUTANG -> Quad("Hutang", 0L, 0L, "-")
-                PaymentOrderMode.BUAT_PESANAN -> Quad("Pending", 0L, 0L, "-")
+                PaymentOrderMode.BUAT_PESANAN -> {
+                    val cleanDp = dpAmount.coerceAtLeast(0L)
+                    if (cleanDp >= total && autoSettleFullDp) {
+                        val dpMethod = if (paymentMethod == "Non-Tunai") "Non-Tunai" else paymentMethod.ifBlank { "Tunai" }
+                        Quad("Selesai", cleanDp, (cleanDp - total).coerceAtLeast(0L), dpMethod)
+                    } else {
+                        val cappedDp = cleanDp.coerceIn(0L, total)
+                        val dpMethod = if (cappedDp > 0L) paymentMethod.ifBlank { "Tunai" } else "-"
+                        Quad("Pending", cappedDp, 0L, dpMethod)
+                    }
+                }
                 PaymentOrderMode.GABUNGKAN_PESANAN -> Quad("Pending", 0L, 0L, "-")
             }
 
@@ -2276,15 +2582,19 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             val total = order.totalHarga
+            val priorDp = order.bayar.coerceIn(0L, total)
+            val remainingDue = (total - priorDp).coerceAtLeast(0L)
+            val splitMeta = order.parseSplitOrderMeta()
             val settled = if (splitPayments.isNotEmpty()) {
-                val validated = normalizeAndValidateSplits(splitPayments, total)
+                val validated = normalizeAndValidateSplits(splitPayments, remainingDue)
                 if (validated.isFailure) {
                     emitMessage(validated.exceptionOrNull()?.message ?: "Data bayar terpisah tidak valid.")
                     return@launch
                 }
                 val cleanSplits = validated.getOrThrow()
-                val totalPaid = cleanSplits.sumOf { it.paid }
+                val addPaid = cleanSplits.sumOf { it.paid }
                 val totalChange = cleanSplits.sumOf { it.change }
+                val totalPaid = priorDp + addPaid
                 order.copy(
                     metodeBayar = "Split (${cleanSplits.size} Org)",
                     bayar = totalPaid,
@@ -2296,19 +2606,35 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                         customerPhone = order.parseCustomerPhone(),
                         splitPayments = cleanSplits,
                         specialPriceLabel = order.parseSpecialPriceLabel(),
-                        customerNote = order.parseCustomerNote()
+                        splitPaymentMode = splitMeta.paymentMode,
+                        splitOrderDiscount = splitMeta.orderDiscount,
+                        splitServiceFee = splitMeta.serviceFee,
+                        splitTaxAmount = splitMeta.taxAmount,
+                        splitTaxPercent = splitMeta.taxPercent,
+                        splitServiceLabel = splitMeta.serviceLabel,
+                        splitTaxLabel = splitMeta.taxLabel,
+                        customerNote = order.parseCustomerNote(),
+                        voucherCode = order.parseVoucherCode(),
+                        voucherDiscount = order.parseVoucherDiscount(),
+                        memberTierName = order.parseMemberTierName(),
+                        memberTierDiscount = order.parseMemberTierDiscount(),
+                        pointsEarned = order.parsePointsEarned(),
+                        pointsRedeemed = order.parsePointsRedeemed(),
+                        pointsDiscount = order.parsePointsDiscount(),
+                        creditUsed = order.parseCreditUsed()
                     )
                 )
             } else {
-                val paid = if (paymentMethod == "Non-Tunai" && paidAmount < total) total else paidAmount
-                if (paid < total) {
-                    emitMessage("Nominal pembayaran kurang dari total pesanan.")
+                val addPay = if (paymentMethod == "Non-Tunai" && paidAmount < remainingDue) remainingDue else paidAmount
+                if (addPay < remainingDue) {
+                    emitMessage("Nominal pembayaran kurang dari sisa tagihan pesanan.")
                     return@launch
                 }
+                val totalPaid = priorDp + addPay
                 order.copy(
                     metodeBayar = paymentMethod,
-                    bayar = paid,
-                    kembalian = (paid - total).coerceAtLeast(0L),
+                    bayar = totalPaid,
+                    kembalian = (totalPaid - total).coerceAtLeast(0L),
                     status = "Selesai"
                 )
             }
@@ -2638,6 +2964,28 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun checkAndStartAiImageCooldown(): Boolean {
+        val cooldownMs = 4_000L
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastAiImageRequestMs
+        if (elapsed < cooldownMs) {
+            val remainingSec = (((cooldownMs - elapsed) + 999L) / 1000L).toInt().coerceAtLeast(1)
+            _aiImageCooldownSec.value = remainingSec
+            emitMessage("Tunggu ${remainingSec} detik sebelum membuat gambar AI lagi.")
+            return false
+        }
+        lastAiImageRequestMs = now
+        aiImageCooldownJob?.cancel()
+        aiImageCooldownJob = viewModelScope.launch {
+            for (sec in 4 downTo 1) {
+                _aiImageCooldownSec.value = sec
+                delay(1_000L)
+            }
+            _aiImageCooldownSec.value = 0
+        }
+        return true
+    }
+
     fun clearManualAiPhotoState() {
         _manualAiPhotoState.value = ManualAiPhotoState.Idle
     }
@@ -2652,6 +3000,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val msg = "Isi Nama Produk terlebih dahulu sebelum membuat foto AI."
             _manualAiPhotoState.value = ManualAiPhotoState.Error(msg)
             emitMessage(msg)
+            return
+        }
+        if (!checkAndStartAiImageCooldown()) {
             return
         }
         viewModelScope.launch {
@@ -2768,6 +3119,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }.toMutableList()
         val idx = currentList.indexOfFirst { it.id == itemId }
         if (idx < 0) return
+        if (!checkAndStartAiImageCooldown()) return
 
         viewModelScope.launch {
             val target = currentList[idx]
@@ -3834,13 +4186,16 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             hasAutoOpenedSetupForLowCoin = false
         }
         if (CoinRuleHelper.shouldShowTopLowCoinBanner(client)) {
+            val showNow = !hasShownLowFreeCoinBannerOnce
             if (!hasShownLowFreeCoinBannerOnce) {
                 hasShownLowFreeCoinBannerOnce = true
                 _showTopLowCoinBanner.value = true
             }
+            pushLowCoinHeaderNotification(client, showBanner = showNow)
         } else {
             hasShownLowFreeCoinBannerOnce = false
             _showTopLowCoinBanner.value = false
+            pushLowCoinHeaderNotification(client, showBanner = false)
         }
         updateCoinPendingOrderPolling(snapshot)
     }
@@ -4048,6 +4403,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearActiveCoinOrder() {
         _coinUiState.value = _coinUiState.value.copy(activeOrder = null)
+    }
+
+    fun selectCoinOrder(order: com.example.domain.model.CoinOrderSummary) {
+        _coinUiState.value = _coinUiState.value.copy(activeOrder = order)
     }
 
     private suspend fun consumeCoinForTransactionOrShowError(refCode: String): Boolean {

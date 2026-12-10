@@ -534,6 +534,38 @@ object SupabaseSyncClient {
         END;
         $$;
 
+        -- Fungsi RPC atomik penyesuaian stok produk agar aman multi-perangkat
+        CREATE OR REPLACE FUNCTION public.adjust_product_stock(
+            p_product_id TEXT,
+            p_delta_qty INTEGER
+        )
+        RETURNS INTEGER
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        AS $$
+        DECLARE
+            v_curr INTEGER;
+            v_next INTEGER;
+        BEGIN
+            SELECT stok INTO v_curr
+            FROM public.products
+            WHERE id = p_product_id
+            FOR UPDATE;
+            IF NOT FOUND THEN
+                RETURN NULL;
+            END IF;
+            IF v_curr < 0 THEN
+                RETURN v_curr;
+            END IF;
+            v_next := GREATEST(0, v_curr + COALESCE(p_delta_qty, 0));
+            UPDATE public.products
+            SET stok = v_next,
+                updated_at_ms = (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
+            WHERE id = p_product_id;
+            RETURN v_next;
+        END;
+        $$;
+
         -- Aktifkan RLS & Buka Akses Anon Key Aplikasi POS
         ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
         ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
@@ -1276,35 +1308,98 @@ object SupabaseSyncClient {
         deltaColumn: String? = null,
         sinceMs: Long = 0L
     ): JSONArray {
-        val primaryUrl = buildFetchUrl(baseUrl, table, columns, deltaColumn, sinceMs)
-        val req = Request.Builder()
-            .url(primaryUrl)
-            .addSupabaseAuthHeaders(anonKey)
-            .get()
-            .build()
-        executeWithRetry(req).use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (resp.isSuccessful) {
-                val trimmed = body.trim()
-                return if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONArray()
-            }
-            // Fallback gracefully if an older remote schema lacks delta/explicit column names
-            if (resp.code == 400 && (columns != "*" || (!deltaColumn.isNullOrBlank() && sinceMs > 0L))) {
-                val fallbackReq = Request.Builder()
-                    .url(buildFetchUrl(baseUrl, table, "*", null, 0L))
-                    .addSupabaseAuthHeaders(anonKey)
-                    .get()
-                    .build()
-                executeWithRetry(fallbackReq).use { fbResp ->
-                    val fbBody = fbResp.body?.string().orEmpty()
-                    if (!fbResp.isSuccessful) {
-                        throw buildReadableSupabaseError(fbResp.code, table, fbBody)
-                    }
-                    val trimmed = fbBody.trim()
+        val pageSize = 1000
+        val maxPages = 50
+        var activeColumns = columns
+        var activeDelta = deltaColumn
+        var activeSince = sinceMs
+
+        fun fetchSingleRange(targetUrl: String, offset: Int): JSONArray {
+            val end = offset + pageSize - 1
+            val req = Request.Builder()
+                .url(targetUrl)
+                .addSupabaseAuthHeaders(anonKey)
+                .addHeader("Range-Unit", "items")
+                .addHeader("Range", "$offset-$end")
+                .get()
+                .build()
+            executeWithRetry(req).use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.code == 416) {
+                    return JSONArray()
+                }
+                if (resp.isSuccessful) {
+                    val trimmed = body.trim()
                     return if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONArray()
                 }
+                if (resp.code == 400 && (activeColumns != "*" || (!activeDelta.isNullOrBlank() && activeSince > 0L))) {
+                    activeColumns = "*"
+                    activeDelta = null
+                    activeSince = 0L
+                    val fallbackUrl = buildFetchUrl(baseUrl, table, "*", null, 0L)
+                    val fbReq = Request.Builder()
+                        .url(fallbackUrl)
+                        .addSupabaseAuthHeaders(anonKey)
+                        .addHeader("Range-Unit", "items")
+                        .addHeader("Range", "$offset-$end")
+                        .get()
+                        .build()
+                    executeWithRetry(fbReq).use { fbResp ->
+                        if (fbResp.code == 416) return JSONArray()
+                        val fbBody = fbResp.body?.string().orEmpty()
+                        if (!fbResp.isSuccessful) {
+                            throw buildReadableSupabaseError(fbResp.code, table, fbBody)
+                        }
+                        val trimmed = fbBody.trim()
+                        return if (trimmed.startsWith("[")) JSONArray(trimmed) else JSONArray()
+                    }
+                }
+                throw buildReadableSupabaseError(resp.code, table, body)
             }
-            throw buildReadableSupabaseError(resp.code, table, body)
+        }
+
+        val combined = JSONArray()
+        for (page in 0 until maxPages) {
+            val offset = page * pageSize
+            val urlForPage = buildFetchUrl(baseUrl, table, activeColumns, activeDelta, activeSince)
+            val batch = fetchSingleRange(urlForPage, offset)
+            for (i in 0 until batch.length()) {
+                combined.put(batch.get(i))
+            }
+            if (batch.length() < pageSize) break
+        }
+        return combined
+    }
+
+    fun adjustProductStockRpc(
+        baseUrl: String,
+        anonKey: String,
+        productId: String,
+        deltaQty: Int
+    ): Int? {
+        if (productId.isBlank() || deltaQty == 0) return null
+        val url = baseUrl.trim().trimEnd('/')
+        val payload = JSONObject().apply {
+            put("p_product_id", productId)
+            put("p_delta_qty", deltaQty)
+        }
+        val req = Request.Builder()
+            .url("$url/rest/v1/rpc/adjust_product_stock")
+            .addSupabaseAuthHeaders(anonKey)
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        executeWithRetry(req, maxRetries = 1).use { resp ->
+            val body = resp.body?.string().orEmpty().trim()
+            if (resp.isSuccessful) {
+                return body.toIntOrNull()
+            }
+            val lower = body.lowercase()
+            if (resp.code == 404 || "pgrst202" in lower || "could not find the function" in lower || "does not exist" in lower) {
+                return null
+            }
+            throw buildReadableSupabaseError(resp.code, "rpc/adjust_product_stock", body)
         }
     }
 
