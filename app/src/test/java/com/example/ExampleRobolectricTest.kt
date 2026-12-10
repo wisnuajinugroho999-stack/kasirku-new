@@ -742,6 +742,7 @@ class ExampleRobolectricTest {
             assertEquals(com.example.data.remote.StartupDestination.MODE_SELECT, repo.resolveStartupDestination())
 
             prefs.setSelectedUserRole("OWNER")
+            prefs.setProfileSetupCompleted(true)
             assertEquals(com.example.data.remote.StartupDestination.DATABASE_SELECT, repo.resolveStartupDestination())
 
             repo.startLocalLimitedDatabase().getOrThrow()
@@ -848,6 +849,7 @@ class ExampleRobolectricTest {
         )
         try {
             prefs.setSelectedUserRole("KARYAWAN")
+            prefs.setProfileSetupCompleted(true)
             assertEquals(com.example.data.remote.StartupDestination.DATABASE_SELECT, repo.resolveStartupDestination())
 
             prefs.setSelectedUserRole("OWNER")

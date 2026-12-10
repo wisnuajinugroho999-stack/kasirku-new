@@ -468,7 +468,7 @@ private fun NormalPosCatalogPanel(
             val matchQ = q.isBlank() ||
                 p.namaProduk.contains(q, ignoreCase = true) ||
                 p.kategori.contains(q, ignoreCase = true) ||
-                p.barcode.contains(q, ignoreCase = true)
+                p.kodeBarcode.contains(q, ignoreCase = true)
             matchCat && matchQ
         }
     }

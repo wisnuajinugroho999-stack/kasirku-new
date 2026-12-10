@@ -347,7 +347,7 @@ fun PusatCoinScreen(
             item {
                 ActiveCoinOrderCard(
                     order = activeOrder,
-                    packages = packages,
+                    packages = coinState.packages,
                     fallbackPayment = paymentInfo,
                     clientPhone08 = coinState.phone08,
                     isCheckingStatus = coinState.isLoadingStatus,

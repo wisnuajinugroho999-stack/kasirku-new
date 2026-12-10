@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,45 +54,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
-import com.example.data.remote.StartupDestination
-import com.example.ui.theme.InfoTeal
-import com.example.ui.theme.InfoTealContainer
+import com.example.ui.theme.DangerRed
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.PrimaryBlueContainer
-import com.example.ui.theme.PrimaryBlueDark
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SlateBackground
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateTextMuted
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
-import com.example.ui.theme.SuccessGreen
-import com.example.ui.theme.SuccessGreenContainer
 import com.example.ui.viewmodel.KasirViewModel
-
-/**
- * Halaman 1: Pemilihan Role Pertama Kali (Owner atau Karyawan), lalu diarahkan ke Pemilihan Database.
- */
-@Composable
-fun DatabaseModeSelectionScreen(
-    viewModel: KasirViewModel,
-    onOwnerRoleSelected: (needsProfile: Boolean) -> Unit,
-    onKaryawanRoleSelected: () -> Unit
-) {
-    val context = LocalContext.current
-    val activity = remember(context) { context.findModeActivity() }
+import com.example.domain.model.PhoneNormalizer
+import com.example.data.remote.StartupDestination
 
 /**
  * Halaman 2A (Owner): Lengkapi Profil Owner & Toko wajib diisi sebelum masuk ke Halaman Setup / Pilihan Database.
@@ -132,7 +111,7 @@ fun OwnerProfileOnboardingScreen(
     var phone by remember(initialPhone) { mutableStateOf(initialPhone) }
     var receiptNote by remember(initialNote) { mutableStateOf(initialNote) }
 
-    val isPhoneValid = com.example.util.PhoneNormalizer.isValidIndonesianPhone(phone)
+    val isPhoneValid = PhoneNormalizer.isValidIndonesianPhone(phone)
     val canSave = ownerName.trim().isNotEmpty() && storeName.trim().isNotEmpty() && isPhoneValid
 
     BackHandler {
@@ -286,7 +265,7 @@ fun OwnerProfileOnboardingScreen(
                                         "Otomatis konfirmasi Koin Client & tersinkronisasi (1 nomor = 1 akun)."
                                     },
                                     color = if (phone.isNotBlank() && !isPhoneValid) {
-                                        com.example.ui.theme.DangerRed
+                                        DangerRed
                                     } else {
                                         SlateTextMuted
                                     }
@@ -347,6 +326,18 @@ fun OwnerProfileOnboardingScreen(
         }
     }
 }
+
+/**
+ * Halaman 1: Pemilihan Role Pertama Kali (Owner atau Karyawan), lalu diarahkan ke Pemilihan Database.
+ */
+@Composable
+fun DatabaseModeSelectionScreen(
+    viewModel: KasirViewModel,
+    onOwnerRoleSelected: (needsProfile: Boolean) -> Unit,
+    onKaryawanRoleSelected: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findModeActivity() }
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
     val savedStoreProfile by viewModel.savedStoreProfileBackup.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
@@ -371,333 +362,234 @@ fun OwnerProfileOnboardingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
-                modifier = Modifier.widthIn(max = 560.dp),
+                modifier = Modifier.widthIn(max = 680.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Hero Header
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                    modifier = Modifier.fillMaxWidth()
+                // Header
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(PrimaryBlueDark, PrimaryBlue)
-                                )
-                            )
-                            .padding(20.dp)
+                    Surface(
+                        color = PrimaryBlueContainer,
+                        shape = CircleShape,
+                        modifier = Modifier.size(64.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.logo_kasir_ku),
-                                contentDescription = "Logo Kasir KU",
-                                modifier = Modifier
-                                    .size(60.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(PureWhite)
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = PrimaryBlue,
+                                modifier = Modifier.size(32.dp)
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Selamat Datang di Kasir KU",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PureWhite
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Pilih role Anda terlebih dahulu, lalu pilih jenis penyimpanan database.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = PureWhite.copy(alpha = 0.9f)
-                                )
-                            }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Pilih Role Akses Toko",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = SlateTextPrimary
+                    )
+                    Text(
+                        text = "Tentukan peran Anda untuk memulai. Owner melengkapi profil toko, Karyawan langsung hubungkan perangkat.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SlateTextSecondary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
 
-                // Ringkasan Profil Toko (jika ada)
-                if (savedOwnerProfile.first.isNotBlank() || storePhone.isNotBlank() || coinState.phone08.isNotBlank()) {
+                // Cards for Roles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Owner Card
                     Card(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = PureWhite),
-                        border = BorderStroke(1.dp, SlateBorder),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.4f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("landing_profile_summary_card")
+                            .weight(1f)
+                            .testTag("role_owner_card")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                color = PrimaryBlueContainer,
-                                shape = CircleShape,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Storefront,
-                                        contentDescription = "Ringkasan Toko",
-                                        tint = PrimaryBlue,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = storeName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SlateTextPrimary
-                                )
-                                Text(
-                                    text = listOfNotNull(
-                                        "Owner: $ownerName",
-                                        storePhone.takeIf { it.isNotBlank() }?.let { "WA: $it" }
-                                    ).joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SlateTextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Pilih Role Pengguna",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = SlateTextPrimary,
-                    modifier = Modifier.padding(horizontal = 2.dp)
-                )
-
-                // Role 1: Owner
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.8.dp, PrimaryBlue),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("role_card_owner")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Surface(
                                     color = PrimaryBlueContainer,
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(46.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Default.AdminPanelSettings,
-                                            contentDescription = "Role Owner",
+                                            imageVector = Icons.Default.Storefront,
+                                            contentDescription = null,
                                             tint = PrimaryBlue,
-                                            modifier = Modifier.size(26.dp)
+                                            modifier = Modifier.size(24.dp)
                                         )
                                     }
                                 }
-                                Column {
+                                Surface(
+                                    color = PrimaryBlueContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
                                     Text(
-                                        text = "Role Owner (Pemilik)",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SlateTextPrimary
-                                    )
-                                    Text(
-                                        text = "Untuk pemilik toko atau admin utama",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = PrimaryBlue
+                                        text = "OWNER",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = PrimaryBlue,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
-                            Surface(
-                                color = SuccessGreenContainer,
-                                shape = RoundedCornerShape(8.dp)
+
+                            Text(
+                                text = "Role Owner Toko",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = SlateTextPrimary
+                            )
+
+                            HorizontalDivider(color = SlateBorder)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                RoleFeatureRow(
+                                    text = "Mengisi & melengkapi profil toko serta nomor WA bisnis",
+                                    tint = PrimaryBlue
+                                )
+                                RoleFeatureRow(
+                                    text = "Akses penuh Dashboard, Laporan Keuangan, Karyawan & Setup Cloud 1-Klik",
+                                    tint = PrimaryBlue
+                                )
+                                RoleFeatureRow(
+                                    text = "Bagikan kode koneksi toko ke perangkat karyawan",
+                                    tint = PrimaryBlue
+                                )
+                            }
+
+                            Button(
+                                onClick = { viewModel.selectOwnerRole(onOwnerRoleSelected) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("role_select_owner_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
                             ) {
-                                Text(
-                                    text = "PEMILIK",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = SuccessGreen,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                Text("Masuk sebagai Owner", fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
-
-                        HorizontalDivider(color = SlateBorder)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RoleFeatureRow(
-                                text = "Mengisi & melengkapi profil toko serta nomor WA bisnis",
-                                tint = PrimaryBlue
-                            )
-                            RoleFeatureRow(
-                                text = "Akses penuh Dashboard, Laporan Keuangan, Karyawan & Setup Cloud 1-Klik",
-                                tint = PrimaryBlue
-                            )
-                            RoleFeatureRow(
-                                text = "Bagikan kode koneksi toko ke perangkat karyawan",
-                                tint = PrimaryBlue
-                            )
-                        }
-
-                        Button(
-                            onClick = { viewModel.selectOwnerRole(onOwnerRoleSelected) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("role_select_owner_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
-                        ) {
-                            Text("Masuk sebagai Owner", fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
                     }
-                }
 
-                // Role 2: Karyawan
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.4.dp, InfoTeal),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("role_card_karyawan")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    // Karyawan Card
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = PureWhite),
+                        border = BorderStroke(1.2.dp, DangerRed.copy(alpha = 0.4f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("role_karyawan_card")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Surface(
-                                    color = InfoTealContainer,
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(46.dp)
+                                    color = com.example.ui.theme.DangerRedContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Default.Badge,
-                                            contentDescription = "Role Karyawan",
-                                            tint = InfoTeal,
-                                            modifier = Modifier.size(26.dp)
+                                            imageVector = Icons.Default.PhoneAndroid,
+                                            contentDescription = null,
+                                            tint = DangerRed,
+                                            modifier = Modifier.size(24.dp)
                                         )
                                     }
                                 }
-                                Column {
+                                Surface(
+                                    color = com.example.ui.theme.DangerRedContainer,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
                                     Text(
-                                        text = "Role Karyawan (Kasir)",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SlateTextPrimary
-                                    )
-                                    Text(
-                                        text = "Sambungkan toko Owner atau gunakan mode perangkat",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = InfoTeal,
-                                        fontWeight = FontWeight.SemiBold
+                                        text = "KARYAWAN",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = DangerRed,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
-                            Surface(
-                                color = InfoTealContainer,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = "STAF",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = InfoTeal,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
 
-                        HorizontalDivider(color = SlateBorder)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RoleFeatureRow(
-                                text = "Sambungkan ke database Supabase Owner cukup dengan mengisi kode",
-                                tint = InfoTeal
-                            )
-                            RoleFeatureRow(
-                                text = "Langsung menuju halaman Login menggunakan akun karyawan dari Owner",
-                                tint = InfoTeal
-                            )
-                            RoleFeatureRow(
-                                text = "Akses Dashboard, transaksi POS, produk, pesanan, riwayat & kas",
-                                tint = InfoTeal
-                            )
-                        }
+    Text(
+        text = "Role Karyawan / Kasir",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = SlateTextPrimary
+    )
 
-                        OutlinedButton(
-                            onClick = { viewModel.selectKaryawanRole(onKaryawanRoleSelected) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("role_select_karyawan_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.4.dp, InfoTeal),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = InfoTeal)
-                        ) {
-                            Text("Masuk sebagai Karyawan", fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+    HorizontalDivider(color = SlateBorder)
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        RoleFeatureRow(
+            text = "Tempelkan kode koneksi sekali klik dari Owner",
+            tint = DangerRed
+        )
+        RoleFeatureRow(
+            text = "Akses penuh Dashboard, Kasir POS & riwayat transaksi",
+            tint = DangerRed
+        )
+        RoleFeatureRow(
+            text = "Bisa menggunakan database Lokal Offline jika tidak terhubung Cloud",
+            tint = DangerRed
+        )
+    }
+
+    Button(
+        onClick = { viewModel.selectKaryawanRole(onKaryawanRoleSelected) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .testTag("role_select_karyawan_button"),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+    ) {
+        Text("Masuk sebagai Karyawan", fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+    }
                         }
                     }
                 }
-
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Kasir KU • Point of Sale Modern untuk UMKM",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SlateTextMuted,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
     }
@@ -732,12 +624,12 @@ fun DatabaseChoiceScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
-                modifier = Modifier.widthIn(max = 560.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.widthIn(max = 620.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -746,7 +638,7 @@ fun DatabaseChoiceScreen(
                 ) {
                     TextButton(
                         onClick = onBackToRoleSelect,
-                        modifier = Modifier.testTag("db_choice_back_to_role_button")
+                        modifier = Modifier.testTag("db_choice_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -757,228 +649,148 @@ fun DatabaseChoiceScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Pilih Role", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
                     }
-
                     Surface(
-                        color = if (isKaryawan) InfoTealContainer else PrimaryBlueContainer,
+                        color = if (isKaryawan) com.example.ui.theme.DangerRedContainer else PrimaryBlueContainer,
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
                             text = if (isKaryawan) "Role: Karyawan" else "Role: Owner",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (isKaryawan) InfoTeal else PrimaryBlue,
+                            color = if (isKaryawan) DangerRed else PrimaryBlue,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Pilih Database Penyimpanan",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = SlateTextPrimary
-                    )
-                    Text(
-                        text = if (isKaryawan) {
-                            "Pilih Database Supabase untuk memasukkan kode koneksi dari Owner, atau gunakan Penyimpanan Internal perangkat."
-                        } else {
-                            "Tentukan tempat penyimpanan data toko Anda sebelum melanjutkan."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SlateTextSecondary
-                    )
-                }
-
-                // Pilihan 1: Database Cloud Supabase
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.8.dp, PrimaryBlue),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("db_choice_supabase_card")
+                    border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column {
+                            Text(
+                                text = "Pilih Metode Penyimpanan Database",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = SlateTextPrimary
+                            )
+                            Text(
+                                text = if (isKaryawan) {
+                                    "Hubungkan perangkat kasir ini ke Cloud Supabase Owner menggunakan sekali klik, atau gunakan penyimpanan internal lokal."
+                                } else {
+                                    "Profil toko selesai. Pilih penyimpanan Cloud Supabase atau Penyimpanan Internal perangkat."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateTextSecondary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+
+                        HorizontalDivider(color = SlateBorder)
+
+                        // Option 1: Supabase Cloud
+                        Card(
+                            onClick = {
+                                if (isKaryawan) onKaryawanSupabaseSelected() else onOwnerSetupSelected()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = PrimaryBlueContainer.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, PrimaryBlue),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("db_choice_cloud_card")
                         ) {
                             Row(
+                                modifier = Modifier.padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Surface(
-                                    color = PrimaryBlueContainer,
+                                    color = PrimaryBlue,
                                     shape = CircleShape,
                                     modifier = Modifier.size(46.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.CloudQueue,
-                                            contentDescription = "Database Supabase",
-                                            tint = PrimaryBlue,
-                                            modifier = Modifier.size(26.dp)
+                                            contentDescription = null,
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(24.dp)
                                         )
                                     }
                                 }
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Database Cloud (Supabase)",
-                                        style = MaterialTheme.typography.titleMedium,
+                                        text = if (isKaryawan) "Sambungkan ke Cloud Owner" else "Cloud Supabase (Setup 1-Klik)",
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = SlateTextPrimary
                                     )
                                     Text(
-                                        text = if (isKaryawan) "Sambungkan ke toko Owner dengan kode" else "Sinkronisasi online & multi-perangkat",
+                                        text = if (isKaryawan) "Tempel kode koneksi sekali klik untuk langsung terhubung" else "Sinkronisasi otomatis lintas perangkat & aman",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = PrimaryBlue
+                                        color = SlateTextSecondary
                                     )
                                 }
-                            }
-                            Surface(
-                                color = SuccessGreenContainer,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = "DISARANKAN",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = SuccessGreen,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = PrimaryBlue)
                             }
                         }
 
-                        HorizontalDivider(color = SlateBorder)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RoleFeatureRow(
-                                text = "Data produk, transaksi & stok tersimpan aman di Cloud Supabase",
-                                tint = PrimaryBlue
-                            )
-                            RoleFeatureRow(
-                                text = "Sinkron real-time antara perangkat Owner, Kasir & Versi Web",
-                                tint = PrimaryBlue
-                            )
-                            RoleFeatureRow(
-                                text = if (isKaryawan) "Isi kode koneksi dari Owner lalu langsung menuju halaman Login" else "Setup otomatis 1-klik atau koneksi manual dengan mudah",
-                                tint = PrimaryBlue
-                            )
-                        }
-
-                        Button(
+                        // Option 2: Internal Storage (Local SQLite / Room)
+                        Card(
                             onClick = {
-                                viewModel.chooseSupabaseDatabase(
-                                    onKaryawanConnect = onKaryawanSupabaseSelected,
-                                    onOwnerSetup = onOwnerSetupSelected,
-                                    onNavigateToMain = onNavigateToMain
-                                )
+                                viewModel.enterLocalLimitedDatabase { dest ->
+                                    onNavigateToMain(dest)
+                                }
                             },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = SlateBackground),
+                            border = BorderStroke(1.dp, SlateBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("db_choice_supabase_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                                .testTag("db_choice_internal_card")
                         ) {
-                            Text("Pilih Database Supabase", fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Pilihan 2: Penyimpanan Internal (Tanpa informasi kuota 20 transaksi)
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.3.dp, InfoTeal),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("db_choice_internal_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                color = InfoTealContainer,
-                                shape = CircleShape,
-                                modifier = Modifier.size(46.dp)
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.PhoneAndroid,
-                                        contentDescription = "Penyimpanan Internal",
-                                        tint = InfoTeal,
-                                        modifier = Modifier.size(26.dp)
+                                Surface(
+                                    color = SlateBorder,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.PhoneAndroid,
+                                            contentDescription = null,
+                                            tint = SlateTextPrimary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Penyimpanan Internal Perangkat",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SlateTextPrimary
+                                    )
+                                    Text(
+                                        text = "Mode offline lokal mandiri di perangkat ini tanpa akun cloud",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateTextSecondary
                                     )
                                 }
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = SlateTextSecondary)
                             }
-                            Column {
-                                Text(
-                                    text = "Penyimpanan Internal",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SlateTextPrimary
-                                )
-                                Text(
-                                    text = "Simpan data langsung di perangkat",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InfoTeal,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = SlateBorder)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RoleFeatureRow(
-                                text = "Langsung siap digunakan tanpa konfigurasi server",
-                                tint = InfoTeal
-                            )
-                            RoleFeatureRow(
-                                text = "Cepat dan tetap berjalan normal tanpa koneksi internet",
-                                tint = InfoTeal
-                            )
-                            RoleFeatureRow(
-                                text = "Dapat dihubungkan ke Cloud Supabase kapan saja lewat menu Setup Cloud",
-                                tint = InfoTeal
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = { viewModel.enterLocalLimitedDatabase(onNavigateToMain) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("db_choice_internal_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.4.dp, InfoTeal),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = InfoTeal)
-                        ) {
-                            Text("Gunakan Penyimpanan Internal", fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
                     }
                 }
@@ -1015,20 +827,21 @@ fun KaryawanCodeConnectScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
-                modifier = Modifier.widthIn(max = 520.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.widthIn(max = 560.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
                         onClick = onBackToDatabaseSelect,
-                        modifier = Modifier.testTag("karyawan_back_to_role_button")
+                        modifier = Modifier.testTag("karyawan_code_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -1039,17 +852,31 @@ fun KaryawanCodeConnectScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Pilih Database", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
                     }
+                    Surface(
+                        color = com.example.ui.theme.DangerRedContainer,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Karyawan • Koneksi Sekali Klik",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = DangerRed,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
 
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.2.dp, InfoTeal.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.2.dp, DangerRed.copy(alpha = 0.35f)),
                     elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("karyawan_code_connect_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(20.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
@@ -1057,64 +884,55 @@ fun KaryawanCodeConnectScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Surface(
-                                color = InfoTealContainer,
+                                color = com.example.ui.theme.DangerRedContainer,
                                 shape = CircleShape,
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier.size(46.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Link,
-                                        contentDescription = "Kode Koneksi Karyawan",
-                                        tint = InfoTeal,
-                                        modifier = Modifier.size(26.dp)
+                                        contentDescription = null,
+                                        tint = DangerRed,
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Sambungkan Toko (Karyawan)",
+                                    text = "Masukkan Kode Koneksi Cloud",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = SlateTextPrimary
                                 )
                                 Text(
-                                    text = "Isi atau tempel kode koneksi Supabase dari Owner, lalu tekan Hubungkan untuk menuju halaman Login.",
+                                    text = "Tempel link atau snippet Supabase yang diberikan Owner",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateTextSecondary
                                 )
                             }
                         }
 
+                        HorizontalDivider(color = SlateBorder)
+
                         OutlinedTextField(
                             value = codeDraft,
                             onValueChange = { codeDraft = it },
-                            label = { Text("Kode Koneksi") },
-                            placeholder = { Text("Masukkan atau tempel kode dari Owner di sini...") },
-                            minLines = 3,
-                            maxLines = 6,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            label = { Text("Kode / Snippet Supabase (URL & Anon Key)") },
+                            placeholder = { Text("SUPABASE_URL=... \nSUPABASE_ANON_KEY=...") },
+                            maxLines = 5,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("karyawan_connect_code_input"),
-                            shape = RoundedCornerShape(14.dp)
+                                .testTag("karyawan_code_input"),
+                            shape = RoundedCornerShape(12.dp)
                         )
 
                         Button(
                             onClick = {
-                                val clipboardText = clipboardManager.getText()?.text.orEmpty().trim()
-                                val effectiveCode = codeDraft.trim().ifBlank { clipboardText }
-                                if (effectiveCode.isNotBlank() && codeDraft.isBlank()) {
-                                    codeDraft = effectiveCode
-                                }
-                                if (effectiveCode.isBlank()) {
-                                    viewModel.emitMessage("Isi atau tempel kode koneksi dari Owner terlebih dahulu.")
-                                } else {
-                                    viewModel.connectKaryawanWithCode(
-                                        rawSnippet = effectiveCode,
-                                        onSuccessGoLogin = onConnectedToLogin
-                                    )
+                                viewModel.connectKaryawanWithCode(codeDraft.trim()) {
+                                    onConnectedToLogin()
                                 }
                             },
+                            enabled = codeDraft.isNotBlank(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
@@ -1138,7 +956,7 @@ fun KaryawanCodeConnectScreen(
 }
 
 @Composable
-private fun RoleFeatureRow(text: String, tint: Color) {
+fun RoleFeatureRow(text: String, tint: Color) {
     Row(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1160,7 +978,7 @@ private fun RoleFeatureRow(text: String, tint: Color) {
     }
 }
 
-private tailrec fun Context.findModeActivity(): Activity? = when (this) {
+tailrec fun Context.findModeActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findModeActivity()
     else -> null

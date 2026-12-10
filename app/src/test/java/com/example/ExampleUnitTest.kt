@@ -617,7 +617,7 @@ class ExampleUnitTest {
     @Test
     fun coinLowBannerRepeaterAndCadanganDepletedAndLoyaltyDefaultsWork() {
         assertEquals(15, com.example.domain.model.CoinRuleHelper.LOW_FREE_COIN_BANNER_THRESHOLD)
-        assertEquals(300_000L, com.example.domain.model.CoinRuleHelper.LOW_COIN_ALERT_INTERVAL_MS)
+        assertEquals(3L * 60L * 60L * 1000L, com.example.domain.model.CoinRuleHelper.LOW_COIN_ALERT_INTERVAL_MS)
 
         val free15 = com.example.domain.model.CoinClientStatus(noWa = "081234567890", coinFree = 15, coinCadangan = 100, isUnlimited = false)
         val free14 = free15.copy(coinFree = 14)
