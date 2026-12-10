@@ -89,10 +89,264 @@ import com.example.ui.viewmodel.KasirViewModel
 @Composable
 fun DatabaseModeSelectionScreen(
     viewModel: KasirViewModel,
-    onRoleSelected: () -> Unit
+    onOwnerRoleSelected: (needsProfile: Boolean) -> Unit,
+    onKaryawanRoleSelected: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findModeActivity() }
+
+/**
+ * Halaman 2A (Owner): Lengkapi Profil Owner & Toko wajib diisi sebelum masuk ke Halaman Setup / Pilihan Database.
+ */
+@Composable
+fun OwnerProfileOnboardingScreen(
+    viewModel: KasirViewModel,
+    onBackToRoleSelect: () -> Unit,
+    onProfileSavedGoSetup: () -> Unit
+) {
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
+    val savedStoreProfile by viewModel.savedStoreProfileBackup.collectAsStateWithLifecycle()
+    val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
+
+    val initialOwner = remember(currentUser, savedOwnerProfile) {
+        currentUser?.nama.orEmpty().ifBlank { savedOwnerProfile.first }
+    }
+    val initialStoreName = remember(storeSettings.namaWarung, savedStoreProfile.namaWarung) {
+        val raw = storeSettings.namaWarung.ifBlank { savedStoreProfile.namaWarung }
+        if (raw == "Warung Kasir KU") "" else raw
+    }
+    val initialAddress = remember(storeSettings.alamat, savedStoreProfile.alamat) {
+        storeSettings.alamat.ifBlank { savedStoreProfile.alamat }
+    }
+    val initialPhone = remember(storeSettings.noTelepon, savedStoreProfile.noTelepon) {
+        storeSettings.noTelepon.ifBlank { savedStoreProfile.noTelepon }
+    }
+    val initialNote = remember(storeSettings.catatanStruk, savedStoreProfile.catatanStruk) {
+        storeSettings.catatanStruk.ifBlank { savedStoreProfile.catatanStruk }
+    }
+
+    var ownerName by remember(initialOwner) { mutableStateOf(initialOwner) }
+    var storeName by remember(initialStoreName) { mutableStateOf(initialStoreName) }
+    var address by remember(initialAddress) { mutableStateOf(initialAddress) }
+    var phone by remember(initialPhone) { mutableStateOf(initialPhone) }
+    var receiptNote by remember(initialNote) { mutableStateOf(initialNote) }
+
+    val isPhoneValid = com.example.util.PhoneNormalizer.isValidIndonesianPhone(phone)
+    val canSave = ownerName.trim().isNotEmpty() && storeName.trim().isNotEmpty() && isPhoneValid
+
+    BackHandler {
+        onBackToRoleSelect()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SlateBackground)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 560.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onBackToRoleSelect,
+                        modifier = Modifier.testTag("owner_profile_back_to_role_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Pilih Role",
+                            tint = PrimaryBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pilih Role", color = PrimaryBlue, fontWeight = FontWeight.SemiBold)
+                    }
+                    Surface(
+                        color = PrimaryBlueContainer,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = "Langkah 2 dari 3 • Profil Toko",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PrimaryBlue,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.2.dp, PrimaryBlue.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("owner_profile_onboarding_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                color = PrimaryBlueContainer,
+                                shape = CircleShape,
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Storefront,
+                                        contentDescription = "Profil Owner & Toko",
+                                        tint = PrimaryBlue,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Lengkapi Profil Owner & Toko",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary
+                                )
+                                Text(
+                                    text = "Wajib dilengkapi sebelum menuju halaman setup database. No. WA otomatis mengaktifkan saldo Koin Anda.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateTextSecondary
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = SlateBorder)
+
+                        OutlinedTextField(
+                            value = ownerName,
+                            onValueChange = { ownerName = it },
+                            label = { Text("Nama Lengkap Owner *") },
+                            placeholder = { Text("Misal: Budi Santoso") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_owner_name_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        OutlinedTextField(
+                            value = storeName,
+                            onValueChange = { storeName = it },
+                            label = { Text("Nama Warung / Toko *") },
+                            placeholder = { Text("Misal: Warung Maju Jaya") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_store_name_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        OutlinedTextField(
+                            value = address,
+                            onValueChange = { address = it },
+                            label = { Text("Alamat Warung / Toko") },
+                            placeholder = { Text("Jl. Merdeka No. 12") },
+                            maxLines = 2,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_store_address_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        OutlinedTextField(
+                            value = phone,
+                            onValueChange = { phone = it.filter { ch -> ch.isDigit() || ch == '+' } },
+                            label = { Text("No. Telepon / WhatsApp Toko * (Wajib)") },
+                            placeholder = { Text("081234567890 atau 628...") },
+                            supportingText = {
+                                Text(
+                                    text = if (phone.isNotBlank() && !isPhoneValid) {
+                                        "Format nomor tidak valid. Gunakan 08... atau 628... (10-14 digit)."
+                                    } else {
+                                        "Otomatis konfirmasi Koin Client & tersinkronisasi (1 nomor = 1 akun)."
+                                    },
+                                    color = if (phone.isNotBlank() && !isPhoneValid) {
+                                        com.example.ui.theme.DangerRed
+                                    } else {
+                                        SlateTextMuted
+                                    }
+                                )
+                            },
+                            isError = phone.isNotBlank() && !isPhoneValid,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone
+                            ),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_store_phone_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        OutlinedTextField(
+                            value = receiptNote,
+                            onValueChange = { receiptNote = it },
+                            label = { Text("Catatan Kaki Struk (Opsional)") },
+                            maxLines = 2,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_store_note_input"),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        Button(
+                            onClick = {
+                                viewModel.completeOwnerAndStoreProfilePopup(
+                                    ownerName = ownerName,
+                                    storeName = storeName.ifBlank { "Warung Kasir KU" },
+                                    address = address,
+                                    phone = phone,
+                                    receiptNote = receiptNote,
+                                    onDone = onProfileSavedGoSetup
+                                )
+                            },
+                            enabled = canSave,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("onboarding_profile_save_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                        ) {
+                            Text("Simpan Profil & Lanjut Setup", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
     val savedOwnerProfile by viewModel.savedOwnerProfile.collectAsStateWithLifecycle()
     val savedStoreProfile by viewModel.savedStoreProfileBackup.collectAsStateWithLifecycle()
     val storeSettings by viewModel.storeSettings.collectAsStateWithLifecycle()
@@ -313,7 +567,7 @@ fun DatabaseModeSelectionScreen(
                         }
 
                         Button(
-                            onClick = { viewModel.selectOwnerRole(onRoleSelected) },
+                            onClick = { viewModel.selectOwnerRole(onOwnerRoleSelected) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -416,7 +670,7 @@ fun DatabaseModeSelectionScreen(
                         }
 
                         OutlinedButton(
-                            onClick = { viewModel.selectKaryawanRole(onRoleSelected) },
+                            onClick = { viewModel.selectKaryawanRole(onKaryawanRoleSelected) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)

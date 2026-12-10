@@ -315,6 +315,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeHeaderBanner = MutableStateFlow<AppHeaderNotification?>(null)
     val activeHeaderBanner: StateFlow<AppHeaderNotification?> = _activeHeaderBanner.asStateFlow()
 
+    private val _activeNotificationPopup = MutableStateFlow<AppHeaderNotification?>(null)
+    val activeNotificationPopup: StateFlow<AppHeaderNotification?> = _activeNotificationPopup.asStateFlow()
+
     val offlineCoinFailures: StateFlow<List<OfflineCoinFailureRecord>> = sessionPrefs.offlineCoinFailuresFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -378,8 +381,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 updateCoinPendingOrderPolling(cachedStatus)
             }
-            if (networkMonitor.isCurrentlyOnline() && ResilientCloudSyncLayer.isPackageSyncStale(lastPkgSync)) {
-                syncCoinPackagesDaily(force = false)
+            if (networkMonitor.isCurrentlyOnline()) {
+                syncCoinPackagesDaily(force = true, showFeedback = false)
             }
         }
         viewModelScope.launch {
@@ -411,7 +414,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            // Re-show top low-coin notification every 5 minutes while logged in and coinFree < 15
+            // Re-show top low-coin notification every 3 hours while logged in and coinFree < 15 (suppressed if coinReguler > 15)
             combine(
                 sessionState.map { it.isDatabaseConnected && it.loggedInUserId.isNotBlank() }.distinctUntilChanged(),
                 _coinUiState.map { it.statusSnapshot?.client }.distinctUntilChanged()
@@ -499,7 +502,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             if (sessionState.value.isDatabaseConnected && _coinUiState.value.phone08.isNotBlank()) {
                 refreshCoinStatus(silent = true)
             } else {
-                syncCoinPackagesDaily(force = false)
+                syncCoinPackagesDaily(force = true, showFeedback = false)
             }
         }
     }
@@ -513,7 +516,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         realtimeDebounceJob?.cancel()
         realtimeDebounceJob = viewModelScope.launch {
             delay(2_500L)
-            syncCoinPackagesDaily(force = false)
+            syncCoinPackagesDaily(force = true, showFeedback = false)
             if (_coinUiState.value.phone08.isNotBlank() && !_coinUiState.value.isLoadingStatus) {
                 refreshCoinStatus(silent = true)
             }
@@ -593,7 +596,8 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         severity: NotificationSeverity,
         targetAction: String = "NONE",
         fixedId: String? = null,
-        showStrip: Boolean = true
+        showStrip: Boolean = true,
+        showPopup: Boolean = true
     ) {
         val now = System.currentTimeMillis()
         val currentList = _headerNotifications.value
@@ -618,6 +622,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             listOf(entry) + currentList
         }.take(40)
         _headerNotifications.value = nextList
+
+        if (showPopup) {
+            _activeNotificationPopup.value = entry
+        }
 
         if (showStrip) {
             _activeHeaderBanner.value = entry
@@ -644,6 +652,9 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             if (_activeHeaderBanner.value?.id == "LOW_COIN_ALERT") {
                 _activeHeaderBanner.value = null
             }
+            if (_activeNotificationPopup.value?.id == "LOW_COIN_ALERT") {
+                _activeNotificationPopup.value = null
+            }
             return
         }
         val depleted = CoinRuleHelper.isCadanganDepleted(client)
@@ -658,8 +669,13 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             severity = if (depleted) NotificationSeverity.ERROR else NotificationSeverity.WARNING,
             targetAction = "PUSAT_COIN",
             fixedId = "LOW_COIN_ALERT",
-            showStrip = showBanner
+            showStrip = showBanner,
+            showPopup = showBanner
         )
+    }
+
+    fun dismissNotificationPopup() {
+        _activeNotificationPopup.value = null
     }
 
     fun dismissActiveHeaderBanner() {
@@ -679,11 +695,15 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         if (_activeHeaderBanner.value?.id == id) {
             _activeHeaderBanner.value = null
         }
+        if (_activeNotificationPopup.value?.id == id) {
+            _activeNotificationPopup.value = null
+        }
     }
 
     fun clearAllHeaderNotifications() {
         _headerNotifications.value = emptyList()
         _activeHeaderBanner.value = null
+        _activeNotificationPopup.value = null
     }
 
     fun dismissOfflineCoinFailure(id: String) {
@@ -1478,10 +1498,10 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun resolveStartupDestination(): StartupDestination =
         repository.resolveStartupDestination()
 
-    fun selectOwnerRole(onReady: () -> Unit = {}) {
+    fun selectOwnerRole(onReady: (needsProfile: Boolean) -> Unit = {}) {
         viewModelScope.launch {
             sessionPrefs.setSelectedUserRole("OWNER")
-            onReady()
+            onReady(!sessionPrefs.isProfileSetupCompleted())
         }
     }
 
@@ -4223,7 +4243,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncCoinPackagesDaily(force: Boolean = false) {
+    fun syncCoinPackagesDaily(force: Boolean = false, showFeedback: Boolean = force) {
         viewModelScope.launch {
             val res = ResilientCloudSyncLayer.syncCoinPackagesIfStale(
                 sessionPrefs = sessionPrefs,
@@ -4234,7 +4254,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
                 packages = res.packages,
                 lastPackageSyncMs = res.lastSyncMs
             )
-            if (force) {
+            if (showFeedback) {
                 emitMessage(
                     if (res.refreshedFromServer) "Daftar harga paket Coin berhasil disinkronkan."
                     else "Harga paket Coin tetap menggunakan daftar terbaru tersimpan."
@@ -4321,7 +4341,7 @@ class KasirViewModel(application: Application) : AndroidViewModel(application) {
             val pkgRes = ResilientCloudSyncLayer.syncCoinPackagesIfStale(
                 sessionPrefs = sessionPrefs,
                 coinClient = coinClient,
-                force = !silent
+                force = true
             )
             statusRes.onSuccess { snapshot ->
                 val effectiveSnapshot = if (flushedClient != null) snapshot.copy(client = flushedClient) else snapshot

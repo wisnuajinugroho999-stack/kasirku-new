@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -98,6 +99,7 @@ import com.example.ui.components.CoinTopupSuccessDialog
 import com.example.ui.components.HeaderCoinSummaryChip
 import com.example.ui.components.HeaderNotificationBellButton
 import com.example.ui.components.HeaderNotificationCenterDialog
+import com.example.ui.components.HeaderNotificationPopupDialog
 import com.example.ui.components.HeaderNotificationStrip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
@@ -156,6 +158,7 @@ fun KasirMainScreen(
     val shouldAutoOpenSetupCloud by viewModel.shouldAutoOpenSetupCloud.collectAsStateWithLifecycle()
     val headerNotifications by viewModel.headerNotifications.collectAsStateWithLifecycle()
     val activeHeaderBanner by viewModel.activeHeaderBanner.collectAsStateWithLifecycle()
+    val activeNotificationPopup by viewModel.activeNotificationPopup.collectAsStateWithLifecycle()
     val offlineCoinFailures by viewModel.offlineCoinFailures.collectAsStateWithLifecycle()
     val unreadHeaderCount by viewModel.unreadHeaderNotificationCount.collectAsStateWithLifecycle()
 
@@ -305,89 +308,106 @@ fun KasirMainScreen(
         Scaffold(
             containerColor = SlateBackground,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = PureWhite,
-                        titleContentColor = SlateTextPrimary
-                    ),
-                    navigationIcon = {
-                        if (isCheckoutOpen) {
-                            IconButton(onClick = { isCheckoutOpen = false }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke Transaksi")
+                Surface(
+                    color = PureWhite,
+                    shadowElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isCheckoutOpen) {
+                                IconButton(onClick = { isCheckoutOpen = false }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke Transaksi")
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            if (drawerState.isOpen) drawerState.close() else drawerState.open()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("kasir_hamburger_button")
+                                ) {
+                                    Icon(Icons.Default.Menu, contentDescription = "Menu Karyawan")
+                                }
                             }
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        if (drawerState.isOpen) drawerState.close() else drawerState.open()
-                                    }
-                                },
-                                modifier = Modifier.testTag("kasir_hamburger_button")
-                            ) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menu Karyawan")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isCheckoutOpen) "Pembayaran" else selectedPage.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SlateTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = currentUser?.nama ?: "Karyawan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
-                    },
-                    title = {
-                        Column {
-                            Text(
-                                text = if (isCheckoutOpen) "Pembayaran" else selectedPage.label,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = currentUser?.nama ?: "Karyawan",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SlateTextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                    },
-                    actions = {
+
                         if (!isCheckoutOpen) {
                             HeaderCoinSummaryChip(
                                 coinState = coinState,
                                 onClick = { selectedPage = KasirPage.PUSAT_COIN },
-                                modifier = Modifier.padding(end = 2.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             )
                         }
-                        HeaderNotificationBellButton(
-                            unreadCount = unreadHeaderCount,
-                            hasError = offlineCoinFailures.isNotEmpty() || headerNotifications.any {
-                                !it.isRead && it.severity == NotificationSeverity.ERROR
-                            },
-                            onClick = {
-                                viewModel.markAllHeaderNotificationsRead()
-                                showNotificationsDialog = true
-                            }
-                        )
-                        SyncStatusPill(
-                            syncStatus = syncStatus,
-                            pendingCount = pendingSyncCount,
-                            isCloudConnected = session.isCloudDatabase,
-                            onClick = {
-                                if (session.isCloudDatabase) {
-                                    viewModel.syncDatabase()
-                                } else {
-                                    isCheckoutOpen = false
-                                    selectedPage = KasirPage.SETUP_CLOUD
-                                }
-                            }
-                        )
-                        IconButton(
-                            onClick = { viewModel.logout(onLogout) },
-                            modifier = Modifier.testTag("kasir_logout_button")
+
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = "Logout",
-                                tint = DangerRed
+                            HeaderNotificationBellButton(
+                                unreadCount = unreadHeaderCount,
+                                hasError = offlineCoinFailures.isNotEmpty() || headerNotifications.any {
+                                    !it.isRead && it.severity == NotificationSeverity.ERROR
+                                },
+                                onClick = {
+                                    viewModel.markAllHeaderNotificationsRead()
+                                    showNotificationsDialog = true
+                                }
                             )
+                            SyncStatusPill(
+                                syncStatus = syncStatus,
+                                pendingCount = pendingSyncCount,
+                                isCloudConnected = session.isCloudDatabase,
+                                onClick = {
+                                    if (session.isCloudDatabase) {
+                                        viewModel.syncDatabase()
+                                    } else {
+                                        isCheckoutOpen = false
+                                        selectedPage = KasirPage.SETUP_CLOUD
+                                    }
+                                }
+                            )
+                            IconButton(
+                                onClick = { viewModel.logout(onLogout) },
+                                modifier = Modifier.testTag("kasir_logout_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = "Logout",
+                                    tint = DangerRed
+                                )
+                            }
                         }
                     }
-                )
+                }
             },
             bottomBar = {
                 if (!isCheckoutOpen) {
@@ -564,6 +584,31 @@ fun KasirMainScreen(
             notice = notice,
             onDismiss = { viewModel.dismissCoinTopupSuccessNotice() }
         )
+    }
+
+    if (topupSuccessNotice == null && !showNotificationsDialog && !showTutupKasirDialog) {
+        activeNotificationPopup?.let { popupNotif ->
+            HeaderNotificationPopupDialog(
+                notification = popupNotif,
+                onActionClick = { target ->
+                    when (target) {
+                        "PUSAT_COIN" -> {
+                            isCheckoutOpen = false
+                            selectedPage = KasirPage.PUSAT_COIN
+                        }
+                        "SETUP_CLOUD" -> {
+                            isCheckoutOpen = false
+                            selectedPage = KasirPage.SETUP_CLOUD
+                        }
+                    }
+                },
+                onOpenHistory = {
+                    viewModel.markAllHeaderNotificationsRead()
+                    showNotificationsDialog = true
+                },
+                onDismiss = { viewModel.dismissNotificationPopup() }
+            )
+        }
     }
 
     if (showTutupKasirDialog) {

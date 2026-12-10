@@ -67,6 +67,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -103,6 +109,117 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+fun decodeImageDataUriToAndroidBitmap(raw: String): Bitmap? {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("data:image", ignoreCase = true)) return null
+    val commaIdx = trimmed.indexOf(',')
+    if (commaIdx <= 0 || commaIdx >= trimmed.length - 1) return null
+    return runCatching {
+        val base64Payload = trimmed.substring(commaIdx + 1)
+            .replace("\n", "")
+            .replace("\r", "")
+            .trim()
+        val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }.getOrNull()
+}
+
+fun decodeImageDataUriBitmap(raw: String): ImageBitmap? =
+    decodeImageDataUriToAndroidBitmap(raw)?.asImageBitmap()
+
+@Composable
+fun HeaderNotificationPopupDialog(
+    notification: AppHeaderNotification,
+    onActionClick: (String) -> Unit,
+    onOpenHistory: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val (accent, container, icon) = when (notification.severity) {
+        NotificationSeverity.ERROR -> Triple(DangerRed, DangerRedContainer, Icons.Default.ErrorOutline)
+        NotificationSeverity.WARNING -> Triple(WarningAmber, WarningAmberContainer, Icons.Default.WarningAmber)
+        NotificationSeverity.SUCCESS -> Triple(SuccessGreen, SuccessGreenContainer, Icons.Default.CheckCircle)
+        NotificationSeverity.INFO -> Triple(PrimaryBlue, PrimaryBlueContainer, Icons.Default.Info)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Surface(
+                color = container,
+                shape = CircleShape,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+                }
+            }
+        },
+        title = {
+            Text(
+                text = notification.title,
+                fontWeight = FontWeight.Bold,
+                color = SlateTextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = notification.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SlateTextPrimary
+                )
+                Text(
+                    text = "Notifikasi ini juga tersimpan di Pusat Notifikasi header.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateTextMuted
+                )
+            }
+        },
+        confirmButton = {
+            if (notification.targetAction != "NONE") {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onActionClick(notification.targetAction)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                    modifier = Modifier.testTag("header_notification_popup_action_button")
+                ) {
+                    Text(if (notification.targetAction == "PUSAT_COIN") "Buka Pusat Koin" else "Buka Setup")
+                }
+            } else {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                    modifier = Modifier.testTag("header_notification_popup_ok_button")
+                ) {
+                    Text("Mengerti")
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenHistory()
+                    },
+                    modifier = Modifier.testTag("header_notification_popup_history_button")
+                ) {
+                    Text("Lihat Riwayat")
+                }
+                if (notification.targetAction != "NONE") {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("header_notification_popup_dismiss_button")
+                    ) {
+                        Text("Tutup")
+                    }
+                }
+            }
+        }
+    )
+}
 
 @Composable
 fun HeaderNotificationBellButton(
@@ -488,7 +605,14 @@ fun ClientPromoBanner(
         if (displayedPkg != null) {
             val interactionSource = remember { MutableInteractionSource() }
             val isPressed by interactionSource.collectIsPressedAsState()
-            var imageFailed by remember(displayedPkg.id, displayedPkg.promoPosterUrl) { mutableStateOf(false) }
+            val posterUrl = displayedPkg.promoPosterUrl.trim()
+            val decodedPosterBitmap = remember(displayedPkg.id, posterUrl) {
+                decodeImageDataUriBitmap(posterUrl)
+            }
+            val isDataUri = posterUrl.startsWith("data:image", ignoreCase = true)
+            var imageFailed by remember(displayedPkg.id, posterUrl) {
+                mutableStateOf(isDataUri && decodedPosterBitmap == null)
+            }
 
             if (!imageFailed) {
                 Surface(
@@ -533,16 +657,28 @@ fun ClientPromoBanner(
                                 frozenOffset = computedOffset
                                 computedOffset
                             }
-                            AsyncImage(
-                                model = displayedPkg.promoPosterUrl,
-                                contentDescription = "Poster Promo ${displayedPkg.name}",
-                                contentScale = ContentScale.Crop,
-                                onError = { imageFailed = true },
-                                modifier = Modifier
-                                    .width(posterWidthDp)
-                                    .height(74.dp)
-                                    .offset { IntOffset(effectiveOffset.roundToInt(), 0) }
-                            )
+                            if (decodedPosterBitmap != null) {
+                                Image(
+                                    bitmap = decodedPosterBitmap,
+                                    contentDescription = "Poster Promo ${displayedPkg.name}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .width(posterWidthDp)
+                                        .height(74.dp)
+                                        .offset { IntOffset(effectiveOffset.roundToInt(), 0) }
+                                )
+                            } else {
+                                AsyncImage(
+                                    model = posterUrl,
+                                    contentDescription = "Poster Promo ${displayedPkg.name}",
+                                    contentScale = ContentScale.Crop,
+                                    onError = { imageFailed = true },
+                                    modifier = Modifier
+                                        .width(posterWidthDp)
+                                        .height(74.dp)
+                                        .offset { IntOffset(effectiveOffset.roundToInt(), 0) }
+                                )
+                            }
                         }
 
                         if (isScheduledPopup) {

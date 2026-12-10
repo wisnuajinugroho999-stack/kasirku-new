@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -81,6 +82,7 @@ import com.example.ui.components.CoinTopupSuccessDialog
 import com.example.ui.components.HeaderCoinSummaryChip
 import com.example.ui.components.HeaderNotificationBellButton
 import com.example.ui.components.HeaderNotificationCenterDialog
+import com.example.ui.components.HeaderNotificationPopupDialog
 import com.example.ui.components.HeaderNotificationStrip
 import com.example.ui.components.OfflineModeBanner
 import com.example.ui.components.ProfileCompletionPopupDialog
@@ -135,6 +137,7 @@ fun OwnerMainScreen(
     val shouldAutoOpenSetupCloud by viewModel.shouldAutoOpenSetupCloud.collectAsStateWithLifecycle()
     val headerNotifications by viewModel.headerNotifications.collectAsStateWithLifecycle()
     val activeHeaderBanner by viewModel.activeHeaderBanner.collectAsStateWithLifecycle()
+    val activeNotificationPopup by viewModel.activeNotificationPopup.collectAsStateWithLifecycle()
     val offlineCoinFailures by viewModel.offlineCoinFailures.collectAsStateWithLifecycle()
     val unreadHeaderCount by viewModel.unreadHeaderNotificationCount.collectAsStateWithLifecycle()
 
@@ -298,75 +301,90 @@ fun OwnerMainScreen(
         Scaffold(
             containerColor = SlateBackground,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = PureWhite,
-                        titleContentColor = SlateTextPrimary
-                    ),
-                    navigationIcon = {
-                        if (currentPage.isDrawerRoot) {
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        if (drawerState.isOpen) drawerState.close() else drawerState.open()
-                                    }
-                                },
-                                modifier = Modifier.testTag("owner_hamburger_button")
-                            ) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menu Sidebar")
-                            }
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    currentPage = if (currentPage == OwnerPage.CHECKOUT) OwnerPage.POS else OwnerPage.DASHBOARD
-                                },
-                                modifier = Modifier.testTag("owner_back_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
-                            }
-                        }
-                    },
-                    title = {
-                        Text(
-                            text = currentPage.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    actions = {
-                        if (currentPage == OwnerPage.DASHBOARD) {
-                            HeaderCoinSummaryChip(
-                                coinState = coinState,
-                                onClick = { currentPage = OwnerPage.PUSAT_COIN },
-                                modifier = Modifier.padding(end = 2.dp)
-                            )
-                        }
-                        HeaderNotificationBellButton(
-                            unreadCount = unreadHeaderCount,
-                            hasError = offlineCoinFailures.isNotEmpty() || headerNotifications.any {
-                                !it.isRead && it.severity == NotificationSeverity.ERROR
-                            },
-                            onClick = {
-                                viewModel.markAllHeaderNotificationsRead()
-                                showNotificationsDialog = true
-                            }
-                        )
-                        SyncStatusPill(
-                            syncStatus = syncStatus,
-                            pendingCount = pendingSyncCount,
-                            isCloudConnected = session.isCloudDatabase,
-                            onClick = {
-                                if (session.isCloudDatabase) {
-                                    viewModel.syncDatabase()
-                                } else {
-                                    currentPage = OwnerPage.SETUP_CLOUD
+                Surface(
+                    color = PureWhite,
+                    shadowElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (currentPage.isDrawerRoot) {
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            if (drawerState.isOpen) drawerState.close() else drawerState.open()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("owner_hamburger_button")
+                                ) {
+                                    Icon(Icons.Default.Menu, contentDescription = "Menu Sidebar")
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        currentPage = if (currentPage == OwnerPage.CHECKOUT) OwnerPage.POS else OwnerPage.DASHBOARD
+                                    },
+                                    modifier = Modifier.testTag("owner_back_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
                                 }
                             }
+                            Text(
+                                text = currentPage.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SlateTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        HeaderCoinSummaryChip(
+                            coinState = coinState,
+                            onClick = { currentPage = OwnerPage.PUSAT_COIN },
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
+
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            HeaderNotificationBellButton(
+                                unreadCount = unreadHeaderCount,
+                                hasError = offlineCoinFailures.isNotEmpty() || headerNotifications.any {
+                                    !it.isRead && it.severity == NotificationSeverity.ERROR
+                                },
+                                onClick = {
+                                    viewModel.markAllHeaderNotificationsRead()
+                                    showNotificationsDialog = true
+                                }
+                            )
+                            SyncStatusPill(
+                                syncStatus = syncStatus,
+                                pendingCount = pendingSyncCount,
+                                isCloudConnected = session.isCloudDatabase,
+                                onClick = {
+                                    if (session.isCloudDatabase) {
+                                        viewModel.syncDatabase()
+                                    } else {
+                                        currentPage = OwnerPage.SETUP_CLOUD
+                                    }
+                                }
+                            )
+                        }
                     }
-                )
+                }
             }
         ) { innerPadding ->
             Column(
@@ -552,6 +570,25 @@ fun OwnerMainScreen(
             notice = notice,
             onDismiss = { viewModel.dismissCoinTopupSuccessNotice() }
         )
+    }
+
+    if (topupSuccessNotice == null && !showNotificationsDialog && profileSetupCompleted) {
+        activeNotificationPopup?.let { popupNotif ->
+            HeaderNotificationPopupDialog(
+                notification = popupNotif,
+                onActionClick = { target ->
+                    when (target) {
+                        "PUSAT_COIN" -> currentPage = OwnerPage.PUSAT_COIN
+                        "SETUP_CLOUD" -> currentPage = OwnerPage.SETUP_CLOUD
+                    }
+                },
+                onOpenHistory = {
+                    viewModel.markAllHeaderNotificationsRead()
+                    showNotificationsDialog = true
+                },
+                onDismiss = { viewModel.dismissNotificationPopup() }
+            )
+        }
     }
 
     if (!profileSetupCompleted && currentUser != null) {

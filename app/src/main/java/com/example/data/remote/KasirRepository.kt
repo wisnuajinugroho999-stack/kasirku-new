@@ -66,6 +66,7 @@ import java.io.IOException
 
 enum class StartupDestination {
     MODE_SELECT,
+    OWNER_PROFILE,
     DATABASE_SELECT,
     KARYAWAN_CONNECT,
     SETUP,
@@ -1751,15 +1752,16 @@ class KasirRepository(
     suspend fun resolveStartupDestination(): StartupDestination = withContext(Dispatchers.IO) {
         val selectedRole = sessionPrefs.getSelectedUserRole()
         val session = sessionPrefs.sessionFlow.first()
+        val profileCompleted = sessionPrefs.isProfileSetupCompleted()
 
         if (selectedRole.isBlank() && !session.isDatabaseConnected && session.loggedInUserId.isBlank()) {
             return@withContext StartupDestination.MODE_SELECT
         }
         if (!session.isDatabaseConnected || session.databaseId.isBlank()) {
-            return@withContext if (selectedRole.isBlank()) {
-                StartupDestination.MODE_SELECT
-            } else {
-                StartupDestination.DATABASE_SELECT
+            return@withContext when {
+                selectedRole.isBlank() -> StartupDestination.MODE_SELECT
+                selectedRole.equals("OWNER", ignoreCase = true) && !profileCompleted -> StartupDestination.OWNER_PROFILE
+                else -> StartupDestination.DATABASE_SELECT
             }
         }
 

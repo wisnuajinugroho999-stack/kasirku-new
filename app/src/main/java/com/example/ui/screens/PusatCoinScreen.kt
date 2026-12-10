@@ -27,6 +27,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.QrCode2
@@ -35,6 +44,15 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.core.content.FileProvider
+import com.example.ui.components.decodeImageDataUriToAndroidBitmap
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -329,10 +347,12 @@ fun PusatCoinScreen(
             item {
                 ActiveCoinOrderCard(
                     order = activeOrder,
+                    packages = packages,
                     fallbackPayment = paymentInfo,
                     clientPhone08 = coinState.phone08,
                     isCheckingStatus = coinState.isLoadingStatus,
                     onCheckStatus = { viewModel.refreshCoinStatus(silent = false) },
+                    onNotifyMessage = { msg -> viewModel.emitMessage(msg) },
                     onSendProofWa = { msg, targetAdminWa ->
                         val res = WhatsAppManager.openWhatsAppChatWithMessage(
                             context = context,
@@ -775,23 +795,40 @@ private fun CoinStatTile(
 @Composable
 private fun ActiveCoinOrderCard(
     order: CoinOrderSummary,
+    packages: List<CoinPackage>,
     fallbackPayment: CoinPaymentInfo,
     clientPhone08: String,
     isCheckingStatus: Boolean,
     onCheckStatus: () -> Unit,
+    onNotifyMessage: (String) -> Unit,
     onSendProofWa: (message: String, adminWa: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val bankName = order.bankName.ifBlank { fallbackPayment.bankName }
     val bankAcc = order.bankAccountNo.ifBlank { fallbackPayment.bankAccountNo }
     val bankHolder = order.bankAccountName.ifBlank { fallbackPayment.bankAccountName }
     val adminWa = order.adminWa.ifBlank { fallbackPayment.adminWa }
+    val matchedPackage = remember(packages, order.packageId) {
+        packages.firstOrNull { it.id == order.packageId }
+    }
+    val resolvedQrUrl = remember(order.qrCodeUrl, matchedPackage?.qrCodeUrl, fallbackPayment.qrCodeUrl, packages) {
+        order.qrCodeUrl.trim()
+            .ifBlank { matchedPackage?.qrCodeUrl?.trim().orEmpty() }
+            .ifBlank { fallbackPayment.qrCodeUrl.trim() }
+            .ifBlank { packages.firstOrNull { it.qrCodeUrl.isNotBlank() }?.qrCodeUrl?.trim().orEmpty() }
+    }
+    val decodedDataUriBitmap = remember(order.orderCode, resolvedQrUrl) {
+        decodeImageDataUriToAndroidBitmap(resolvedQrUrl)
+    }
     val qrBitmap = remember(order.qrPayload, order.orderCode) {
         BarcodeGenerator.generateQrBitmap(
             order.qrPayload.ifBlank { "KASIRKU-ORDER|${order.orderCode}|${order.amountIdr}" },
             420
         )
     }
+    var isDownloadingQr by remember(order.orderCode) { mutableStateOf(false) }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -855,12 +892,10 @@ private fun ActiveCoinOrderCard(
                 )
             }
 
-            val resolvedQrUrl = order.qrCodeUrl.ifBlank { fallbackPayment.qrCodeUrl }
             var qrImageFailed by remember(order.orderCode, resolvedQrUrl) { mutableStateOf(false) }
             val trimmedQrUrl = resolvedQrUrl.trim()
-            val canLoadRemoteQr = trimmedQrUrl.startsWith("http://", ignoreCase = true) ||
-                trimmedQrUrl.startsWith("https://", ignoreCase = true) ||
-                trimmedQrUrl.startsWith("data:image", ignoreCase = true)
+            val canLoadHttpQr = trimmedQrUrl.startsWith("http://", ignoreCase = true) ||
+                trimmedQrUrl.startsWith("https://", ignoreCase = true)
 
             Box(
                 modifier = Modifier
@@ -869,14 +904,24 @@ private fun ActiveCoinOrderCard(
                     .padding(12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (canLoadRemoteQr && !qrImageFailed) {
+                if (decodedDataUriBitmap != null) {
+                    Image(
+                        bitmap = decodedDataUriBitmap.asImageBitmap(),
+                        contentDescription = "QR Code Pembayaran ${order.orderCode}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(210.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .testTag("coin_order_qr_server_data")
+                    )
+                } else if (canLoadHttpQr && !qrImageFailed) {
                     AsyncImage(
                         model = trimmedQrUrl,
                         contentDescription = "QR Code Pembayaran ${order.orderCode}",
                         contentScale = ContentScale.Fit,
                         onError = { qrImageFailed = true },
                         modifier = Modifier
-                            .size(190.dp)
+                            .size(210.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .testTag("coin_order_qr_remote")
                     )
@@ -885,11 +930,45 @@ private fun ActiveCoinOrderCard(
                         bitmap = qrBitmap.asImageBitmap(),
                         contentDescription = "QR Code Pembayaran ${order.orderCode}",
                         modifier = Modifier
-                            .size(190.dp)
+                            .size(210.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .testTag("coin_order_qr_generated")
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    if (isDownloadingQr) return@OutlinedButton
+                    isDownloadingQr = true
+                    coroutineScope.launch {
+                        val res = saveCoinOrderQrToDevice(
+                            context = context,
+                            orderCode = order.orderCode,
+                            decodedBitmap = decodedDataUriBitmap,
+                            remoteUrl = trimmedQrUrl.takeIf { canLoadHttpQr }.orEmpty(),
+                            fallbackBitmap = qrBitmap
+                        )
+                        isDownloadingQr = false
+                        res.onSuccess { msg -> onNotifyMessage(msg) }
+                            .onFailure { err -> onNotifyMessage("Gagal mengunduh QR: ${err.message}") }
+                    }
+                },
+                enabled = !isDownloadingQr && (decodedDataUriBitmap != null || canLoadHttpQr || qrBitmap != null),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, PrimaryBlue),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("coin_download_qr_button")
+            ) {
+                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isDownloadingQr) "Menyimpan QR..." else "Unduh QR Pembayaran",
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Surface(
@@ -1264,4 +1343,65 @@ private fun CoinPackageCard(
 
 private fun formatPercentLabel(value: Double): String {
     return if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()
+}
+
+private suspend fun saveCoinOrderQrToDevice(
+    context: Context,
+    orderCode: String,
+    decodedBitmap: Bitmap?,
+    remoteUrl: String,
+    fallbackBitmap: Bitmap?
+): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val targetBitmap = decodedBitmap
+            ?: remoteUrl.takeIf { it.isNotBlank() }?.let { urlStr ->
+                runCatching {
+                    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8_000
+                        readTimeout = 8_000
+                    }
+                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+            ?: fallbackBitmap
+            ?: throw IllegalStateException("Gambar QR belum tersedia untuk diunduh.")
+
+        val safeCode = orderCode.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "CoinOrder" }
+        val fileName = "QR_Pembayaran_${safeCode}.png"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/KasirKU")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Gagal membuat file di folder Downloads.")
+            resolver.openOutputStream(uri)?.use { out ->
+                targetBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            } ?: throw IllegalStateException("Gagal menulis gambar QR.")
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            "QR Pembayaran disimpan ke Downloads/KasirKU/$fileName"
+        } else {
+            val outFile = File(context.cacheDir, fileName)
+            FileOutputStream(outFile).use { out ->
+                targetBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            withContext(Dispatchers.Main) {
+                context.startActivity(Intent.createChooser(shareIntent, "Simpan / Bagikan QR Pembayaran"))
+            }
+            "QR Pembayaran siap disimpan/dibagikan ($fileName)."
+        }
+    }
 }

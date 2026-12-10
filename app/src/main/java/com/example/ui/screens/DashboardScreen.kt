@@ -510,7 +510,9 @@ private fun DashboardCoinSlimPrompt(
 ) {
     val client = coinState.statusSnapshot?.client
     val isExhausted = client?.isExhaustedOrBlocked == true
-    val isLow = client?.isLowWarning == true
+    val isLow = client != null &&
+        client.coinReguler <= com.example.domain.model.CoinRuleHelper.LOW_FREE_COIN_BANNER_THRESHOLD &&
+        client.isLowWarning
 
     if (!isExhausted && !isLow) return
 

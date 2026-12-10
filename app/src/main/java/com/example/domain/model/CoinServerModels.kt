@@ -60,7 +60,9 @@ data class CoinClientStatus(
         get() = maxOf(totalCoins, (coinFree + coinReguler + coinCadangan).coerceAtLeast(0))
 
     val isLowWarning: Boolean
-        get() = !isUnlimited && (lowCoinWarning || (usableCoins in 1..15))
+        get() = !isUnlimited &&
+            coinReguler <= CoinRuleHelper.LOW_FREE_COIN_BANNER_THRESHOLD &&
+            (lowCoinWarning || (usableCoins in 1..CoinRuleHelper.LOW_FREE_COIN_BANNER_THRESHOLD))
 
     val isExhaustedOrBlocked: Boolean
         get() = !isUnlimited && (isBlockedNextDay || stopNextDay || usableCoins <= 0)
@@ -259,7 +261,7 @@ data class AppHeaderNotification(
 object CoinRuleHelper {
     const val LOW_COIN_SETUP_THRESHOLD = 5
     const val LOW_FREE_COIN_BANNER_THRESHOLD = 15
-    const val LOW_COIN_ALERT_INTERVAL_MS = 5L * 60L * 1000L
+    const val LOW_COIN_ALERT_INTERVAL_MS = 3L * 60L * 60L * 1000L
     const val ADD_KARYAWAN_COIN_COST = 75
     const val REGISTER_CLOUD_COIN_COST = 100
     const val ACTION_ADD_KARYAWAN = "ADD_KARYAWAN"
@@ -272,11 +274,13 @@ object CoinRuleHelper {
 
     fun shouldShowTopLowCoinBanner(client: CoinClientStatus?): Boolean {
         if (client == null || client.isUnlimited) return false
+        if (client.coinReguler > LOW_FREE_COIN_BANNER_THRESHOLD) return false
         return client.coinFree <= LOW_FREE_COIN_BANNER_THRESHOLD || client.cadanganTerpakai > 0
     }
 
     fun shouldRepeatLowCoinBannerTimer(client: CoinClientStatus?): Boolean {
         if (client == null || client.isUnlimited) return false
+        if (client.coinReguler > LOW_FREE_COIN_BANNER_THRESHOLD) return false
         return client.coinFree < LOW_FREE_COIN_BANNER_THRESHOLD
     }
 
